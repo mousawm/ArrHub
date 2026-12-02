@@ -22,7 +22,7 @@ def audit_log(limit: int = Query(100, le=500), offset: int = 0, db: Session = De
              "details": r.details, "ip": r.ip} for r in rows]
 
 
-PREF_KEYS = {"appearance", "home_layout", "sidebar"}
+PREF_KEYS = {"appearance", "home_layout", "home_settings", "sidebar"}
 
 
 @router.get("/prefs/{key}")

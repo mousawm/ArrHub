@@ -6,7 +6,13 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 1 of 12.** Stage 1 includes the layout shell, design system, authentication, connector registry, Settings → Integrations (catalog, test connection, multi-instance, enable/disable, reorder), the dynamic sidebar, and live connection status. Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 2 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout) and a basic **Notifications Center**. Later stages are listed in the [Roadmap](#roadmap).
+
+### Home and Notifications at a glance
+- **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
+- **Widgets:** one per enabled app, with key stats, a status dot, version, response time, and the mapped LXC's CPU/RAM when you set a Proxmox ID on the integration. Click **Customize** to drag, resize (S/M/L) or hide widgets. The layout is saved to your account, and **Reset layout** lives in Settings → Home.
+- **Data source:** everything comes from ArrHub's background poller cache, so opening Home never calls your apps directly. Heavy lists (full movie/series libraries, Plex section counts) are re-read at most every 5–10 minutes.
+- **Notifications Center:** collects connection failures, *arr health warnings, blocked or failed imports, failing indexers, missing subtitles, pending requests, disks over 85% and RAM over 90% (node and LXC). It also flags dependencies, e.g. "Radarr can't search: Prowlarr offline". You can acknowledge, snooze (1 h to 1 week) or filter alerts. Resolved alerts stay in History for 14 days. Configurable thresholds and Apprise delivery arrive in Stage 12.
 
 ---
 
@@ -234,7 +240,7 @@ cd frontend && npm test && npm run build
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Layout shell, design system, auth, Settings → Integrations (registry, catalog, test connection), dynamic sidebar | ✅ |
-| 2 | Home (summary strip, per-app widgets, customizable layout) and Notifications Center (basic) | |
+| 2 | Home (summary strip, per-app widgets, customizable layout) and Notifications Center (basic) | ✅ |
 | 3 | Sonarr/Radarr status, queue, library | |
 | 4 | Manual Import | |
 | 5 | qBittorrent, SABnzbd | |

@@ -33,3 +33,25 @@ class QBittorrentConnector(BaseConnector):
             raise ConnectorError("bad_response", "Response does not look like qBittorrent")
         return ver.lstrip("v"), {"webapi_version": api}
 
+
+    async def fetch_summary(self) -> dict[str, Any]:
+        r = await self.soft(transfer=self.get("/api/v2/transfer/info"),
+                            torrents=self.get("/api/v2/torrents/info", params={"filter": "all"}),
+                            alt=self.get("/api/v2/transfer/speedLimitsMode", expect_json=False))
+        t = r["transfer"] if isinstance(r["transfer"], dict) else {}
+        torrents = r["torrents"] if isinstance(r["torrents"], list) else []
+        states = [x.get("state", "") for x in torrents]
+        incomplete = [x for x in torrents if (x.get("progress") or 0) < 1]
+        top = sorted(incomplete, key=lambda x: (x.get("dlspeed") or 0, x.get("progress") or 0), reverse=True)[:3]
+        return {
+            "dl_speed": t.get("dl_info_speed"), "ul_speed": t.get("up_info_speed"),
+            "downloading": sum(1 for s in states if s in ("downloading", "forcedDL", "metaDL", "forcedMetaDL")),
+            "stalled": sum(1 for s in states if s == "stalledDL"),
+            "paused": sum(1 for s in states if s in ("pausedDL", "stoppedDL", "pausedUP", "stoppedUP")),
+            "seeding": sum(1 for s in states if s in ("uploading", "stalledUP", "forcedUP")),
+            "errored": sum(1 for s in states if s in ("error", "missingFiles")),
+            "total": len(torrents) if r["torrents"] is not None else None,
+            "alt_speed": (r["alt"].text.strip() == "1") if r["alt"] is not None else None,
+            "top": [{"name": x.get("name"), "progress": round(100 * (x.get("progress") or 0), 1), "speed": x.get("dlspeed"),
+                     "eta": x.get("eta"), "state": x.get("state"), "category": x.get("category")} for x in top],
+        }

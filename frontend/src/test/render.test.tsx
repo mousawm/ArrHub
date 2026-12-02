@@ -8,13 +8,18 @@ import { tabsFor } from "@/pages/AppTab";
 import { buildNav } from "@/lib/nav";
 import { qk } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
+import type { HomeData, HomeLayout } from "@/lib/home";
 import { catalog, integration } from "./fixtures";
 
-function wrap(ui: React.ReactNode, integrations: Integration[]) {
+function wrap(ui: React.ReactNode, integrations: Integration[], home?: HomeData, layout?: Partial<HomeLayout>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchInterval: false } } });
   qc.setQueryData(qk.catalog, catalog);
   qc.setQueryData(qk.integrations, integrations);
   qc.setQueryData(qk.status, Object.fromEntries(integrations.map((i) => [i.id, i.status])));
+  qc.setQueryData(["pref", "home_settings"], {});
+  qc.setQueryData(["pref", "home_layout"], layout ?? {});
+  qc.setQueryData(["alerts", "open"], []);
+  qc.setQueryData(["home"], home ?? { strip: { health: { online: 0, total: 0, warnings: 0 } }, widgets: {}, generated_at: new Date().toISOString() });
   return render(
     <QueryClientProvider client={qc}><TooltipProvider><MemoryRouter>{ui}</MemoryRouter></TooltipProvider></QueryClientProvider>,
   );
@@ -58,7 +63,6 @@ describe("Home", () => {
     wrap(<HomePage />, [integration("sonarr", "Sonarr"), bad]);
     expect(screen.getByText("Invalid credentials", { selector: "p" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /edit connection/i })).toHaveAttribute("href", `/settings/integrations?edit=${bad.id}`);
-    expect(screen.getByText("1 app needs attention")).toBeInTheDocument();
   });
 });
 
@@ -66,5 +70,35 @@ describe("App sub-tabs", () => {
   it("are generated from connector capabilities", () => {
     expect(tabsFor(catalog.connectors[0].capabilities).map((t) => t.label)).toEqual(["Status", "Queue", "Library"]);
     expect(tabsFor(catalog.connectors[3].capabilities).map((t) => t.label)).toEqual(["Status", "Now Playing"]);
+  });
+});
+
+describe("Home layout & strip", () => {
+  it("respects saved order and hides hidden widgets", () => {
+    const a = integration("sonarr", "Alpha"), b = integration("radarr", "Bravo"), c = integration("plex", "Charlie");
+    wrap(<HomePage />, [a, b, c], undefined, { order: [c.id, a.id], hidden: [b.id], sizes: {} });
+    const widgets = screen.getByRole("region", { name: "App widgets" });
+    const names = within(widgets).getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(names).toEqual(["Charlie", "Alpha"]);
+    expect(screen.getByText(/1 hidden widget/)).toBeInTheDocument();
+  });
+
+  it("only shows strip items the backend returned (no Seerr → no Pending requests)", () => {
+    const home: HomeData = { strip: { health: { online: 1, total: 1, warnings: 0 }, downloads: { dl_speed: 2048, active: 2, clients_online: 1, clients: 1 } }, widgets: {}, generated_at: new Date().toISOString() };
+    wrap(<HomePage />, [integration("qbittorrent", "qBit")], home);
+    const strip = screen.getByRole("region", { name: "Stack summary" });
+    expect(within(strip).getByText("Download speed")).toBeInTheDocument();
+    expect(within(strip).getByText("2.0 KB/s")).toBeInTheDocument();
+    expect(within(strip).queryByText("Pending requests")).not.toBeInTheDocument();
+    expect(within(strip).queryByText("Now playing")).not.toBeInTheDocument();
+  });
+
+  it("renders app stats from the widget summary", () => {
+    const s = integration("sonarr", "Sonarr");
+    const home: HomeData = { strip: { health: { online: 1, total: 1, warnings: 0 } }, generated_at: new Date().toISOString(),
+      widgets: { [s.id]: { summary: { series: 120, missing: 7, queue: { total: 3, attention: 1 }, upcoming_count: 4, upcoming: [], health: [] }, summary_error: null, history: [], lxc: { vmid: 105, name: "sonarr", type: "lxc", status: "running", cpu: 2.5, mem: 512 * 1024 * 1024, maxmem: 1024 ** 3, mem_pct: 50 } } } };
+    wrap(<HomePage />, [s], home);
+    expect(screen.getByText("120")).toBeInTheDocument();
+    expect(screen.getByText("LXC 105")).toBeInTheDocument();
   });
 });

@@ -8,7 +8,8 @@ import { LoginPage, SetupPage } from "@/pages/Auth";
 import { HomePage } from "@/pages/Home";
 import { AppTabPage } from "@/pages/AppTab";
 import { SettingsPage } from "@/pages/settings/SettingsLayout";
-import { NotificationsPage, TrashPage } from "@/pages/Placeholders";
+import { TrashPage } from "@/pages/Placeholders";
+import { NotificationsPage } from "@/pages/Notifications";
 
 export default function App() {
   const auth = useAuth();

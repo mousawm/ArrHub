@@ -12,6 +12,7 @@ import logging
 import ssl
 import time
 from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable
 from typing import Any, ClassVar, Literal
 
 import httpx
@@ -135,10 +136,13 @@ class BaseConnector:
     meta: ClassVar[ConnectorMeta]
     retries: ClassVar[int] = 1
 
-    def __init__(self, cfg: ConnectionConfig) -> None:
+    def __init__(self, cfg: ConnectionConfig, memo: dict[str, tuple[float, Any]] | None = None) -> None:
         self.cfg = cfg
         self.creds = cfg.credentials or {}
         self._client: httpx.AsyncClient | None = None
+        # Per-integration cache that survives across polls (owned by the poller) for heavy calls.
+        self.memo: dict[str, tuple[float, Any]] = memo if memo is not None else {}
+        self.partial_errors: list[str] = []
 
     # ---- HTTP plumbing -------------------------------------------------
     def default_headers(self) -> dict[str, str]:
@@ -218,7 +222,56 @@ class BaseConnector:
         """Validate the connection and credentials. Return (version, extra details)."""
         raise NotImplementedError
 
-    async def test_connection(self) -> TestResult:
+    async def fetch_summary(self) -> dict[str, Any]:
+        """Read-only stats for the Home widget / summary strip / alerts. Override per app."""
+        return {}
+
+    async def memoized(self, key: str, ttl: float, factory: Callable[[], Awaitable[Any]]) -> Any:
+        """Cache an expensive call (e.g. full library lists) across polls."""
+        now = time.monotonic()
+        hit = self.memo.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+        value = await factory()
+        self.memo[key] = (now, value)
+        return value
+
+    async def soft(self, **calls: Awaitable[Any]) -> dict[str, Any]:
+        """Run calls concurrently. A failing call yields None and is recorded in partial_errors,
+        so one broken endpoint never blanks the whole widget."""
+        keys = list(calls)
+        results = await asyncio.gather(*calls.values(), return_exceptions=True)
+        out: dict[str, Any] = {}
+        for k, r in zip(keys, results):
+            if isinstance(r, BaseException):
+                msg = r.message if isinstance(r, ConnectorError) else f"{r.__class__.__name__}: {r}"
+                self.partial_errors.append(f"{k}: {msg}")
+                log.debug("%s partial failure %s: %s", self.meta.type, k, msg)
+                out[k] = None
+            else:
+                out[k] = r
+        return out
+
+    async def poll(self) -> tuple["TestResult", dict[str, Any] | None, str | None]:
+        """Status check + summary in one HTTP session (used by the background poller)."""
+        res = await self.test_connection(close=False)
+        summary: dict[str, Any] | None = None
+        error: str | None = None
+        try:
+            if res.ok:
+                summary = await self.fetch_summary()
+                if self.partial_errors:
+                    summary["_partial"] = self.partial_errors
+        except ConnectorError as e:
+            error = e.message
+        except Exception as e:  # noqa: BLE001
+            log.exception("Connector %s summary failed", self.meta.type)
+            error = f"{e.__class__.__name__}: {e}"
+        finally:
+            await self.aclose()
+        return res, summary, error
+
+    async def test_connection(self, close: bool = True) -> TestResult:
         missing = [f.label for f in self.meta.fields if f.required and not str(self.creds.get(f.key) or "").strip()]
         if missing or not self.cfg.host.strip():
             return TestResult(ok=False, error_kind="config", message="Missing: " + ", ".join(missing or ["Host"]),
@@ -234,7 +287,8 @@ class BaseConnector:
             return TestResult(ok=False, latency_ms=_ms(start), error_kind="unknown", message=str(e) or e.__class__.__name__,
                               hint=ERROR_HINTS["unknown"])
         finally:
-            await self.aclose()
+            if close:
+                await self.aclose()
 
 
 def _ms(start: float) -> int:
@@ -259,3 +313,9 @@ def _is_tls_error(e: BaseException) -> bool:
 def api_key_field(where: str, key: str = "api_key", label: str = "API key") -> FieldSpec:
     return FieldSpec(key=key, label=label, type="password", secret=True, placeholder="32-character key",
                      where_to_find=where)
+
+
+def pct(used: float | None, total: float | None) -> float | None:
+    if not total or used is None:
+        return None
+    return round(100.0 * float(used) / float(total), 1)

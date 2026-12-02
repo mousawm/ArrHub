@@ -25,3 +25,15 @@ class BazarrConnector(BaseConnector):
         return status.get("bazarr_version"), {
             "python_version": status.get("python_version"), "os": status.get("operating_system"),
         }
+
+    async def fetch_summary(self) -> dict[str, Any]:
+        r = await self.soft(badges=self.get("/api/badges"), providers=self.get("/api/providers"))
+        b = r["badges"] if isinstance(r["badges"], dict) else {}
+        prov = r["providers"].get("data") if isinstance(r["providers"], dict) else None
+        return {
+            "missing_episodes": b.get("episodes"),
+            "missing_movies": b.get("movies"),
+            "providers_throttled": b.get("providers"),
+            "health_issues": b.get("status"),
+            "throttled": [{"name": p.get("name"), "status": p.get("status"), "retry": p.get("retry")} for p in (prov or [])][:5],
+        }

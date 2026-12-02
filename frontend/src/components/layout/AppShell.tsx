@@ -9,6 +9,7 @@ import { Dialog, DialogContent } from "../ui/dialog";
 import { buildNav } from "@/lib/nav";
 import { useCatalog, useLiveIntegrations } from "@/lib/queries";
 import { api } from "@/lib/api";
+import { useAlertCount } from "@/lib/home";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ username }: { username: string }) {
@@ -21,7 +22,7 @@ export function AppShell({ username }: { username: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const sections = useMemo(() => buildNav(catalog.data, integrations.data), [catalog.data, integrations.data]);
-  const alertCount = (integrations.data ?? []).filter((i) => i.enabled && (i.status.state === "error" || i.status.state === "offline")).length;
+  const alertCount = useAlertCount().data?.count ?? 0;
 
   useEffect(() => localStorage.setItem("arrhub-sidebar", collapsed ? "collapsed" : "expanded"), [collapsed]);
   useEffect(() => {
@@ -43,7 +44,7 @@ export function AppShell({ username }: { username: string }) {
   };
 
   return (
-    <div className="flex h-full">
+    <div className="flex min-h-full">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-elevated focus:px-3 focus:py-2">Skip to content</a>
       <aside className={cn("hidden shrink-0 border-e border-border bg-bg-subtle/60 transition-[width] duration-200 md:block", collapsed ? "w-[68px]" : "w-64")}>
         <div className="sticky top-0 h-screen">

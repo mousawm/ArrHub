@@ -6,9 +6,9 @@ import { cn } from "@/lib/utils";
 import { IntegrationsSettings } from "./Integrations";
 import { AccountSettings } from "./Account";
 import { AppearanceSettings } from "./Appearance";
+import { HomeSettings } from "./HomeSettings";
 
 const LATER: Record<string, { stage: number; text: string }> = {
-  home: { stage: 2, text: "Refresh interval, default widget sizes, summary strip items, and layout reset." },
   trash: { stage: 11, text: "Recyclarr YAML editor, schedule, and which Sonarr/Radarr instances to sync." },
   notifications: { stage: 12, text: "Alert rules (disk, RAM, failing indexers, stuck imports) and Apprise targets." },
   backup: { stage: 12, text: "Export and import all ArrHub settings as an encrypted file." },
@@ -35,6 +35,7 @@ export function SettingsPage() {
             <Route path="integrations" element={<IntegrationsSettings />} />
             <Route path="account" element={<AccountSettings />} />
             <Route path="appearance" element={<AppearanceSettings />} />
+            <Route path="home" element={<HomeSettings />} />
             {Object.entries(LATER).map(([id, v]) => (
               <Route key={id} path={id} element={<EmptyState icon={Construction} title={`${SETTINGS_SECTIONS.find((s) => s.id === id)?.label} settings arrive in Stage ${v.stage}`}>{v.text}</EmptyState>} />
             ))}

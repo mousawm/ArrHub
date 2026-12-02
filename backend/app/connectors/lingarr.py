@@ -60,3 +60,28 @@ class LingarrConnector(BaseConnector):
             "update_available": _pick(info, "newVersion", "updateAvailable"),
             "total_translations": _pick(stats, "totalLinesTranslated", "totalFilesTranslated", "totalTranslations"),
         }
+
+    async def fetch_summary(self) -> dict[str, Any]:
+        """Only fields confirmed in Lingarr's controllers; DTO property names are read defensively."""
+        r = await self.soft(
+            active=self.get("/api/TranslationRequest/active"),
+            recent=self.get("/api/TranslationRequest/requests", params={"pageSize": 10, "pageNumber": 1}),
+            stats=self.get("/api/Statistics"),
+        )
+        active = r["active"] if isinstance(r["active"], list) else []
+        def status(x: Any) -> str:
+            return str(_pick(x, "status") or "").lower()
+        items = _pick(r["recent"], "items", "data", "results") if isinstance(r["recent"], dict) else r["recent"]
+        items = items if isinstance(items, list) else []
+        done = next((x for x in items if status(x) == "completed"), None)
+        def title(x: Any) -> str | None:
+            return _pick(x, "title", "mediaTitle", "subtitleToTranslate")
+        return {
+            "active": len(active) if r["active"] is not None else None,
+            "in_progress": sum(1 for x in active if status(x) in ("inprogress", "in_progress", "1")),
+            "queued": sum(1 for x in active if status(x) in ("pending", "0")),
+            "last_completed": {"title": title(done), "completed_at": _pick(done, "completedAt", "updatedAt"),
+                               "target": _pick(done, "targetLanguage")} if done else None,
+            "total_files": _pick(r["stats"], "totalFilesTranslated"),
+            "total_lines": _pick(r["stats"], "totalLinesTranslated"),
+        }

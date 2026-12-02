@@ -115,3 +115,21 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+class Alert(Base):
+    """A condition detected across the stack. Rows persist so acknowledge/snooze/history work."""
+    __tablename__ = "alerts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    integration_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    severity: Mapped[str] = mapped_column(String(16))  # info | warning | error
+    category: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(255))
+    message: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(255), default="")
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -1,6 +1,6 @@
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, pct
 
 
 class ProxmoxConnector(BaseConnector):
@@ -39,3 +39,37 @@ class ProxmoxConnector(BaseConnector):
         nodes = await self.get("/api2/json/nodes")
         names = [n.get("node") for n in (nodes.get("data") or [])] if isinstance(nodes, dict) else []
         return data.get("version"), {"release": data.get("release"), "nodes": names}
+
+    async def fetch_summary(self) -> dict[str, Any]:
+        nodes = await self.memoized("nodes", 300, lambda: self.get("/api2/json/nodes"))
+        names = [n.get("node") for n in (nodes.get("data") or [])]
+        node = str(self.creds.get("node") or "").strip() or (names[0] if names else None)
+        if not node:
+            raise ConnectorError("bad_response", "No Proxmox nodes visible to this token (check PVEAuditor on '/')")
+        r = await self.soft(
+            status=self.get(f"/api2/json/nodes/{node}/status"),
+            guests=self.get("/api2/json/cluster/resources", params={"type": "vm"}),
+            storage=self.get(f"/api2/json/nodes/{node}/storage"),
+        )
+        st = (r["status"] or {}).get("data") or {} if isinstance(r["status"], dict) else {}
+        mem = st.get("memory") or {}
+        guests = []
+        for g in ((r["guests"] or {}).get("data") or []) if isinstance(r["guests"], dict) else []:
+            if g.get("template"):
+                continue
+            guests.append({"vmid": g.get("vmid"), "name": g.get("name"), "type": g.get("type"), "node": g.get("node"),
+                           "status": g.get("status"), "cpu": round(100 * (g.get("cpu") or 0), 1), "cpus": g.get("maxcpu"),
+                           "mem": g.get("mem"), "maxmem": g.get("maxmem"), "mem_pct": pct(g.get("mem"), g.get("maxmem")),
+                           "disk": g.get("disk"), "maxdisk": g.get("maxdisk"), "uptime": g.get("uptime")})
+        running = [g for g in guests if g["status"] == "running"]
+        storage = [{"id": s.get("storage"), "type": s.get("type"), "used": s.get("used"), "total": s.get("total"),
+                    "used_pct": pct(s.get("used"), s.get("total"))}
+                   for s in ((r["storage"] or {}).get("data") or []) if isinstance(r["storage"], dict) and s.get("active") and s.get("total")]
+        return {
+            "node": node, "cpu": round(100 * (st.get("cpu") or 0), 1) if st else None,
+            "cpus": (st.get("cpuinfo") or {}).get("cpus"), "mem_used": mem.get("used"), "mem_total": mem.get("total"),
+            "mem_pct": pct(mem.get("used"), mem.get("total")), "load": st.get("loadavg"), "uptime": st.get("uptime"),
+            "storage": storage, "guests_running": len(running), "guests_stopped": len(guests) - len(running),
+            "top": sorted(running, key=lambda g: g["cpu"], reverse=True)[:3],
+            "guests": {str(g["vmid"]): g for g in guests},
+        }

@@ -241,7 +241,10 @@ async def recheck(iid: int, db: Session = Depends(get_db)):
     row = db.get(Integration, iid)
     if not row:
         raise HTTPException(404, "Integration not found")
-    return (await poller.check(row)).model_dump(mode="json")
+    snap = await poller.check(row)
+    from ..services.alerts import run_alerts
+    await run_alerts()
+    return snap.model_dump(mode="json")
 
 
 @router.delete("/{iid}")
@@ -252,7 +255,6 @@ def delete_integration(iid: int, request: Request, db: Session = Depends(get_db)
     label = f"{row.type}:{row.name}"
     db.delete(row)
     db.commit()
-    poller.invalidate(iid)
-    poller.cache.pop(iid, None)
+    poller.forget(iid)
     audit(db, request, user, "integration.delete", label)
     return {"ok": True}
