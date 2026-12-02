@@ -9,7 +9,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { RouteTabs } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn, formatBytes, timeAgo } from "@/lib/utils";
+import { isReadOnly } from "@/lib/apps";
+import { useHome } from "@/lib/home";
+import { Cpu, Lock, MemoryStick } from "lucide-react";
+import { ArrStatusTab, ArrLogsTab } from "./apps/arr/StatusTab";
+import { ArrQueueTab } from "./apps/arr/QueueTab";
+import { ArrLibraryTab } from "./apps/arr/LibraryTab";
+import { ArrActionsMenu } from "./apps/arr/ActionsMenu";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
@@ -30,6 +37,16 @@ const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
 const STAGE: Record<string, number> = {
   sonarr: 3, radarr: 3, qbittorrent: 5, sabnzbd: 5, prowlarr: 6, seerr: 7, jellyfin: 7, plex: 7, proxmox: 9, bazarr: 10, lingarr: 10,
 };
+/** Tabs that arrive in a later stage than the app's main stage. */
+const TAB_STAGE: Record<string, number> = { "manual-import": 4, settings: 12 };
+
+type TabComponent = (p: { app: Integration }) => React.ReactNode;
+/** Implemented views per app type. Anything missing shows an honest "coming in Stage N" state. */
+const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | undefined> = {
+  sonarr: { status: ArrStatusTab, queue: ArrQueueTab, library: ArrLibraryTab, logs: ArrLogsTab },
+  radarr: { status: ArrStatusTab, queue: ArrQueueTab, library: ArrLibraryTab, logs: ArrLogsTab },
+};
+const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu };
 
 export function tabsFor(caps: Capabilities | undefined) {
   return caps ? TAB_DEFS.filter((t) => caps[t.cap]) : TAB_DEFS.slice(0, 1);
@@ -52,14 +69,19 @@ export function AppTabPage() {
       <RouteTabs layoutId={`tabs-${app.id}`} tabs={tabs.map((t) => ({ to: `/app/${app.id}/${t.path}`, label: t.label }))} />
       <Routes>
         <Route index element={<Navigate to="status" replace />} />
-        <Route path="status" element={<StatusTab app={app} />} />
-        {tabs.filter((t) => t.path !== "status").map((t) => (
-          <Route key={t.path} path={t.path} element={
-            <EmptyState icon={Construction} title={`${t.label} is on the way`} action={<Button variant="secondary" asChild><a href={app.native_url} target="_blank" rel="noreferrer"><ExternalLink /> Open {meta?.name}</a></Button>}>
-              This view is planned for Stage {STAGE[app.type] ?? "later"} of the build. Until then, use {meta?.name}'s own interface.
-            </EmptyState>
-          } />
-        ))}
+        {tabs.map((t) => {
+          const Comp = TAB_COMPONENTS[app.type]?.[t.path] ?? (t.path === "status" ? StatusTab : null);
+          const bad = app.status.state === "error" || app.status.state === "offline";
+          return (
+            <Route key={t.path} path={t.path} element={
+              Comp && (t.path === "status" || !bad) ? <Comp app={app} /> : Comp ? <StatusTab app={app} /> : (
+                <EmptyState icon={Construction} title={`${t.label} is on the way`} action={<Button variant="secondary" asChild><a href={app.native_url} target="_blank" rel="noreferrer"><ExternalLink /> Open {meta?.name}</a></Button>}>
+                  This view is planned for Stage {TAB_STAGE[t.path] ?? STAGE[app.type] ?? "later"} of the build. Until then, use {meta?.name}'s own interface.
+                </EmptyState>
+              )
+            } />
+          );
+        })}
         <Route path="*" element={<Navigate to="status" replace />} />
       </Routes>
     </div>
@@ -68,6 +90,10 @@ export function AppTabPage() {
 
 function Header({ app, icon, typeName }: { app: Integration; icon: string; typeName: string }) {
   const recheck = useRecheck();
+  const home = useHome(30);
+  const lxc = home.data?.widgets[String(app.id)]?.lxc;
+  const Actions = HEADER_ACTIONS[app.type];
+  const healthy = app.status.state === "online";
   return (
     <div className="flex flex-wrap items-center gap-4">
       <AppIcon icon={icon} accent={app.accent} size="lg" />
@@ -79,12 +105,24 @@ function Header({ app, icon, typeName }: { app: Integration; icon: string; typeN
         <p className="mt-0.5 text-sm text-muted">
           {typeName}{app.status.version ? ` · v${app.status.version}` : ""} · {app.host}:{app.port}{app.url_base}
         </p>
+        <div className="mt-1.5 flex flex-wrap gap-2 empty:hidden">
+          {lxc && (
+            <span className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-0.5 text-xs tabular text-muted" title={`Proxmox ${lxc.type} ${lxc.vmid} · ${lxc.status}`}>
+              <span className="font-medium text-fg">{lxc.type.toUpperCase()} {lxc.vmid}</span>
+              <span className="flex items-center gap-1"><Cpu className="size-3" />{lxc.cpu}%</span>
+              <span className="flex items-center gap-1"><MemoryStick className="size-3" />{formatBytes(lxc.mem, 0)} / {formatBytes(lxc.maxmem, 0)}</span>
+              <span className={lxc.status === "running" ? "text-ok" : "text-err"}>{lxc.status}</span>
+            </span>
+          )}
+          {isReadOnly(app) && <span className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-0.5 text-xs text-muted"><Lock className="size-3" /> Read-only</span>}
+        </div>
       </div>
       <div className="flex gap-2">
         <Button variant="ghost" size="sm" onClick={() => recheck.mutate(app.id)} disabled={recheck.isPending} aria-label="Re-check now">
           <RefreshCw className={cn(recheck.isPending && "animate-spin")} /> Re-check
         </Button>
         <Button variant="ghost" size="sm" asChild><Link to={`/settings/integrations?edit=${app.id}`}><Settings2 /> Edit</Link></Button>
+        {Actions && healthy && !isReadOnly(app) && <Actions app={app} />}
         <Button variant="secondary" size="sm" asChild><a href={app.native_url} target="_blank" rel="noreferrer"><ExternalLink /> Open native UI</a></Button>
       </div>
     </div>

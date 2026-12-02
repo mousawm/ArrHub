@@ -55,6 +55,10 @@ class Poller:
         for d in (self.cache, self.summaries, self.summary_errors, self.history, self.memo, self._next_due):
             d.pop(integration_id, None)
 
+    def poke(self, integration_id: int) -> None:
+        """Something changed in the app (e.g. a write from ArrHub): re-poll soon, keep cached data."""
+        self._next_due[integration_id] = 0
+
     def invalidate(self, integration_id: int) -> None:
         """Settings changed: drop cached data and re-check on the next tick."""
         self.forget(integration_id)

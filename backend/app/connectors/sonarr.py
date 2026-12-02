@@ -1,14 +1,24 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from .arr import ServarrConnector, iso, servarr_common, summarize_health, summarize_queue, summarize_storage
+from .arr import iso, servarr_common, summarize_health, summarize_queue, summarize_storage
+from .media_arr import MediaArrConnector
 from .base import Capabilities, ConnectorMeta, api_key_field
 
 WHERE = "In Sonarr: Settings → General → Security → API Key."
 
 
-class SonarrConnector(ServarrConnector):
+class SonarrConnector(MediaArrConnector):
     api_prefix = "/api/v3"
+    kind = "series"
+    library_path = "/api/v3/series"
+    editor_ids_key = "seriesIds"
+    COMMANDS = {
+        "rss_sync": ("RssSync", None), "refresh_all": ("RefreshSeries", None), "rescan_all": ("RescanSeries", None),
+        "search_missing": ("MissingEpisodeSearch", None), "search_cutoff": ("CutoffUnmetEpisodeSearch", None),
+        "check_downloads": ("RefreshMonitoredDownloads", None),
+    }
+    ITEM_COMMANDS = {"search": ("SeriesSearch", "seriesId"), "refresh": ("RefreshSeries", "seriesId"), "rescan": ("RescanSeries", "seriesId")}
     meta = ConnectorMeta(
         type="sonarr", name="Sonarr", description="TV series collection manager and PVR.",
         section="media", default_port=8989, accent="#0ea5e9", icon="tv", auth_method="X-Api-Key header",
@@ -38,3 +48,39 @@ class SonarrConnector(ServarrConnector):
             "health": summarize_health(common["health"]),
             "storage": summarize_storage(common["roots"], common["disks"]),
         }
+
+    def queue_params(self) -> dict[str, Any]:
+        return {**super().queue_params(), "includeSeries": "true", "includeEpisode": "true"}
+
+    def queue_media(self, r: dict) -> tuple[str, str, int | None]:
+        ep = r.get("episode") or {}
+        label = f"S{ep.get('seasonNumber') or 0:02d}E{ep.get('episodeNumber') or 0:02d}" + (f" · {ep['title']}" if ep.get("title") else "") if ep else ""
+        return (r.get("series") or {}).get("title") or r.get("title") or "Unknown", label, r.get("seriesId")
+
+    def normalize(self, x: dict, profiles: dict[int, str]) -> dict[str, Any]:
+        st = x.get("statistics") or {}
+        have, want = st.get("episodeFileCount") or 0, st.get("episodeCount") or 0
+        return {
+            "id": x.get("id"), "title": x.get("title"), "sort_title": x.get("sortTitle") or (x.get("title") or "").lower(),
+            "year": x.get("year"), "monitored": x.get("monitored"), "status": x.get("status"), "network": x.get("network"),
+            "poster": self.poster(x.get("images")), "profile": profiles.get(x.get("qualityProfileId")),
+            "size": st.get("sizeOnDisk"), "have": have, "want": want, "total_episodes": st.get("totalEpisodeCount"),
+            "percent": round(st.get("percentOfEpisodes") or 0, 1), "missing": max(0, want - have), "has_file": have > 0,
+            "seasons": st.get("seasonCount"), "added": x.get("added"), "path": x.get("path"), "genres": x.get("genres") or [],
+            "tvdb_id": x.get("tvdbId"), "tmdb_id": x.get("tmdbId"), "imdb_id": x.get("imdbId"), "slug": x.get("titleSlug"),
+            "overview": x.get("overview"), "runtime": x.get("runtime"), "rating": (x.get("ratings") or {}).get("value"),
+            "next_airing": x.get("nextAiring"),
+        }
+
+    async def item_extra(self, raw: dict) -> dict[str, Any]:
+        eps = await self.get("/api/v3/episode", params={"seriesId": raw.get("id")})
+        seasons: dict[int, dict] = {}
+        for e in eps or []:
+            s = seasons.setdefault(e.get("seasonNumber") or 0, {"season": e.get("seasonNumber") or 0, "episodes": 0, "have": 0, "missing": 0, "monitored": 0})
+            s["episodes"] += 1
+            s["have"] += 1 if e.get("hasFile") else 0
+            s["monitored"] += 1 if e.get("monitored") else 0
+            aired = e.get("airDateUtc")
+            if e.get("monitored") and not e.get("hasFile") and aired and aired < iso(datetime.now(timezone.utc)):
+                s["missing"] += 1
+        return {"season_stats": sorted(seasons.values(), key=lambda x: x["season"])}

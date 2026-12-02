@@ -1,0 +1,54 @@
+import httpx
+import respx
+
+from app.db import AuditLog, SessionLocal
+
+SON = {"type": "sonarr", "name": "Sonarr", "host": "10.0.0.5", "port": 8989, "credentials": {"api_key": "k"}}
+
+
+def add(c, **kw):
+    r = c.post("/api/integrations", json=SON | kw)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+@respx.mock
+def test_action_audited(authed):
+    iid = add(authed)
+    respx.post("http://10.0.0.5:8989/api/v3/command").mock(return_value=httpx.Response(201, json={"id": 5, "name": "RssSync", "status": "queued"}))
+    r = authed.post(f"/api/apps/{iid}/actions", json={"action": "rss_sync"})
+    assert r.status_code == 200 and r.json()["id"] == 5
+    with SessionLocal() as db:
+        assert db.query(AuditLog).filter(AuditLog.action == "action.rss_sync").count() == 1
+
+
+def test_read_only_blocks_writes(authed):
+    iid = add(authed, options={"read_only": True})
+    for path, body in (("actions", {"action": "rss_sync"}), ("queue/remove", {"ids": [1]}), ("library/monitor", {"ids": [1], "monitored": True})):
+        r = authed.post(f"/api/apps/{iid}/{path}", json=body)
+        assert r.status_code == 403 and "read-only" in r.json()["detail"]
+
+
+def test_unsupported_operation_404(authed):
+    iid = add(authed, type="plex", name="Plex", port=32400, credentials={"token": "t"})
+    assert authed.get(f"/api/apps/{iid}/queue").status_code == 404
+
+
+def test_disabled_integration_409(authed):
+    iid = add(authed, enabled=False)
+    assert authed.get(f"/api/apps/{iid}/queue").status_code == 409
+
+
+@respx.mock
+def test_upstream_error_502_and_unknown_action_400(authed):
+    iid = add(authed)
+    respx.get("http://10.0.0.5:8989/api/v3/queue").mock(return_value=httpx.Response(401))
+    r = authed.get(f"/api/apps/{iid}/queue")
+    assert r.status_code == 502 and r.json()["detail"]["kind"] == "auth"
+    assert authed.post(f"/api/apps/{iid}/actions", json={"action": "nuke_it"}).status_code == 400
+    assert authed.post(f"/api/apps/{iid}/actions", json={"action": "../x"}).status_code == 422
+
+
+def test_mediacover_proxy_allowlist(authed):
+    iid = add(authed)
+    assert authed.get(f"/api/integrations/{iid}/image", params={"path": "/api/v3/system/status"}).status_code == 404

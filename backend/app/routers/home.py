@@ -23,6 +23,8 @@ STORAGE_LOW_PCT_FREE = 15.0
 IMAGE_PATHS = {
     "jellyfin": re.compile(r"^/Items/[A-Za-z0-9-]+/Images/Primary$"),
     "plex": re.compile(r"^/library/metadata/\d+/(thumb|art)(/\d+)?$"),
+    "sonarr": re.compile(r"^/MediaCover/\d+/poster(-250|-500)?\.jpg$"),
+    "radarr": re.compile(r"^/MediaCover/\d+/poster(-250|-500)?\.jpg$"),
 }
 
 
@@ -120,9 +122,11 @@ async def image(iid: int, path: str = Query(max_length=300), db: Session = Depen
             resp = await connector.request("GET", "/photo/:/transcode", expect_json=False,
                                            params={"width": 240, "height": 360, "minSize": 1, "upscale": 1, "url": path},
                                            headers={"Accept": "image/*"})
-        else:
+        elif row.type == "jellyfin":
             resp = await connector.request("GET", path, expect_json=False, params={"maxHeight": 360, "quality": 85},
                                            headers={"Accept": "image/*"})
+        else:
+            resp = await connector.request("GET", path, expect_json=False, headers={"Accept": "image/*"})
     except ConnectorError as e:
         raise HTTPException(502, e.message) from e
     finally:

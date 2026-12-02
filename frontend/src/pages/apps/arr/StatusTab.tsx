@@ -1,0 +1,130 @@
+import { useState } from "react";
+import { AlertOctagon, AlertTriangle, ArrowUpCircle, ChevronRight, ExternalLink, HardDrive, Info } from "lucide-react";
+import { appErr, useApp } from "@/lib/apps";
+import type { Integration } from "@/lib/types";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Bar, Pill } from "@/components/widgets/primitives";
+import { EmptyState } from "@/components/States";
+import { Button } from "@/components/ui/button";
+import { cn, formatBytes, timeAgo } from "@/lib/utils";
+
+interface Health { type: string; source: string; message: string; wiki_url?: string }
+interface Log { time: string; level: string; logger: string; message: string; exception: string }
+interface StatusData {
+  system: Record<string, string | boolean | null>; health: Health[] | null;
+  disks: { path: string; label: string; free: number; total: number }[] | null;
+  root_folders: { path: string; free: number; total: number }[]; logs: Log[];
+  update: { available: string | null; installed: string | null }; _partial: string[] | null;
+}
+
+export function LogLine({ l }: { l: Log }) {
+  const [open, setOpen] = useState(false);
+  const Icon = l.level === "error" || l.level === "fatal" ? AlertOctagon : l.level === "warn" ? AlertTriangle : Info;
+  const tone = l.level === "error" || l.level === "fatal" ? "text-err" : l.level === "warn" ? "text-warn" : "text-faint";
+  return (
+    <li className="py-2">
+      <button className="flex w-full items-start gap-2 text-start" onClick={() => setOpen((o) => !o)} aria-expanded={open} disabled={!l.exception}>
+        <Icon className={cn("mt-0.5 size-3.5 shrink-0", tone)} />
+        <span className="min-w-0 flex-1">
+          <span className="block break-words text-[13px]">{l.message}</span>
+          <span className="text-[11px] text-faint">{l.logger} · {new Date(l.time).toLocaleString()}</span>
+        </span>
+        {l.exception && <ChevronRight className={cn("mt-0.5 size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />}
+      </button>
+      {open && l.exception && <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-bg-subtle p-3 text-[11px] leading-relaxed text-muted scrollbar-thin">{l.exception}</pre>}
+    </li>
+  );
+}
+
+export function ArrStatusTab({ app }: { app: Integration }) {
+  const q = useApp<StatusData>(app.id, "status", { refetchMs: 30_000 });
+  if (q.isLoading) return <div className="grid gap-4 lg:grid-cols-3"><Skeleton className="h-60 rounded-2xl lg:col-span-2" /><Skeleton className="h-60 rounded-2xl" /></div>;
+  if (q.isError || !q.data) return <EmptyState icon={AlertOctagon} title="Couldn't load status" action={<Button onClick={() => q.refetch()}>Retry</Button>}>{appErr(q.error)}</EmptyState>;
+  const d = q.data;
+  const sys = d.system;
+  const health = d.health ?? [];
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <div className="space-y-4 lg:col-span-2">
+        <Card className="p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Health</h2>
+            {health.length === 0 ? <Pill tone="ok">All checks passing</Pill> : <Pill tone="warn">{health.length} issue{health.length === 1 ? "" : "s"}</Pill>}
+          </div>
+          {health.length > 0 && (
+            <ul className="mt-3 divide-y divide-border">
+              {health.map((h, i) => (
+                <li key={i} className="flex items-start gap-3 py-2.5">
+                  {h.type === "error" ? <AlertOctagon className="mt-0.5 size-4 shrink-0 text-err" /> : h.type === "warning" ? <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" /> : <Info className="mt-0.5 size-4 shrink-0 text-faint" />}
+                  <div className="min-w-0 flex-1"><p className="text-sm">{h.message}</p><p className="text-xs text-faint">{h.source}</p></div>
+                  {h.wiki_url && <a href={h.wiki_url} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 text-xs text-muted hover:text-fg">Wiki <ExternalLink className="size-3" /></a>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold">Recent warnings & errors</h2>
+          {d.logs.length ? <ul className="mt-2 divide-y divide-border">{d.logs.slice(0, 12).map((l, i) => <LogLine key={i} l={l} />)}</ul>
+            : <p className="mt-3 text-sm text-muted">No recent warnings or errors in the log.</p>}
+        </Card>
+      </div>
+      <div className="space-y-4">
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold">System</h2>
+          {d.update.available && (
+            <p className="mt-3 flex items-center gap-2 rounded-lg border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs text-sky-500"><ArrowUpCircle className="size-4" /> Update available: v{d.update.available}</p>
+          )}
+          <dl className="mt-3 space-y-2 text-sm">
+            {([["Version", sys.version], ["Branch", sys.branch], ["OS", [sys.osName, sys.osVersion].filter(Boolean).join(" ")], ["Runtime", sys.runtimeVersion],
+              ["Database", sys.databaseType], ["Docker", sys.isDocker == null ? null : sys.isDocker ? "Yes" : "No"], ["App data", sys.appData], ["URL base", sys.urlBase || "/"],
+              ["Started", sys.startTime ? timeAgo(String(sys.startTime)) : null]] as [string, unknown][]).filter(([, v]) => v).map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3"><dt className="text-faint">{k}</dt><dd className="truncate text-end font-medium">{String(v)}</dd></div>
+            ))}
+          </dl>
+        </Card>
+        <Card className="p-5">
+          <h2 className="flex items-center gap-2 text-sm font-semibold"><HardDrive className="size-4 text-faint" /> Disk space</h2>
+          <ul className="mt-3 space-y-3">
+            {(d.disks ?? []).filter((x) => x.total).map((x) => {
+              const used = 100 * (1 - x.free / x.total);
+              const isRoot = d.root_folders.some((r) => r.path.startsWith(x.path) && x.path !== "/");
+              return (
+                <li key={x.path}>
+                  <div className="mb-1 flex justify-between gap-2 text-xs"><span className="truncate font-medium">{x.path}{isRoot && <span className="ms-1.5 text-faint">media</span>}</span><span className="shrink-0 text-muted tabular">{formatBytes(x.free)} free</span></div>
+                  <Bar value={used} auto label={`${x.path} usage`} />
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+export function ArrLogsTab({ app }: { app: Integration }) {
+  const q = useApp<Log[]>(app.id, "logs", { refetchMs: 30_000 });
+  const [level, setLevel] = useState<"all" | "warn" | "error">("all");
+  const [search, setSearch] = useState("");
+  if (q.isLoading) return <Skeleton className="h-96 rounded-2xl" />;
+  if (q.isError) return <EmptyState icon={AlertOctagon} title="Couldn't load logs" action={<Button onClick={() => q.refetch()}>Retry</Button>}>{appErr(q.error)}</EmptyState>;
+  const rows = (q.data ?? []).filter((l) => (level === "all" || (level === "warn" ? ["warn", "error", "fatal"] : ["error", "fatal"]).includes(l.level))
+    && (!search || `${l.message} ${l.logger}`.toLowerCase().includes(search.toLowerCase())));
+  return (
+    <Card className="p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label="Log level" className="flex rounded-xl border border-border p-0.5">
+          {(["all", "warn", "error"] as const).map((l) => (
+            <button key={l} role="radio" aria-checked={level === l} onClick={() => setLevel(l)} className={cn("rounded-lg px-3 py-1 text-sm capitalize", level === l ? "bg-fg/[0.08] font-medium" : "text-muted hover:text-fg")}>{l === "warn" ? "Warnings+" : l === "error" ? "Errors" : "All"}</button>
+          ))}
+        </div>
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter messages" aria-label="Filter log messages"
+          className="h-8 min-w-48 flex-1 rounded-xl border border-border bg-bg-subtle px-3 text-sm outline-none focus:border-ring" />
+        <span className="text-xs text-faint">{rows.length} entries (latest 200)</span>
+      </div>
+      <ul className="mt-3 divide-y divide-border">{rows.map((l, i) => <LogLine key={i} l={l} />)}</ul>
+    </Card>
+  );
+}

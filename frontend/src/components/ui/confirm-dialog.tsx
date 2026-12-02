@@ -10,7 +10,7 @@ export interface DiffRow { field: string; from: ReactNode; to: ReactNode }
  * require typing `confirmText` exactly.
  */
 export function ConfirmDialog({
-  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, confirmText, onConfirm, busy,
+  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, confirmText, onConfirm, busy, children,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -22,6 +22,7 @@ export function ConfirmDialog({
   confirmText?: string;
   onConfirm: () => void;
   busy?: boolean;
+  children?: ReactNode;
 }) {
   const [typed, setTyped] = useState("");
   const ok = !confirmText || typed === confirmText;
@@ -52,6 +53,7 @@ export function ConfirmDialog({
               </table>
             </div>
           )}
+          {children && <div className="mt-4">{children}</div>}
           {confirmText && (
             <div className="mt-4 space-y-2">
               <p className="text-sm">Type <span className="rounded-md bg-fg/10 px-1.5 py-0.5 font-mono text-[13px]">{confirmText}</span> to confirm.</p>

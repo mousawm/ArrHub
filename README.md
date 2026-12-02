@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 2 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout) and a basic **Notifications Center**. Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 3 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, and full **Sonarr/Radarr tabs** (status, queue, library, logs, actions). Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -15,6 +15,21 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Notifications Center:** collects connection failures, *arr health warnings, blocked or failed imports, failing indexers, missing subtitles, pending requests, disks over 85% and RAM over 90% (node and LXC). It also flags dependencies, e.g. "Radarr can't search: Prowlarr offline". You can acknowledge, snooze (1 h to 1 week) or filter alerts. Resolved alerts stay in History for 14 days. Configurable thresholds and Apprise delivery arrive in Stage 12.
 
 ---
+
+### Sonarr & Radarr tabs
+- **Status:** health checks with wiki links, system info, an update-available badge, disk space (media disks marked), and recent warnings and errors with expandable stack traces. The **Logs** tab shows the latest 200 entries with level and text filters.
+- **Queue:** filter by *Downloading / Needs attention / Importing / Waiting*, search, sort, expand a row for status messages, output path and download ID, and select rows for bulk actions:
+  - **Grab now** for delayed releases.
+  - **Blocklist & search again** to reject a bad release and look for another one.
+  - **Remove**, optionally deleting the download from the client.
+  The client name links to that download client's tab once it's configured.
+- **Library:** virtualized poster grid or list (thousands of items stay smooth), search, filters (monitored, missing, complete, continuing/ended), and sorting. Click a title to open a drawer with seasons, file and quality details, links to TMDB/IMDb/TVDB, and **Search / Refresh / Rescan / Monitor** actions.
+- **Actions menu** in the header: RSS Sync, Search missing, Search cutoff unmet, Refresh/Rescan all, and Check finished downloads. A toast follows each command until it finishes.
+- **Write safety:**
+  - Every write action asks for confirmation with a before/after summary.
+  - Removing from the queue requires typing the title, and every write action is recorded in the audit log.
+  - Setting an integration to **Read-only** hides all write controls and is also enforced by the server.
+- **LXC mapping:** if the integration has a Proxmox LXC ID, the tab header shows that container's live CPU and RAM.
 
 ## Contents
 1. [Create the ArrHub LXC on Proxmox](#1-create-the-arrhub-lxc-on-proxmox)
@@ -241,7 +256,7 @@ cd frontend && npm test && npm run build
 |---|---|---|
 | 1 | Layout shell, design system, auth, Settings → Integrations (registry, catalog, test connection), dynamic sidebar | ✅ |
 | 2 | Home (summary strip, per-app widgets, customizable layout) and Notifications Center (basic) | ✅ |
-| 3 | Sonarr/Radarr status, queue, library | |
+| 3 | Sonarr/Radarr status, queue, library | ✅ |
 | 4 | Manual Import | |
 | 5 | qBittorrent, SABnzbd | |
 | 6 | Prowlarr | |
