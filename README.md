@@ -118,7 +118,7 @@ Every credential field in ArrHub has a **"Where do I find this?"** tooltip. In s
 | Radarr | 7878 | API key | Settings → General → Security → API Key |
 | Prowlarr | 9696 | API key | Settings → General → Security → API Key |
 | Bazarr | 6767 | API key | Settings → General → Security → API Key |
-| Lingarr | 9876 | API key (optional) | Only if authentication is enabled in Lingarr |
+| Lingarr | 9876 | API key (optional) | Generate one in Lingarr's settings (authentication section). Not needed if you turned authentication off during Lingarr's onboarding |
 | Seerr | 5055 | API key | Settings → General → API Key |
 | Jellyfin | 8096 | API key | Dashboard → Advanced → API Keys → **+** (name it `ArrHub`) |
 | Plex | 32400 | X-Plex-Token | In Plex Web: any item → ⋯ → **Get Info → View XML**; copy the `X-Plex-Token=` value from the URL. Or read `PlexOnlineToken` in the server's `Preferences.xml`. |
@@ -242,7 +242,7 @@ cd frontend && npm test && npm run build
 | 7 | Seerr, Jellyfin, Plex | |
 | 8 | Media Timeline, deep links, global search, activity feed | |
 | 9 | Proxmox and LXC mapping | |
-| 10 | Bazarr, Lingarr (Lingarr features only where its API supports them) | |
+| 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | |
 | 11 | Recyclarr / TRaSH sync | |
 | 12 | App-settings editing, alert rules, Apprise, settings export/import | |
 

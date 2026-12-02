@@ -167,13 +167,18 @@ async def test_proxmox_bad_token_format():
 
 
 @respx.mock
-async def test_lingarr_reachability_only():
-    respx.get("http://192.168.1.10:9876/").mock(return_value=httpx.Response(200, text="<title>Lingarr</title>"))
+async def test_lingarr_version_and_key():
+    respx.get("http://192.168.1.10:9876/api/Version").mock(
+        return_value=httpx.Response(200, json={"currentVersion": "1.0.4", "latestVersion": "1.0.4", "newVersion": False}))
+    stats = respx.get("http://192.168.1.10:9876/api/Statistics").mock(return_value=httpx.Response(200, json={"totalFilesTranslated": 12}))
+    res = await LingarrConnector(cfg(9876, creds={"api_key": "lk"})).test_connection()
+    assert res.ok and res.version == "1.0.4" and stats.calls[0].request.headers["X-Api-Key"] == "lk"
+    stats.mock(return_value=httpx.Response(401, json={"message": "Authentication required", "authenticated": False}))
     res = await LingarrConnector(cfg(9876, creds={})).test_connection()
-    assert res.ok and res.version is None
-    respx.get("http://192.168.1.10:9876/").mock(return_value=httpx.Response(200, text="<title>nginx</title>"))
+    assert res.error_kind == "auth"
+    stats.mock(return_value=httpx.Response(403, json={"message": "Onboarding required", "onboardingRequired": True}))
     res = await LingarrConnector(cfg(9876, creds={})).test_connection()
-    assert not res.ok
+    assert res.error_kind == "config" and "onboarding" in res.message
 
 
 def test_all_registered_connectors_have_unique_types():
