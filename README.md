@@ -1,2 +1,250 @@
 # ArrHub
-Dashboard to manage arr services
+
+A self-hosted control center for a homelab media stack (Sonarr, Radarr, Prowlarr, Bazarr, Lingarr, Seerr, Jellyfin, Plex, qBittorrent, SABnzbd) and the Proxmox host it runs on.
+
+ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to every app **over the LAN by IP:port**, through each app's HTTP API. It doesn't need shared Docker networks, container hostnames, or access to another app's files.
+
+All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
+
+> **Build status: Stage 1 of 12.** Stage 1 includes the layout shell, design system, authentication, connector registry, Settings → Integrations (catalog, test connection, multi-instance, enable/disable, reorder), the dynamic sidebar, and live connection status. Later stages are listed in the [Roadmap](#roadmap).
+
+---
+
+## Contents
+1. [Create the ArrHub LXC on Proxmox](#1-create-the-arrhub-lxc-on-proxmox)
+2. [Install and start ArrHub](#2-install-and-start-arrhub)
+3. [Network: static IPs and reachability](#3-network-static-ips-and-reachability)
+4. [Where to find each API key / token](#4-where-to-find-each-api-key--token)
+5. [Proxmox API token with minimal permissions](#5-proxmox-api-token-with-minimal-permissions)
+6. [Updating ArrHub](#6-updating-arrhub)
+7. [Backup and restore](#7-backup-and-restore)
+8. [Security model](#8-security-model)
+9. [Development](#9-development)
+10. [Roadmap](#roadmap)
+
+---
+
+## 1. Create the ArrHub LXC on Proxmox
+
+Recommended size: **1–2 vCPU, 1 GB RAM, 8 GB disk**, Debian 12, unprivileged.
+
+**Using the web UI:** Datacenter → your node → **Create CT**
+- *General:* hostname `arrhub`, keep **Unprivileged container** checked, set a root password or SSH key.
+- *Template:* `debian-12-standard` (download it first under *local → CT Templates → Templates* if needed).
+- *Disks:* 8 GB. *CPU:* 2 cores. *Memory:* 1024 MB, swap 512 MB.
+- *Network:* bridge `vmbr0`, **IPv4 static** (e.g. `192.168.1.50/24`, gateway `192.168.1.1`), or DHCP with a reservation (see §3).
+- Finish without starting, then open **Options → Features** and enable **nesting** and **keyctl** (Docker needs both in an unprivileged LXC).
+
+**Or, from the Proxmox host shell:**
+```bash
+pct create 150 local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst \
+  --hostname arrhub --cores 2 --memory 1024 --swap 512 \
+  --rootfs local-lvm:8 --unprivileged 1 --features nesting=1,keyctl=1 \
+  --net0 name=eth0,bridge=vmbr0,ip=192.168.1.50/24,gw=192.168.1.1 \
+  --onboot 1 --start 1
+```
+(Adjust the template file name to what `pveam list local` shows, and the ID/IP to your network.)
+
+## 2. Install and start ArrHub
+
+Inside the LXC (`pct enter 150` or SSH), install Docker:
+```bash
+apt update && apt install -y ca-certificates curl git
+```
+```bash
+curl -fsSL https://get.docker.com | sh
+```
+```bash
+docker compose version
+```
+
+Get ArrHub and create your `.env`:
+```bash
+git clone https://github.com/mousawm/ArrHub.git /opt/arrhub && cd /opt/arrhub
+```
+```bash
+cp .env.example .env
+```
+```bash
+sed -i "s|^ARRHUB_SECRET_KEY=.*|ARRHUB_SECRET_KEY=$(openssl rand -base64 48 | tr -d '\n')|" .env
+```
+
+Build and start:
+```bash
+docker compose up -d --build
+```
+
+Open `http://<arrhub-ip>:8765`. On first run you create the admin account, then land on Home with an **Add your first app** button.
+
+`.env` holds bootstrap settings only:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ARRHUB_PORT` | `8765` | Host port |
+| `TZ` | `Asia/Amman` | Timezone |
+| `PUID` / `PGID` | `1000` | Owner of `./config` on the host; the app runs as this non-root user |
+| `ARRHUB_SECRET_KEY` | (required) | Encrypts stored API keys/tokens at rest. **Keep it safe; if it changes, stored credentials can't be decrypted and you have to re-enter them.** |
+| `ARRHUB_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS behind a reverse proxy |
+
+Persistent data lives in `./config` (`arrhub.db`, SQLite). The container has a health check on `/api/health`, so `docker ps` shows `healthy`.
+
+## 3. Network: static IPs and reachability
+
+ArrHub stores each app as `IP:port`, so every app LXC needs a **stable address**:
+- Give each LXC a static IP in its Proxmox network settings, **or** create a DHCP reservation for each LXC's MAC address on your router. (Find the MAC under *CT → Network*.)
+- Do the same for ArrHub's own LXC.
+
+Check reachability **from the ArrHub LXC** before adding an app:
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://192.168.1.21:8989/api/v3/system/status
+```
+`401` means reachable (no key sent). A timeout or `000` means a network or firewall problem.
+
+Firewall notes:
+- If the **Proxmox firewall** is enabled on an app's LXC, allow inbound TCP on that app's port from ArrHub's IP (*CT → Firewall → Add*).
+- Check any firewall inside the app's LXC (`ufw`, `nftables`).
+- qBittorrent: if you enabled *Bypass authentication for clients in whitelisted IP subnets*, include ArrHub's IP, or enter the Web UI username and password in ArrHub.
+- Proxmox API: port **8006** on the host, HTTPS with a self-signed certificate by default. Leave **Verify TLS** off unless you installed a trusted certificate.
+
+When a test fails, ArrHub tells you which of these went wrong: **unreachable**, **timed out**, **TLS error**, **invalid credentials**, **API not found** (usually a wrong URL base), or **unexpected response** (wrong app or port).
+
+## 4. Where to find each API key / token
+
+Every credential field in ArrHub has a **"Where do I find this?"** tooltip. In summary:
+
+| App | Default port | Credential | Where |
+|---|---|---|---|
+| Sonarr | 8989 | API key | Settings → General → Security → API Key |
+| Radarr | 7878 | API key | Settings → General → Security → API Key |
+| Prowlarr | 9696 | API key | Settings → General → Security → API Key |
+| Bazarr | 6767 | API key | Settings → General → Security → API Key |
+| Lingarr | 9876 | API key (optional) | Only if authentication is enabled in Lingarr |
+| Seerr | 5055 | API key | Settings → General → API Key |
+| Jellyfin | 8096 | API key | Dashboard → Advanced → API Keys → **+** (name it `ArrHub`) |
+| Plex | 32400 | X-Plex-Token | In Plex Web: any item → ⋯ → **Get Info → View XML**; copy the `X-Plex-Token=` value from the URL. Or read `PlexOnlineToken` in the server's `Preferences.xml`. |
+| qBittorrent | 8080 | Username / password | Tools → Options → Web UI → Authentication |
+| SABnzbd | 8080 | API key | Config → General → Security → **API Key** (not the NZB key) |
+| Proxmox VE | 8006 | API token | See §5 |
+
+If an app runs under a sub-path (e.g. behind a reverse proxy at `/sonarr`), put that in **URL base**.
+
+## 5. Proxmox API token with minimal permissions
+
+Create a dedicated user and a token, and grant **read-only** access. Run on the Proxmox host:
+
+```bash
+pveum user add arrhub@pve --comment "ArrHub dashboard"
+```
+```bash
+pveum acl modify / --users arrhub@pve --roles PVEAuditor
+```
+```bash
+pveum user token add arrhub@pve arrhub --privsep 0
+```
+
+The last command prints the token **secret once**. In ArrHub, enter:
+- **Token ID:** `arrhub@pve!arrhub`
+- **Token secret:** the UUID it printed
+- **Node name:** optional (e.g. `pve`)
+
+**Power actions** (start/shutdown/reboot LXCs) are off by default. To allow them, create a small role and assign it, then turn on *Allow LXC/VM power actions* for the integration in ArrHub:
+```bash
+pveum role add ArrHubPower --privs "VM.PowerMgmt"
+```
+```bash
+pveum acl modify /vms --users arrhub@pve --roles ArrHubPower
+```
+
+(With `--privsep 0` the token inherits the user's permissions. If you prefer privilege separation, use `--privsep 1` and assign the same roles to the token itself: `--tokens 'arrhub@pve!arrhub'`.)
+
+## 6. Updating ArrHub
+
+```bash
+cd /opt/arrhub && git pull
+```
+```bash
+docker compose up -d --build
+```
+```bash
+docker image prune -f
+```
+Your data in `./config` and your `.env` are kept across updates.
+
+## 7. Backup and restore
+
+ArrHub's state lives in two places: **`./config/`** (SQLite database) and **`.env`** (in particular `ARRHUB_SECRET_KEY`, which is required to decrypt the stored credentials).
+
+**File-level backup:**
+```bash
+cd /opt/arrhub && docker compose stop
+```
+```bash
+tar czf ~/arrhub-backup-$(date +%F).tar.gz config .env
+```
+```bash
+docker compose start
+```
+To restore, extract the archive into `/opt/arrhub` on a fresh install and run `docker compose up -d`.
+
+**Proxmox LXC backup:** the simplest option is to back up the whole ArrHub container with Proxmox (*Datacenter → Backup*, or `vzdump 150 --mode snapshot`). It captures Docker, `.env` and `./config` together.
+
+**In-app export:** an encrypted export/import of all ArrHub settings arrives in Stage 12 (*Settings → Backup*).
+
+## 8. Security model
+
+- **Use ArrHub on your LAN, or behind a reverse proxy that adds its own authentication** (Authelia, Authentik, Cloudflare Access, etc.). Don't expose it directly to the internet.
+- A login is required. Passwords are hashed with **bcrypt**, and the login endpoint is rate-limited (5 attempts per minute per IP and username).
+- Sessions use an **httpOnly, SameSite=Strict** cookie. Mutating API calls also require an `X-Requested-With` header, so another site can't forge them.
+- The **backend is the only component that talks to your apps.** API keys and tokens are encrypted at rest (Fernet, key derived from `ARRHUB_SECRET_KEY`) and are **never sent to the browser**. The UI only learns whether a secret is set.
+- Secrets are never logged. Every write action is recorded in the **audit log** (Settings → Account & Security) with secrets redacted.
+- Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration, and every destructive action requires typing the item's name to confirm.
+- The container runs as a **non-root** user (`PUID`/`PGID`).
+
+## 9. Development
+
+```
+backend/   FastAPI app (connectors, poller, auth, API) + pytest suite
+frontend/  React + Vite + TypeScript + Tailwind + Radix (shadcn-style) + TanStack Query
+docker/    entrypoint
+```
+
+**Adding a new app type** takes one connector file in `backend/app/connectors/` (metadata, form fields, capabilities, `fetch_version()`), registered in `connectors/__init__.py`. The Settings catalog, connection form, sidebar entry, Home widget and sub-tabs are all generated from that metadata. App-specific views then get their own tab component and Home widget.
+
+Backend:
+```bash
+cd backend && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+```
+```bash
+cd backend && .venv/bin/pytest
+```
+```bash
+cd backend && ARRHUB_CONFIG_DIR=../config .venv/bin/uvicorn app.main:app --port 8765 --reload
+```
+
+Frontend (proxies `/api` to port 8765):
+```bash
+cd frontend && npm ci && npm run dev
+```
+```bash
+cd frontend && npm test && npm run build
+```
+
+## Roadmap
+
+| Stage | Scope | Status |
+|---|---|---|
+| 1 | Layout shell, design system, auth, Settings → Integrations (registry, catalog, test connection), dynamic sidebar | ✅ |
+| 2 | Home (summary strip, per-app widgets, customizable layout) and Notifications Center (basic) | |
+| 3 | Sonarr/Radarr status, queue, library | |
+| 4 | Manual Import | |
+| 5 | qBittorrent, SABnzbd | |
+| 6 | Prowlarr | |
+| 7 | Seerr, Jellyfin, Plex | |
+| 8 | Media Timeline, deep links, global search, activity feed | |
+| 9 | Proxmox and LXC mapping | |
+| 10 | Bazarr, Lingarr (Lingarr features only where its API supports them) | |
+| 11 | Recyclarr / TRaSH sync | |
+| 12 | App-settings editing, alert rules, Apprise, settings export/import | |
+
+## License
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,30 @@
+import type { Catalog, Integration, SectionId } from "./types";
+
+export interface NavApp { id: number; name: string; type: string; icon: string; accent: string; href: string; state: Integration["status"]["state"] }
+export interface NavSection { id: SectionId | "tools"; label: string; items: NavApp[]; tools?: { id: string; label: string; href: string }[] }
+
+/**
+ * Build the sidebar purely from saved integrations + the connector catalog.
+ * Disabled integrations and empty sections are omitted. TRaSH appears only when a
+ * Sonarr or Radarr instance is configured and enabled.
+ */
+export function buildNav(catalog: Catalog | undefined, integrations: Integration[] | undefined): NavSection[] {
+  if (!catalog) return [];
+  const meta = Object.fromEntries(catalog.connectors.map((c) => [c.type, c]));
+  const enabled = (integrations ?? []).filter((i) => i.enabled && meta[i.type]).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const sections: NavSection[] = catalog.sections
+    .map((s) => ({
+      id: s.id,
+      label: s.label,
+      items: enabled
+        .filter((i) => meta[i.type].section === s.id)
+        .map((i) => ({ id: i.id, name: i.name, type: i.type, icon: meta[i.type].icon, accent: i.accent, href: `/app/${i.id}`, state: i.status.state })),
+    }))
+    .filter((s) => s.items.length > 0);
+
+  const tools: NonNullable<NavSection["tools"]> = [];
+  if (enabled.some((i) => i.type === "sonarr" || i.type === "radarr")) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
+  tools.push({ id: "notifications", label: "Notifications", href: "/notifications" });
+  sections.push({ id: "tools", label: "Tools", items: [], tools });
+  return sections;
+}
