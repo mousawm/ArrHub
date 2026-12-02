@@ -124,10 +124,10 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 ## 5. Decisions log
 | # | Decision | Status |
 |---|---|---|
-| D1 | App "logos" are accent-tinted lucide icon tiles, not trademarked logos (can bundle official logos later) | Proposed. **Awaiting owner confirmation** |
-| D2 | Enable/disable and drag-reorder apply instantly with an **Undo** toast instead of a confirmation dialog. Form saves show a before/after diff. Destructive actions require typing a name | Proposed. **Awaiting confirmation** |
-| D3 | Queue removal type-to-confirm uses the **series/movie title**, not the release name. Bulk removal requires typing `remove N` | Proposed (Stage 3). **Awaiting confirmation** |
-| D4 | Library grid/list choice is remembered globally, not per instance | Proposed (Stage 3) |
+| D1 | App "logos" are accent-tinted lucide icon tiles, not trademarked logos | ✅ **Approved by owner** (keep icon tiles) |
+| D2 | Enable/disable and drag-reorder apply instantly with an **Undo** toast instead of a confirmation dialog. Form saves show a before/after diff. Destructive actions require typing a name. Apply the same pattern to future quick, reversible toggles | ✅ **Approved by owner** |
+| D3 | Type-to-confirm uses the **human-readable title** (series/movie title), not the release name. Bulk actions require typing `remove N`. Apply the same convention to future destructive actions (e.g. torrent delete in Stage 5) | ✅ **Approved by owner** |
+| D4 | Library grid/list choice is remembered globally (one choice for all instances) | ✅ **Approved by owner** |
 | D5 | Unbuilt tabs show "Coming in Stage N" plus **Open native UI**. Never fake functionality | Agreed |
 | D6 | Lingarr: implement only what its source confirms | Agreed |
 | D7 | Notifiarr: **no dedicated integration.** Use it only as a possible Apprise delivery target (verify Apprise support in Stage 12) | Recommended to owner |
@@ -248,7 +248,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 ---
 
 ## 7. Open items / follow-ups
-- Owner confirmation pending for **D1–D4**.
+- D1–D4 approved by the owner. **D13** (Manual Import confirmation without type-to-confirm) is still open for owner feedback.
 - Add **Alembic migrations** before the first schema change to an existing table.
 - Queue "time left" shows `0m` for completed items. Consider "–".
 - Manual Import: no interactive "reprocess" of a single file and no episode auto-suggest by filename when Sonarr can't parse it. Revisit if needed.
