@@ -2,8 +2,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .arr import iso, servarr_common, summarize_health, summarize_queue, summarize_storage
-from .media_arr import MediaArrConnector
-from .base import Capabilities, ConnectorMeta, api_key_field
+from .media_arr import MediaArrConnector, import_common, scan_common
+from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
 
 WHERE = "In Radarr: Settings → General → Security → API Key."
 
@@ -91,3 +91,12 @@ class RadarrConnector(MediaArrConnector):
             "runtime": x.get("runtime"), "rating": ((x.get("ratings") or {}).get("tmdb") or {}).get("value"),
             "in_cinemas": x.get("inCinemas"), "digital_release": x.get("digitalRelease"), "physical_release": x.get("physicalRelease"),
         }
+
+    def _scan_item(self, x: dict) -> dict[str, Any]:
+        movie = x.get("movie") or {}
+        return scan_common(x) | {"media_id": movie.get("id"), "media_title": movie.get("title"), "media_year": movie.get("year")}
+
+    def _import_file(self, f: dict) -> dict[str, Any]:
+        if not f.get("media_id"):
+            raise ConnectorError("config", f"Choose a movie for {f.get('path')}")
+        return import_common(f) | {"movieId": f["media_id"]}

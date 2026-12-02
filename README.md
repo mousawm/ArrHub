@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 3 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, and full **Sonarr/Radarr tabs** (status, queue, library, logs, actions). Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 4 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), and **Manual Import**. Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -29,6 +29,10 @@ All configuration happens in the web UI (**Settings**). There are no config file
   - Every write action asks for confirmation with a before/after summary.
   - Removing from the queue requires typing the title, and every write action is recorded in the audit log.
   - Setting an integration to **Read-only** hides all write controls and is also enforced by the server.
+- **Manual Import:**
+  - Start from a stuck queue item (**Import manually**) or browse folders as Sonarr/Radarr see them. Download folders and root folders are offered as shortcuts.
+  - Each file shows why it was rejected. Match it to a series and episodes (or a movie), quality and languages, singly or in bulk, then choose Auto, Move or Copy.
+  - ArrHub only submits files that came from a recent scan.
 - **LXC mapping:** if the integration has a Proxmox LXC ID, the tab header shows that container's live CPU and RAM.
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
@@ -259,7 +263,7 @@ cd frontend && npm test && npm run build
 | 1 | Layout shell, design system, auth, Settings → Integrations (registry, catalog, test connection), dynamic sidebar | ✅ |
 | 2 | Home (summary strip, per-app widgets, customizable layout) and Notifications Center (basic) | ✅ |
 | 3 | Sonarr/Radarr status, queue, library | ✅ |
-| 4 | Manual Import | |
+| 4 | Manual Import | ✅ |
 | 5 | qBittorrent, SABnzbd | |
 | 6 | Prowlarr | |
 | 7 | Seerr, Jellyfin, Plex | |

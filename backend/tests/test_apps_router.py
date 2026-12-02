@@ -52,3 +52,15 @@ def test_upstream_error_502_and_unknown_action_400(authed):
 def test_mediacover_proxy_allowlist(authed):
     iid = add(authed)
     assert authed.get(f"/api/integrations/{iid}/image", params={"path": "/api/v3/system/status"}).status_code == 404
+
+
+def test_manual_import_guards(authed):
+    ro = add(authed, name="RO", options={"read_only": True})
+    body = {"files": [{"path": "/a.mkv", "media_id": 1, "episode_ids": [1], "quality": {"quality": {"id": 1}}}], "import_mode": "move"}
+    assert authed.post(f"/api/apps/{ro}/manual-import", json=body).status_code == 403
+    rw = add(authed, name="RW")
+    r = authed.post(f"/api/apps/{rw}/manual-import", json=body)
+    assert r.status_code == 400 and "Scan the folder again" in r.json()["detail"]["message"]
+    assert authed.post(f"/api/apps/{rw}/manual-import", json={**body, "import_mode": "hardlink"}).status_code == 422
+    plex = add(authed, type="plex", name="Plex", port=32400, credentials={"token": "t"})
+    assert authed.get(f"/api/apps/{plex}/manual-import", params={"folder": "/x"}).status_code == 404

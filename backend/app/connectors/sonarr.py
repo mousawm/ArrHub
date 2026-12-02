@@ -2,8 +2,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .arr import iso, servarr_common, summarize_health, summarize_queue, summarize_storage
-from .media_arr import MediaArrConnector
-from .base import Capabilities, ConnectorMeta, api_key_field
+from .media_arr import MediaArrConnector, import_common, scan_common
+from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
 
 WHERE = "In Sonarr: Settings → General → Security → API Key."
 
@@ -84,3 +84,26 @@ class SonarrConnector(MediaArrConnector):
             if e.get("monitored") and not e.get("hasFile") and aired and aired < iso(datetime.now(timezone.utc)):
                 s["missing"] += 1
         return {"season_stats": sorted(seasons.values(), key=lambda x: x["season"])}
+
+    def _scan_item(self, x: dict) -> dict[str, Any]:
+        series = x.get("series") or {}
+        eps = x.get("episodes") or []
+        return scan_common(x) | {
+            "media_id": series.get("id"), "media_title": series.get("title"),
+            "season": x.get("seasonNumber"), "episode_ids": [e.get("id") for e in eps],
+            "episodes": [{"id": e.get("id"), "season": e.get("seasonNumber"), "episode": e.get("episodeNumber"), "title": e.get("title")} for e in eps],
+            "release_type": x.get("releaseType"),
+        }
+
+    def _import_file(self, f: dict) -> dict[str, Any]:
+        if not f.get("media_id") or not f.get("episode_ids"):
+            raise ConnectorError("config", f"Choose a series and episode(s) for {f.get('path')}")
+        out = import_common(f) | {"seriesId": f["media_id"], "episodeIds": f["episode_ids"]}
+        if f.get("release_type"):
+            out["releaseType"] = f["release_type"]
+        return out
+
+    async def episodes(self, series_id: int) -> list[dict[str, Any]]:
+        eps = await self.get("/api/v3/episode", params={"seriesId": series_id})
+        return [{"id": e.get("id"), "season": e.get("seasonNumber"), "episode": e.get("episodeNumber"), "title": e.get("title"),
+                 "has_file": e.get("hasFile"), "air_date": e.get("airDateUtc")} for e in eps or []]

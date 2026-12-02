@@ -10,7 +10,7 @@ export interface DiffRow { field: string; from: ReactNode; to: ReactNode }
  * require typing `confirmText` exactly.
  */
 export function ConfirmDialog({
-  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, confirmText, onConfirm, busy, children,
+  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, confirmText, onConfirm, busy, children, wide,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -23,6 +23,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   busy?: boolean;
   children?: ReactNode;
+  wide?: boolean;
 }) {
   const [typed, setTyped] = useState("");
   const ok = !confirmText || typed === confirmText;
@@ -30,7 +31,7 @@ export function ConfirmDialog({
     <AD.Root open={open} onOpenChange={(o) => { if (!o) setTyped(""); onOpenChange(o); }}>
       <AD.Portal>
         <AD.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
-        <AD.Content className="fixed start-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-y-1/2 ltr:-translate-x-1/2 rtl:translate-x-1/2 rounded-2xl border border-border-strong bg-elevated p-6 shadow-2xl">
+        <AD.Content className={`fixed start-1/2 top-1/2 z-50 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-md"} -translate-y-1/2 ltr:-translate-x-1/2 rtl:translate-x-1/2 rounded-2xl border border-border-strong bg-elevated p-6 shadow-2xl`}>
           <AD.Title className="text-base font-semibold">{title}</AD.Title>
           <AD.Description asChild>
             <div className="mt-1.5 text-sm text-muted">{description}</div>

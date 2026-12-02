@@ -55,3 +55,12 @@ describe("Queue tab", () => {
     expect(confirm).toBeEnabled();
   });
 });
+
+describe("Queue → Manual Import", () => {
+  it("offers Import manually for blocked items", async () => {
+    const user = userEvent.setup();
+    renderQueue(false, [{ ...base, status: "completed", tracked_state: "importBlocked", tracked_status: "warning", attention: true }]);
+    await user.click(screen.getByRole("button", { name: "Actions for Show" }));
+    expect(await screen.findByRole("menuitem", { name: /Import manually/ })).toBeInTheDocument();
+  });
+});

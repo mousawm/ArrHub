@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -85,6 +85,27 @@ async def logs(iid: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "logs")
 
 
+@router.get("/{iid}/filesystem")
+async def filesystem(iid: int, path: str = Query("", max_length=1024), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "filesystem", path)
+
+
+@router.get("/{iid}/manual-import")
+async def manual_import_scan(iid: int, folder: str | None = Query(None, max_length=1024),
+                             download_id: str | None = Query(None, max_length=256), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "manual_import_scan", folder, download_id)
+
+
+@router.get("/{iid}/manual-import/options")
+async def manual_import_options(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "manual_import_options")
+
+
+@router.get("/{iid}/library/{item_id}/episodes")
+async def episodes(iid: int, item_id: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "episodes", item_id)
+
+
 @router.get("/{iid}/commands/{cid}")
 async def command_status(iid: int, cid: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "command_status", cid)
@@ -142,6 +163,38 @@ async def run_action(iid: int, body: ActionIn, request: Request, db: Session = D
     _writable(row)
     result = await _call(row, "run_action", body.action, body.ids)
     audit(db, request, user, f"action.{body.action}", row.name, body.model_dump())
+    _after_write(row)
+    return result
+
+
+class ImportFile(BaseModel):
+    path: str = Field(min_length=1, max_length=2048)
+    folder_name: str | None = None
+    media_id: int | None = None
+    episode_ids: list[int] = []
+    quality: dict
+    languages: list[dict] = []
+    release_group: str | None = None
+    download_id: str | None = None
+    indexer_flags: int = 0
+    release_type: str | None = None
+    label: str = ""  # human-readable target, audit only
+
+
+class ManualImportIn(BaseModel):
+    files: list[ImportFile] = Field(min_length=1, max_length=500)
+    import_mode: str = Field(default="auto", pattern="^(auto|move|copy)$")
+
+
+@router.post("/{iid}/manual-import")
+async def manual_import(iid: int, body: ManualImportIn, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    result = await _call(row, "manual_import", [f.model_dump() for f in body.files], body.import_mode)
+    audit(db, request, user, "manual_import", row.name, {
+        "mode": body.import_mode, "count": len(body.files),
+        "files": [{"path": f.path, "target": f.label} for f in body.files[:50]]})
     _after_write(row)
     return result
 

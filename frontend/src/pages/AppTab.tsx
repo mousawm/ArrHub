@@ -17,6 +17,7 @@ import { ArrStatusTab, ArrLogsTab } from "./apps/arr/StatusTab";
 import { ArrQueueTab } from "./apps/arr/QueueTab";
 import { ArrLibraryTab } from "./apps/arr/LibraryTab";
 import { ArrActionsMenu } from "./apps/arr/ActionsMenu";
+import { ArrManualImportTab } from "./apps/arr/ManualImportTab";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
@@ -38,13 +39,13 @@ const STAGE: Record<string, number> = {
   sonarr: 3, radarr: 3, qbittorrent: 5, sabnzbd: 5, prowlarr: 6, seerr: 7, jellyfin: 7, plex: 7, proxmox: 9, bazarr: 10, lingarr: 10,
 };
 /** Tabs that arrive in a later stage than the app's main stage. */
-const TAB_STAGE: Record<string, number> = { "manual-import": 4, settings: 12 };
+const TAB_STAGE: Record<string, number> = { settings: 12 };
 
 type TabComponent = (p: { app: Integration }) => React.ReactNode;
 /** Implemented views per app type. Anything missing shows an honest "coming in Stage N" state. */
 const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | undefined> = {
-  sonarr: { status: ArrStatusTab, queue: ArrQueueTab, library: ArrLibraryTab, logs: ArrLogsTab },
-  radarr: { status: ArrStatusTab, queue: ArrQueueTab, library: ArrLibraryTab, logs: ArrLogsTab },
+  sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
+  radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
 };
 const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu };
 

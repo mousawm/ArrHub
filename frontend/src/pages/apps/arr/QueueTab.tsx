@@ -1,8 +1,8 @@
 import { Fragment, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertOctagon, AlertTriangle, ArrowDownUp, Ban, ChevronRight, Download, Inbox, MoreHorizontal, RefreshCw, Search, Trash2 } from "lucide-react";
+import { AlertOctagon, AlertTriangle, ArrowDownUp, Ban, ChevronRight, Download, Import, Inbox, MoreHorizontal, RefreshCw, Search, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, isReadOnly, useApp, useArrCommand } from "@/lib/apps";
 import { useLiveIntegrations } from "@/lib/queries";
@@ -60,6 +60,8 @@ export function ArrQueueTab({ app }: { app: Integration }) {
   const integrations = useLiveIntegrations();
   const qc = useQueryClient();
   const cmd = useArrCommand(app);
+  const navigate = useNavigate();
+  const importLink = (i: QueueItem) => `/app/${app.id}/manual-import?downloadId=${encodeURIComponent(i.download_id ?? "")}`;
   const ro = isReadOnly(app);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
@@ -194,6 +196,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                               <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`Actions for ${i.media_title}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
                               <DropdownMenuContent>
                                 {i.status === "delay" && <DropdownMenuItem onSelect={() => grab.mutate([i.id])}><Download /> Grab now</DropdownMenuItem>}
+                                {i.download_id && st.group !== "waiting" && <DropdownMenuItem onSelect={() => navigate(importLink(i))}><Import /> Import manually…</DropdownMenuItem>}
                                 <DropdownMenuItem onSelect={() => openRemove([i], { blocklist: true })}><Ban /> Blocklist & search again</DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem onSelect={() => openRemove([i])} className="text-err [&_svg]:text-err"><Trash2 /> Remove…</DropdownMenuItem>
@@ -206,6 +209,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                         <tr className="border-b border-border bg-bg-subtle/60">
                           <td colSpan={ro ? 8 : 9} className="px-10 py-3 text-xs">
                             {i.messages.length > 0 && <ul className="mb-2 space-y-1">{i.messages.map((m, k) => <li key={k} className={cn("flex gap-1.5", i.attention ? "text-warn" : "text-muted")}><AlertTriangle className="mt-px size-3 shrink-0" />{m}</li>)}</ul>}
+                            {i.attention && i.download_id && !ro && <Button size="sm" className="mb-3" onClick={() => navigate(importLink(i))}><Import /> Import manually</Button>}
                             <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-muted sm:grid-cols-4">
                               <div><dt className="text-faint">Indexer</dt><dd>{i.indexer ?? "–"}</dd></div>
                               <div><dt className="text-faint">Protocol</dt><dd>{i.protocol ?? "–"}</dd></div>

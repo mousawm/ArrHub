@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–3 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 4 – Manual Import**.
+- Current status: **Stages 1–4 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 5 – Download clients (qBittorrent, SABnzbd)**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -61,15 +61,15 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 
 ### 2.2 Generic app API (pattern for every future app)
 `/api/apps/{integration_id}/{operation}`. A route works for any connector that implements the method, and returns **404 "not supported"** otherwise.
-- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `commands/{cid}`.
-- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`.
+- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `commands/{cid}`.
+- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`).
 - **Every write:** an allow-listed op/command only, **403 if the integration is read-only**, **409 if disabled**, audit-logged, then `poller.poke()` so the cache refreshes soon.
 - Upstream errors become **502** with `{message, kind}`. Config/unsupported action becomes **400**.
 
 ### 2.3 Frontend layout (`frontend/src/`)
-- `lib/`: `api.ts` (fetch wrapper; always sends `X-Requested-With: ArrHub`), `queries.ts`, `home.ts` (home data, layout merge, prefs, alerts hooks), `apps.ts` (generic app hooks, command runner with progress toasts, action lists), `nav.ts` (**pure** sidebar builder), `theme.tsx`, `types.ts`, `utils.ts` (formatters).
-- `components/`: `ui/*` (button, input, switch, dialog, confirm-dialog with diff + type-to-confirm, dropdown, tooltip, tabs, skeleton, card, badge), `layout/*` (AppShell, Sidebar, Topbar, CommandPalette), `widgets/*` (WidgetFrame, per-type bodies, primitives), `SummaryStrip`, `Status`, `States`, `AppIcon`.
-- `pages/`: `Auth`, `Home`, `Notifications`, `AppTab` (capability-driven sub-tabs + **TAB_COMPONENTS registry** per type + `HEADER_ACTIONS`), `apps/arr/*` (Status/Logs, Queue, Library, ItemDrawer, ActionsMenu), `settings/*` (Integrations, IntegrationForm, HomeSettings, Account, Appearance, SettingsLayout).
+- `lib/`: `api.ts` (fetch wrapper; always sends `X-Requested-With: ArrHub`), `queries.ts`, `home.ts` (home data, layout merge, prefs, alerts hooks), `apps.ts` (generic app hooks, `followCommand` progress toasts, action lists), `manualImport.ts` (pure row validation / payload builder), `nav.ts` (**pure** sidebar builder), `theme.tsx`, `types.ts`, `utils.ts` (formatters).
+- `components/`: `ui/*` (button, input, switch, dialog, confirm-dialog with diff + type-to-confirm + `wide`, combobox (searchable single/multi select), dropdown, tooltip, tabs, skeleton, card, badge), `layout/*` (AppShell, Sidebar, Topbar, CommandPalette), `widgets/*` (WidgetFrame, per-type bodies, primitives), `SummaryStrip`, `Status`, `States`, `AppIcon`.
+- `pages/`: `Auth`, `Home`, `Notifications`, `AppTab` (capability-driven sub-tabs + **TAB_COMPONENTS registry** per type + `HEADER_ACTIONS`), `apps/arr/*` (Status/Logs, Queue, ManualImport, Library, ItemDrawer, ActionsMenu), `settings/*` (Integrations, IntegrationForm, HomeSettings, Account, Appearance, SettingsLayout).
 - Sub-tab ↔ capability map: Status (`has_status`), Now Playing (`has_sessions`), Requests, Queue, Manual Import, Library, Indexers, Wanted (`has_subtitles`), Jobs (`has_translations`), Containers & VMs (`has_power_actions`), Settings, Logs.
 
 ### 2.4 Adding a new app type (recipe)
@@ -108,7 +108,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 
 | App | Auth | Connection check | Notes |
 |---|---|---|---|
-| Sonarr v4 / Radarr v5+ (API v3) | `X-Api-Key` | `GET /api/v3/system/status` (`appName` used to detect the wrong app) | queue `?includeSeries&includeEpisode` / `includeMovie`; bulk `DELETE /api/v3/queue/bulk?removeFromClient&blocklist&skipRedownload` body `{ids}`; `POST /queue/grab/bulk`; `POST /command {name,...}` + `GET /command/{id}`; editor `PUT /series/editor {seriesIds, monitored}` / `/movie/editor {movieIds,...}`; posters `/MediaCover/{id}/poster-250.jpg` (proxied). |
+| Sonarr v4 / Radarr v5+ (API v3) | `X-Api-Key` | `GET /api/v3/system/status` (`appName` used to detect the wrong app) | queue `?includeSeries&includeEpisode` / `includeMovie`; bulk `DELETE /api/v3/queue/bulk?removeFromClient&blocklist&skipRedownload` body `{ids}`; `POST /queue/grab/bulk`; `POST /command {name,...}` + `GET /command/{id}`; editor `PUT /series/editor {seriesIds, monitored}` / `/movie/editor {movieIds,...}`; posters `/MediaCover/{id}/poster-250.jpg` (proxied). Manual import: `GET /filesystem?path=&includeFiles=false&allowFoldersWithoutTrailingSlashes=true`, `GET /manualimport?folder=|downloadId=&filterExistingFiles=true` (items carry `rejections[{reason,type: permanent|temporary}]`), `GET /qualitydefinition`, `GET /language`, submit `POST /command {name:"ManualImport", importMode: auto|move|copy, files:[{path, folderName, seriesId+episodeIds | movieId, quality, languages, releaseGroup, downloadId, indexerFlags, releaseType}]}`. |
 | Prowlarr (API v1) | `X-Api-Key` | `GET /api/v1/system/status` | `/indexer`, `/indexerstatus` (`disabledTill`), `/indexerstats?startDate&endDate`, `/health`. |
 | Bazarr | `X-API-KEY` | `GET /api/system/status` → `data.bazarr_version` | `/api/badges` (episodes, movies, providers, status), `/api/providers`. |
 | **Lingarr** (github.com/lingarr-translate/lingarr) | optional `X-Api-Key` (only enforced when Lingarr user auth is on; 403 `onboardingRequired` before onboarding) | `GET /api/Version` (anonymous) + `GET /api/Statistics` (auth probe) | Port 9876. Controllers: `TranslationRequest` (`/active`, `/requests?pageSize&pageNumber`, `/{id}`, `/cancel`, `/remove`, `/retry`, `/resume`), `Translate` (`/file`, `/bulk`, `/languages`), `Statistics` (`""`, `/daily/{days}`), `Media` (`/movies`, `/shows`, `/include`), `Schedule` (`/jobs`, `/job/start {JobName}`, `/job/automation`), `Setting`, `Logs/stream` (SSE). SignalR hubs `TranslationRequestsHub`, `JobProgressHub` (routes *unverified*). DTO field names *unverified* (parsed defensively). No URL-base support found. lingarr.com docs were unreachable. |
@@ -135,6 +135,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D9 | Alert thresholds fixed for now (disk ≥85%, RAM ≥90%, storage low <15% free). Duration-based rules ("stuck > 30 min", "indexer failing > 1 h") deferred to Stage 12 rules engine | Done (Stage 2) |
 | D10 | Summary strip is computed server-side. Heavy library calls memoized (Sonarr/Radarr lists 5 min, Plex section counts and Jellyfin counts 10 min). Speed history = last 60 samples per download client | Done |
 | D11 | Home layout and Home settings stored as **per-user prefs** (`home_layout`, `home_settings`) | Done |
+| D12 | Manual Import only submits **paths returned by a scan in the last hour** (per-integration memo), so ArrHub can't be used to import arbitrary paths | Done (Stage 4) |
+| D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4). Owner may adjust |
 
 ---
 
@@ -145,8 +147,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 1 | Layout shell, design system, auth, Settings → Integrations (registry, catalog, test connection), dynamic sidebar | ✅ `d07839c` (+ Lingarr verified API `57c7b0e`) |
 | 2 | Home (summary strip, widgets, customizable layout) + Notifications Center (basic) | ✅ `6fb1988` |
 | 3 | Sonarr/Radarr status, queue, library (+ logs, actions) | ✅ `d7ed6e6` |
-| 4 | Manual Import | ⏭ next |
-| 5 | Download clients (qBittorrent, SABnzbd) | |
+| 4 | Manual Import | ✅ (see git log, "Stage 4") |
+| 5 | Download clients (qBittorrent, SABnzbd) | ⏭ next |
 | 6 | Prowlarr | |
 | 7 | Seerr + Jellyfin + Plex | |
 | 8 | Media Timeline + deep links + global search + Home activity feed | |
@@ -180,9 +182,17 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - **Library:** virtualized poster grid + list, filters, sort, deep-linkable drawer `?item=`, season stats, Search/Refresh/Rescan/Monitor.
 - Header Actions menu (RSS Sync, Search missing, Search cutoff unmet, Refresh/Rescan all, Check finished downloads) with command-progress toasts. LXC chip + read-only badge in the header.
 
+**Stage 4**
+- Manual Import tab (Sonarr & Radarr):
+  - Source **From a download** (queue items, blocked first) or **Browse a folder**, using the *arr host's filesystem (paths as the app sees them) with root-folder and download-folder shortcuts. Deep links `?downloadId=` / `?folder=`.
+  - Results table: rejections (permanent red / temporary amber), searchable series/movie combobox, multi-episode picker (merges scan matches with the series' episode list), quality and multi-language pickers, release group, bulk "apply quality/language to selected", inline validation.
+  - Import mode Auto/Move/Copy, wide confirm dialog (file → target · quality), progress toast via `followCommand`, rescan after.
+- Queue integration: **Import manually** in the row menu and inside expanded blocked rows.
+- Server: path allow-list from recent scans, read-only guard, audit (`manual_import` with files → targets).
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
-**Stage 4: Manual Import (Sonarr/Radarr)**
+**Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
 - Browse a path (`GET /api/v3/filesystem?path=` or start from a queue item's `outputPath`/`downloadId`).
 - List candidate files: `GET /api/v3/manualimport?folder=…` or `?downloadId=…&filterExistingFiles=true`, showing rejections, series/movie, season/episode, quality, language, release group, size.
 - Let the user pick series/movie, episode(s), quality and language per file (lookups via `/series`, `/episode?seriesId=`, `/qualityprofile`/`/qualitydefinition`, `/language`).
@@ -241,6 +251,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Owner confirmation pending for **D1–D4**.
 - Add **Alembic migrations** before the first schema change to an existing table.
 - Queue "time left" shows `0m` for completed items. Consider "–".
+- Manual Import: no interactive "reprocess" of a single file and no episode auto-suggest by filename when Sonarr can't parse it. Revisit if needed.
+- Docker Hub rate limits (429) hit the sandbox build intermittently. Stage 4 image was built with the prebuilt-frontend fallback; the lockfile is unchanged since Stage 3, whose full build succeeded.
 - Seerr widget shows request IDs, not titles (Stage 7).
 - Integration form "Proxmox LXC/VM ID" is a free text field until Stage 9.
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.

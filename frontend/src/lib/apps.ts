@@ -46,23 +46,29 @@ export const ARR_ACTIONS: Record<string, { id: string; label: string; help: stri
 
 const DONE = new Set(["completed", "failed", "aborted", "cancelled", "orphaned"]);
 
+/** Follow an *arr command in a toast until it finishes. Resolves with the final state. */
+export async function followCommand(app: Integration, cmd: CommandState, label: string): Promise<CommandState> {
+  const t = toast.loading(`${label} queued on ${app.name}…`);
+  let cur = cmd;
+  for (let i = 0; i < 120 && !DONE.has((cur.status || "").toLowerCase()); i++) {
+    await new Promise((r) => setTimeout(r, i < 5 ? 1000 : 3000));
+    try { cur = await api<CommandState>(`/api/apps/${app.id}/commands/${cmd.id}`); } catch { break; }
+    if (cur.status === "started") toast.loading(`${label} running on ${app.name}…`, { id: t });
+  }
+  const st = (cur.status || "").toLowerCase();
+  if (st === "completed") toast.success(`${label} finished`, { id: t, description: cur.message ?? undefined });
+  else if (DONE.has(st)) toast.error(`${label} ${st}`, { id: t, description: cur.message ?? undefined });
+  else toast.message(`${label} is still running in ${app.name}`, { id: t, description: "Check the app for progress." });
+  return cur;
+}
+
 /** Run an *arr command and follow its progress in a toast until it completes. */
 export function useArrCommand(app: Integration) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ action, ids, label }: { action: string; ids?: number[]; label: string }) => {
       const cmd = await api<CommandState>(`/api/apps/${app.id}/actions`, { method: "POST", json: { action, ids } });
-      const t = toast.loading(`${label} queued on ${app.name}…`);
-      let cur = cmd;
-      for (let i = 0; i < 120 && !DONE.has((cur.status || "").toLowerCase()); i++) {
-        await new Promise((r) => setTimeout(r, i < 5 ? 1000 : 3000));
-        try { cur = await api<CommandState>(`/api/apps/${app.id}/commands/${cmd.id}`); } catch { break; }
-        if (cur.status === "started") toast.loading(`${label} running on ${app.name}…`, { id: t });
-      }
-      const st = (cur.status || "").toLowerCase();
-      if (st === "completed") toast.success(`${label} finished`, { id: t, description: cur.message ?? undefined });
-      else if (DONE.has(st)) toast.error(`${label} ${st}`, { id: t, description: cur.message ?? undefined });
-      else toast.message(`${label} is still running in ${app.name}`, { id: t, description: "Check the app for progress." });
+      const cur = await followCommand(app, cmd, label);
       qc.invalidateQueries({ queryKey: ["app", app.id] });
       return cur;
     },
