@@ -1,0 +1,276 @@
+# ArrHub: Project Plan & Working Notes
+
+This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
+
+- Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
+- Current status: **Stages 1–3 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 4 – Manual Import**.
+- Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
+
+---
+
+## 1. Product vision
+
+ArrHub is a self-hosted, polished **control center** for a homelab media stack: Sonarr, Radarr, Prowlarr, Lingarr, Bazarr, Seerr, Jellyfin, Plex, qBittorrent / SABnzbd, the **Proxmox host**, and **TRaSH Guides profile syncing via Recyclarr**, all managed from one place.
+
+Design quality target: Linear / Vercel / Grafana. It should not look like a generic admin template. **Home must show the state of the whole stack within 3 seconds.**
+
+### 1.1 Owner's environment (hard constraints)
+- Proxmox VE host. **Every app runs in its own LXC with its own LAN IP.**
+- ArrHub runs as a Docker container inside **its own dedicated LXC** and reaches every app by **LAN IP:port** (e.g. `http://192.168.x.x:8989`).
+- **Never assume** a shared Docker network, container hostnames, or access to other apps' files/volumes. Everything goes through each app's HTTP API.
+- Default timezone `Asia/Amman`. Owner works in English and Arabic, so keep the UI RTL-ready (logical CSS properties).
+
+### 1.2 Core principle: Settings-driven, dynamic app
+- **All configuration lives in Settings.** There are no hand-edited config files and no hardcoded apps.
+- Settings → Integrations shows a **catalog** (logo/icon, description, Add). To add an app: pick it, enter IP/host, port, optional URL base, HTTPS toggle, Verify TLS toggle and credentials, click **Test connection**, then Save.
+- The **sidebar, Home widgets and tabs are generated from saved integrations.** An app appears only after it is added and enabled. Unconfigured apps appear nowhere except the catalog.
+- **Multiple instances** per type (e.g. "Sonarr" + "Sonarr 4K"), each with its own sidebar entry, widget, name and accent.
+- Per integration: enable/disable (hide without deleting), drag-to-reorder (sets sidebar and default Home order), custom name and accent color.
+- A live status dot in the sidebar. An unreachable app stays visible with a red dot, and its tab/widget shows a clear error plus an **Edit connection** link.
+- Home, global search, Media Timeline and Notifications only use configured apps. Features that depend on a missing app are **hidden gracefully**.
+
+---
+
+## 2. Architecture (agreed, do not change without asking)
+
+| Layer | Choice |
+|---|---|
+| Backend | **Python FastAPI**, the **only** component that talks to apps. Keys/tokens never reach the browser. |
+| DB | SQLite in `/config/arrhub.db` (SQLAlchemy 2, WAL). Credentials **Fernet-encrypted** (key derived via HKDF from `ARRHUB_SECRET_KEY`). |
+| Frontend | React 19 + Vite + TypeScript + Tailwind v4 + shadcn-style Radix components, lucide-react, TanStack Query, Recharts, Motion (Framer Motion), dnd-kit, @tanstack/react-virtual, cmdk, sonner. Served by the backend as static files. |
+| Packaging | One multi-stage Docker image (node build → python deps → slim runtime), non-root via PUID/PGID, `HEALTHCHECK /api/health`, `docker-compose.yml` on port **8765**, `./config:/config`, standard bridge network, `init: true`. |
+| Polling | A background **poller** checks each integration on its own interval, collects a **summary**, and caches it in memory. **Home reads the cache, never live calls.** |
+| Extensibility | **Connector registry.** Each app type is one connector class declaring metadata, form fields, capabilities and feature toggles. Catalog, form, sidebar, widgets and sub-tabs are all generated from it. |
+
+### 2.1 Backend layout (`backend/app/`)
+- `config.py`: bootstrap settings (`ARRHUB_*` env). If `ARRHUB_SECRET_KEY` is missing, a key is generated into `/config/.secret_key` with a loud warning.
+- `db.py`: models `User`, `UserSession`, `Integration`, `AuditLog`, `KeyValue` (prefs, keyed `user:{id}:{key}`), `Alert`. Uses `create_all` only, so **no migrations yet** (add Alembic before the first column change to an existing table).
+- `crypto.py` (Fernet), `security.py` (bcrypt, sessions, rate limiter), `audit.py` (secret-scrubbing audit log).
+- `connectors/`
+  - `base.py`: `BaseConnector`, `ConnectorMeta`, `FieldSpec`, `Capabilities`, `FeatureToggle`, `ConnectionConfig`, `TestResult`, `ConnectorError`. Also: typed error classification (`unreachable | timeout | tls | auth | not_found | bad_response | config | unknown`) with user hints, retries on GET, `fetch_version()`, `fetch_summary()`, `poll()`, `memoized()` (cross-poll cache for heavy calls), and `soft()` (parallel calls where one failure doesn't blank the widget; recorded in `_partial`).
+  - `arr.py`: Servarr base (X-Api-Key) plus summary helpers. `media_arr.py`: Sonarr/Radarr ops (status, logs, queue, queue remove/grab, commands, library, item, monitor).
+  - One file per app: `sonarr, radarr, prowlarr, bazarr, lingarr, seerr, jellyfin, plex, qbittorrent, sabnzbd, proxmox`. Registry and `SECTIONS` live in `connectors/__init__.py`.
+- `services/poller.py` (status + summary cache, speed history, `poke()`, `invalidate()`, `forget()`, `refresh_all()`, `on_cycle` hooks), `services/alerts.py` (alert engine), `services/integrations.py`.
+- `routers/`
+  - `auth`: setup, login, logout, password, sessions.
+  - `integrations`: catalog, CRUD, test, reorder, check.
+  - `home`: `/api/home`, refresh, image proxy.
+  - `alerts`: list, count, ack/unack/snooze/ack-all.
+  - `apps`: generic app API.
+  - `system`: health, audit, prefs.
+
+### 2.2 Generic app API (pattern for every future app)
+`/api/apps/{integration_id}/{operation}`. A route works for any connector that implements the method, and returns **404 "not supported"** otherwise.
+- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `commands/{cid}`.
+- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`.
+- **Every write:** an allow-listed op/command only, **403 if the integration is read-only**, **409 if disabled**, audit-logged, then `poller.poke()` so the cache refreshes soon.
+- Upstream errors become **502** with `{message, kind}`. Config/unsupported action becomes **400**.
+
+### 2.3 Frontend layout (`frontend/src/`)
+- `lib/`: `api.ts` (fetch wrapper; always sends `X-Requested-With: ArrHub`), `queries.ts`, `home.ts` (home data, layout merge, prefs, alerts hooks), `apps.ts` (generic app hooks, command runner with progress toasts, action lists), `nav.ts` (**pure** sidebar builder), `theme.tsx`, `types.ts`, `utils.ts` (formatters).
+- `components/`: `ui/*` (button, input, switch, dialog, confirm-dialog with diff + type-to-confirm, dropdown, tooltip, tabs, skeleton, card, badge), `layout/*` (AppShell, Sidebar, Topbar, CommandPalette), `widgets/*` (WidgetFrame, per-type bodies, primitives), `SummaryStrip`, `Status`, `States`, `AppIcon`.
+- `pages/`: `Auth`, `Home`, `Notifications`, `AppTab` (capability-driven sub-tabs + **TAB_COMPONENTS registry** per type + `HEADER_ACTIONS`), `apps/arr/*` (Status/Logs, Queue, Library, ItemDrawer, ActionsMenu), `settings/*` (Integrations, IntegrationForm, HomeSettings, Account, Appearance, SettingsLayout).
+- Sub-tab ↔ capability map: Status (`has_status`), Now Playing (`has_sessions`), Requests, Queue, Manual Import, Library, Indexers, Wanted (`has_subtitles`), Jobs (`has_translations`), Containers & VMs (`has_power_actions`), Settings, Logs.
+
+### 2.4 Adding a new app type (recipe)
+1. `backend/app/connectors/<app>.py`: subclass `BaseConnector`, set `meta` (type, name, description, section, default port/https/verify, accent, icon, auth, fields with `where_to_find`, capabilities, feature toggles), and implement `fetch_version()` + `fetch_summary()`.
+2. Register it in `connectors/__init__.py` `REGISTRY`.
+3. Add generic-API methods (e.g. `queue`, `app_status`) as needed. Write ops must be allow-listed.
+4. Frontend: widget body in `components/widgets/bodies.tsx` (`BODIES`), tab components in `pages/apps/<app>/` registered in `TAB_COMPONENTS`, and an icon in `AppIcon.tsx`.
+5. Tests: connector tests with `respx`, router guard tests, and frontend render tests.
+
+---
+
+## 3. Conventions & quality bar
+- **UI:** dark by default plus light; zinc/slate layered cards, `rounded-2xl`, soft borders; Inter Variable; `tabular-nums`. Status language: green healthy / amber warning / red error / grey offline-disabled, **always icon + text, never color alone**. Skeletons, not spinners. Restrained motion (hover lift, animated bars, tab underline). Logical CSS (`ps/pe/ms/me/start/end`) for future RTL. Container queries (`@container`) for widget responsiveness.
+- **Default accents:** Sonarr sky `#0ea5e9`, Radarr amber `#f59e0b`, Prowlarr orange `#f97316`, Lingarr violet `#8b5cf6`, Bazarr teal `#14b8a6`, Seerr indigo `#6366f1`, Jellyfin purple `#a855f7`, Plex gold `#eab308`, qBittorrent blue `#3b82f6`, SABnzbd yellow `#facc15`, Proxmox `#f05a28`, TRaSH emerald.
+- **Write UX:**
+  - Every write gets a confirmation with a before/after summary.
+  - Destructive actions require **typing the name**.
+  - Toasts with **Undo** where possible.
+  - Read-only mode hides controls **and** is enforced by the server.
+- **Errors:** friendly empty/error states with Retry and the reason (unreachable, invalid key, timeout, TLS…). One app failing never breaks Home or other tabs.
+- **Security:**
+  - bcrypt passwords.
+  - httpOnly **SameSite=Strict** session cookie.
+  - Login rate limit: 5/min per IP+username.
+  - CSRF header required on mutating `/api` calls.
+  - Secrets encrypted at rest, never returned to the UI (only `{set: true}`), never logged (httpx logger at WARNING because SABnzbd keys travel in the query string).
+  - Audit log for every write.
+  - Power/termination actions disabled by default.
+  - Intended for LAN or behind an auth proxy.
+- **Testing:** backend `pytest` + `respx` (mocked HTTP) for every connector op and guard; frontend `vitest` + Testing Library (sidebar/Home visibility, layout merge, queue logic); Playwright E2E against mock apps before each commit.
+
+---
+
+## 4. Verified external API facts
+(Collected while building. Re-verify anything marked *unverified* against a live instance.)
+
+| App | Auth | Connection check | Notes |
+|---|---|---|---|
+| Sonarr v4 / Radarr v5+ (API v3) | `X-Api-Key` | `GET /api/v3/system/status` (`appName` used to detect the wrong app) | queue `?includeSeries&includeEpisode` / `includeMovie`; bulk `DELETE /api/v3/queue/bulk?removeFromClient&blocklist&skipRedownload` body `{ids}`; `POST /queue/grab/bulk`; `POST /command {name,...}` + `GET /command/{id}`; editor `PUT /series/editor {seriesIds, monitored}` / `/movie/editor {movieIds,...}`; posters `/MediaCover/{id}/poster-250.jpg` (proxied). |
+| Prowlarr (API v1) | `X-Api-Key` | `GET /api/v1/system/status` | `/indexer`, `/indexerstatus` (`disabledTill`), `/indexerstats?startDate&endDate`, `/health`. |
+| Bazarr | `X-API-KEY` | `GET /api/system/status` → `data.bazarr_version` | `/api/badges` (episodes, movies, providers, status), `/api/providers`. |
+| **Lingarr** (github.com/lingarr-translate/lingarr) | optional `X-Api-Key` (only enforced when Lingarr user auth is on; 403 `onboardingRequired` before onboarding) | `GET /api/Version` (anonymous) + `GET /api/Statistics` (auth probe) | Port 9876. Controllers: `TranslationRequest` (`/active`, `/requests?pageSize&pageNumber`, `/{id}`, `/cancel`, `/remove`, `/retry`, `/resume`), `Translate` (`/file`, `/bulk`, `/languages`), `Statistics` (`""`, `/daily/{days}`), `Media` (`/movies`, `/shows`, `/include`), `Schedule` (`/jobs`, `/job/start {JobName}`, `/job/automation`), `Setting`, `Logs/stream` (SSE). SignalR hubs `TranslationRequestsHub`, `JobProgressHub` (routes *unverified*). DTO field names *unverified* (parsed defensively). No URL-base support found. lingarr.com docs were unreachable. |
+| Seerr (ex Jellyseerr/Overseerr) | `X-Api-Key` | `GET /api/v1/status` (public) + `GET /api/v1/request/count` (validates key) | Port 5055. Request status: 1 pending, 2 approved, 3 declined, 4 failed, 5 completed. Media status: 1 unknown … 5 available. Titles/posters need extra lookups (planned Stage 7). |
+| Jellyfin | `Authorization: MediaBrowser … Token="<key>"` | `GET /System/Info` | `/Sessions`, `/Items/Counts`, `/Items?SortBy=DateCreated…`, images `/Items/{id}/Images/Primary` (proxied). |
+| Plex | `X-Plex-Token` + `Accept: application/json` | `GET /` → `MediaContainer.version` | `/status/sessions` (TranscodeSession video/audio decision, `transcodeHwRequested`, Session bandwidth + location lan/wan), `/library/sections` + `/library/sections/{key}/all?X-Plex-Container-Size=0` → `totalSize`, `/library/recentlyAdded`, thumbs via `/photo/:/transcode`. Terminate session needs Plex Pass (off by default). |
+| qBittorrent (Web API v2) | form login `POST /api/v2/auth/login` → `Ok.` / `Fails.` (cookie SID); username optional (subnet bypass) | `/api/v2/app/version`, `/app/webapiVersion` | `/transfer/info`, `/torrents/info`, `/transfer/speedLimitsMode`. v5 uses `stoppedDL/UP` instead of `pausedDL/UP`. |
+| SABnzbd | `apikey` query param | `mode=version` + `mode=queue` (validates key) | Errors come back as `{status:false,error}`. `kbpersec` is a string. |
+| Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`. Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. |
+
+---
+
+## 5. Decisions log
+| # | Decision | Status |
+|---|---|---|
+| D1 | App "logos" are accent-tinted lucide icon tiles, not trademarked logos (can bundle official logos later) | Proposed. **Awaiting owner confirmation** |
+| D2 | Enable/disable and drag-reorder apply instantly with an **Undo** toast instead of a confirmation dialog. Form saves show a before/after diff. Destructive actions require typing a name | Proposed. **Awaiting confirmation** |
+| D3 | Queue removal type-to-confirm uses the **series/movie title**, not the release name. Bulk removal requires typing `remove N` | Proposed (Stage 3). **Awaiting confirmation** |
+| D4 | Library grid/list choice is remembered globally, not per instance | Proposed (Stage 3) |
+| D5 | Unbuilt tabs show "Coming in Stage N" plus **Open native UI**. Never fake functionality | Agreed |
+| D6 | Lingarr: implement only what its source confirms | Agreed |
+| D7 | Notifiarr: **no dedicated integration.** Use it only as a possible Apprise delivery target (verify Apprise support in Stage 12) | Recommended to owner |
+| D8 | Docker image avoids `apt` (python:slim already has tzdata/CA certs; `setpriv`/`usermod` from base). Zombie reaping via compose `init: true` instead of tini | Done |
+| D9 | Alert thresholds fixed for now (disk ≥85%, RAM ≥90%, storage low <15% free). Duration-based rules ("stuck > 30 min", "indexer failing > 1 h") deferred to Stage 12 rules engine | Done (Stage 2) |
+| D10 | Summary strip is computed server-side. Heavy library calls memoized (Sonarr/Radarr lists 5 min, Plex section counts and Jellyfin counts 10 min). Speed history = last 60 samples per download client | Done |
+| D11 | Home layout and Home settings stored as **per-user prefs** (`home_layout`, `home_settings`) | Done |
+
+---
+
+## 6. Stage tracker
+
+| Stage | Scope | Status |
+|---|---|---|
+| 1 | Layout shell, design system, auth, Settings → Integrations (registry, catalog, test connection), dynamic sidebar | ✅ `d07839c` (+ Lingarr verified API `57c7b0e`) |
+| 2 | Home (summary strip, widgets, customizable layout) + Notifications Center (basic) | ✅ `6fb1988` |
+| 3 | Sonarr/Radarr status, queue, library (+ logs, actions) | ✅ `d7ed6e6` |
+| 4 | Manual Import | ⏭ next |
+| 5 | Download clients (qBittorrent, SABnzbd) | |
+| 6 | Prowlarr | |
+| 7 | Seerr + Jellyfin + Plex | |
+| 8 | Media Timeline + deep links + global search + Home activity feed | |
+| 9 | Proxmox + LXC mapping (power actions) | |
+| 10 | Bazarr + Lingarr | |
+| 11 | Recyclarr / TRaSH | |
+| 12 | App-settings editing + alert rules + Apprise + settings export/import | |
+
+### 6.1 Done in detail
+
+**Stage 1**
+- First run: create admin → Home welcome state → "Add your first app".
+- Catalog of 11 connectors, a form generated from `FieldSpec` (masked secrets with show/hide, "Where do I find this?" tooltips, live URL preview, inline validation), and Test connection showing version + latency + a typed error.
+- Multi-instance with unique names, enable/disable + Undo, dnd reorder + Undo, edit with diff confirm, type-name delete.
+- Dynamic sidebar (sections hidden when empty, TRaSH only with Sonarr/Radarr, live status dots), collapsible + mobile drawer, command palette (navigate, add integration, refresh, theme, logout, settings).
+- Account: change password (other sessions revoked), sessions list/revoke, audit log viewer. Appearance: theme + density.
+
+**Stage 2**
+- `fetch_summary()` for all 11 connectors.
+- Home: summary strip (health, download speed, now playing, pending requests, lowest free storage), per-type widgets (S/M/L, container-responsive), customize mode (drag, resize, hide, reset + undo), Issues section, auto-refresh (configurable) + manual refresh.
+- Alerts engine: connection, health, blocked imports, disk, failing indexers, missing subtitles, throttled providers, pending requests, errored torrents, Proxmox RAM/storage/guest RAM, dependency alerts ("X can't search: Prowlarr offline", "X can't download: no download client reachable"). Persistent with ack/snooze/history (14 days). Bell shows active warning+error count.
+- Notifications page with filters. Settings → Home. Poster image proxy (allow-listed paths only).
+- LXC mapping in widgets via `proxmox_vmid` (text field for now; picker in Stage 9).
+
+**Stage 3**
+- Generic app API (§2.2).
+- Sonarr/Radarr tabs:
+  - **Status:** health + wiki, system, update badge, disks, recent warn/errors.
+  - **Logs:** latest 200, level/text filter.
+  - **Queue:** filters with counts, search, sort, expandable rows, bulk Grab / Blocklist & search / Remove with options, link to the download client tab.
+  - **Library:** virtualized poster grid + list, filters, sort, deep-linkable drawer `?item=`, season stats, Search/Refresh/Rescan/Monitor.
+- Header Actions menu (RSS Sync, Search missing, Search cutoff unmet, Refresh/Rescan all, Check finished downloads) with command-progress toasts. LXC chip + read-only badge in the header.
+
+### 6.2 Remaining stages: scope checklist (from the original brief)
+
+**Stage 4: Manual Import (Sonarr/Radarr)**
+- Browse a path (`GET /api/v3/filesystem?path=` or start from a queue item's `outputPath`/`downloadId`).
+- List candidate files: `GET /api/v3/manualimport?folder=…` or `?downloadId=…&filterExistingFiles=true`, showing rejections, series/movie, season/episode, quality, language, release group, size.
+- Let the user pick series/movie, episode(s), quality and language per file (lookups via `/series`, `/episode?seriesId=`, `/qualityprofile`/`/qualitydefinition`, `/language`).
+- Submit: `POST /api/v3/command {name:"ManualImport", files:[…], importMode:"auto|move|copy"}`.
+- Handle "import pending / stuck / blocked" queue items: an **Import manually** action from the Queue row opens Manual Import prefilled with `downloadId`.
+- Confirm with diff (files → destination), audit, read-only guard. Tests + E2E.
+
+**Stage 5: Download clients**
+- **qBittorrent:** global speeds chart, torrents table (state, progress, ratio, category, size, ETA, seeds/peers), pause/resume/recheck, delete with or without files (type-to-confirm), alternative speed limit toggle, category filter.
+- **SABnzbd:** queue, history, speed, pause/resume (global and per item), speed limit, delete.
+- Show the owning *arr app via category with a deep link. Accept `?id=<hash|nzo_id>` from Sonarr/Radarr queue links (already emitted) to highlight the item.
+
+**Stage 6: Prowlarr**
+- Indexers grid (status, enable/disable, Test / Test all), stats charts (queries, grabs, failures, response times), linked apps sync status + trigger sync, health and log errors.
+
+**Stage 7: Seerr + Jellyfin + Plex**
+- **Seerr:** requests with filters (pending/approved/processing/available/failed), approve/decline, titles + posters (TMDB lookups via Seerr `/movie/{id}`, `/tv/{id}`), users and quotas (read-only), recently added. Request details link to the Media Timeline.
+- **Jellyfin:** Now Playing (user, device, progress, direct vs transcode, bitrate), stop-playback / send-message (behind toggle), recently added per library, library counts, scheduled tasks + trigger library scan, server info + update availability.
+- **Plex:** Now Playing (transcode reason, video/audio decision, HW, local vs remote bandwidth), optional terminate session (Plex Pass, off by default), libraries with counts + scan/refresh per section, recently added, server info (version, platform, update, remote access, transcoder sessions), butler tasks where available.
+- Shared views (Now Playing, Timeline "Available") merge Plex and Jellyfin.
+
+**Stage 8: Cross-app**
+- **Unified Media Timeline:** Requested (Seerr) → Grabbed (Prowlarr/*arr history) → Downloading (client, progress) → Imported (*arr) → Subtitles (Bazarr) → Translated (Lingarr) → Available/Watched (Jellyfin/Plex). Match by TMDB/TVDB/IMDb IDs and download hashes/IDs. Omit steps for unconfigured apps.
+- **Deep links** everywhere (movie → torrent, subtitles, request, Jellyfin/Plex item).
+- **Global search** across configured apps with grouped results, in the command palette.
+- **Home activity feed:** merged, time-ordered events (grabbed, imported, subtitle downloaded, request approved, started playing, LXC restarted).
+
+**Stage 9: Proxmox**
+- Node overview (CPU, RAM, load, uptime, storage pools).
+- All LXCs/VMs with CPU/RAM/disk/network and **RRD charts**.
+- Start / shutdown / reboot: **disabled by default**, enabled per integration, strong type-to-confirm. Recent tasks/backups.
+- **LXC/VM ID dropdown** in each integration's form (replaces the text field). Restart button in mapped app headers when power actions are enabled.
+- Document minimal permissions (already in README).
+
+**Stage 10: Bazarr + Lingarr**
+- **Bazarr:** status/health/system tasks, Wanted (movies/episodes) with Search / Search all, history, provider status, language profiles.
+- **Lingarr:** per verified API (§4). Status, translation jobs/queue (active, history, cancel/retry/resume/remove), statistics, trigger translation, schedule jobs, live logs (SSE). Unsupported features show "Not supported by Lingarr API" + Open Lingarr. Verify DTO field names against a live instance first.
+
+**Stage 11: Recyclarr / TRaSH**
+- Recyclarr binary in the image (version pinned via build ARG). Config `/config/recyclarr.yml`. Instance URLs and keys are **injected automatically** from Integrations (never stored in YAML by the user).
+- Preview (`recyclarr sync --preview`), Sync All, Sync per instance. Live output in a terminal panel via **SSE**, run history, next scheduled run.
+- Home widget: last sync, result, next run, Sync now. Failed runs become alerts.
+- Settings → TRaSH: YAML editor (CodeMirror/Monaco with validation), schedule, instance selection.
+
+**Stage 12: Settings & alerting**
+- App-settings editing for Sonarr/Radarr: Media Management, Download Clients, Indexers, Root Folders, Naming (forms from API field schemas); Profiles & Custom Formats (quality profiles + custom format scores table).
+- Alert rules engine (thresholds + durations: disk > 85%, LXC RAM > 90%, indexer failing > 1 h, import stuck > 30 min, …).
+- **Apprise** targets (Telegram, Discord, email, ntfy; check Notifiarr).
+- Settings export/import as an **encrypted file**.
+- Appearance: sidebar section order, accent overrides.
+- Command palette app actions ("Sync TRaSH", "Test all indexers", "Restart LXC: radarr", "RSS Sync Sonarr").
+
+---
+
+## 7. Open items / follow-ups
+- Owner confirmation pending for **D1–D4**.
+- Add **Alembic migrations** before the first schema change to an existing table.
+- Queue "time left" shows `0m` for completed items. Consider "–".
+- Seerr widget shows request IDs, not titles (Stage 7).
+- Integration form "Proxmox LXC/VM ID" is a free text field until Stage 9.
+- Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
+- Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
+
+---
+
+## 8. Development & verification workflow
+
+### Local commands
+```bash
+cd backend && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+```
+```bash
+cd frontend && npm ci && npx tsc -b && npm test && npm run build
+```
+```bash
+cp .env.example .env   # set ARRHUB_SECRET_KEY
+docker compose up -d --build
+```
+
+### Per-stage definition of done
+1. Backend tests (`pytest`) + lint for undefined names (`ruff --select F,E9`).
+2. Frontend `tsc -b` + `vitest`.
+3. Docker image builds; `docker compose up` reports **healthy**.
+4. Playwright E2E against **mock apps** (stateful fakes of each API on the Docker bridge gateway, e.g. `172.18.0.1:<port>`), with screenshots reviewed in dark, light and mobile.
+5. README + **this plan.md** updated, then commit + push to the working branch.
+
+### Cloud sandbox quirks (Claude Code session, not the owner's LXC)
+- `dockerd` is not running by default: start it with `dockerd > /tmp/dockerd.log 2>&1 &`.
+- Container builds need the sandbox CA: use a scratch copy of the Dockerfile with `COPY --from=ca ca-bundle.crt` + `PIP_CERT` / `NODE_EXTRA_CA_CERTS`, built with `--network host --build-context ca=/root/.ccr`. **The repo Dockerfile stays clean.**
+- Docker Hub can rate-limit (429). Fallback: build the frontend locally (`npm ci && npm run build` from the lockfile) and use a scratch Dockerfile with `FROM scratch AS frontend` + `--build-context fe=frontend/dist`.
+- GitHub raw/API for third-party repos is blocked from the shell. Use the web-fetch agent to read external docs/source.

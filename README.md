@@ -31,6 +31,8 @@ All configuration happens in the web UI (**Settings**). There are no config file
   - Setting an integration to **Read-only** hides all write controls and is also enforced by the server.
 - **LXC mapping:** if the integration has a Proxmox LXC ID, the tab header shows that container's live CPU and RAM.
 
+> Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
+
 ## Contents
 1. [Create the ArrHub LXC on Proxmox](#1-create-the-arrhub-lxc-on-proxmox)
 2. [Install and start ArrHub](#2-install-and-start-arrhub)
