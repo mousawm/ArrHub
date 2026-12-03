@@ -1,7 +1,7 @@
 import re
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, info_section
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref
 from .media_server import is_lan, quality_label, stream_totals
 
 WHERE = "In Jellyfin: Dashboard → Advanced → API Keys → '+' to create a key named ArrHub."
@@ -204,3 +204,43 @@ class JellyfinConnector(BaseConnector):
         resp = await self.get("/System/Logs/Log", params={"name": name}, expect_json=False)
         lines = resp.text.splitlines()
         return {"name": name, "lines": lines[-400:], "truncated": len(lines) > 400, "total_lines": len(lines)}
+
+    # ---- cross-app (timeline / search / activity) -----------------------------------------
+    @staticmethod
+    def _ids(it: dict) -> dict[str, str]:
+        return {k.lower(): str(v) for k, v in (it.get("ProviderIds") or {}).items() if v}
+
+    async def _search_items(self, term: str, limit: int = 10) -> list[dict]:
+        data = await self.get("/Items", params={"searchTerm": term, "Recursive": "true", "IncludeItemTypes": "Movie,Series",
+                                                "Limit": limit, "Fields": "ProviderIds,DateCreated,ProductionYear"})
+        return (data or {}).get("Items") or []
+
+    async def find(self, r: dict) -> dict[str, Any] | None:
+        if not r.get("title"):
+            return None
+        want = {"tmdb": r.get("tmdb"), "tvdb": r.get("tvdb"), "imdb": r.get("imdb")}
+        items = await self._search_items(r["title"])
+        hit = next((it for it in items if any(v and self._ids(it).get(k) == str(v) for k, v in want.items())), None)
+        if not hit:
+            hit = next((it for it in items if (it.get("Name") or "").lower() == r["title"].lower()
+                        and (not r.get("year") or it.get("ProductionYear") in (None, r["year"]))), None)
+        if not hit:
+            return None
+        ud = hit.get("UserData") or {}
+        return {"id": hit.get("Id"), "title": hit.get("Name"), "added": hit.get("DateCreated"), "play_count": ud.get("PlayCount"),
+                "played": ud.get("Played"), "external": f"/web/#/details?id={hit.get('Id')}"}
+
+    async def search(self, q: str) -> list[dict[str, Any]]:
+        out = []
+        for it in await self._search_items(q, 8):
+            ids = self._ids(it)
+            out.append({"title": it.get("Name"), "subtitle": " · ".join(str(b) for b in (it.get("ProductionYear"), "Series" if it.get("Type") == "Series" else "Movie") if b),
+                        "image": self._image(it), "external": f"/web/#/details?id={it.get('Id')}",
+                        "timeline": ref("series" if it.get("Type") == "Series" else "movie", it.get("Name"), ids.get("tmdb"), ids.get("tvdb"), ids.get("imdb"), it.get("ProductionYear"))})
+        return out
+
+    async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
+        data = await self.get("/System/ActivityLog/Entries", params={"limit": limit * 2, "startIndex": 0})
+        kinds = {"VideoPlayback": "playing", "VideoPlaybackStopped": "stopped", "AudioPlayback": "playing"}
+        return [event(e.get("Date"), kinds[e["Type"]], e.get("Name") or "", e.get("ShortOverview") or "", path="now-playing")
+                for e in (data or {}).get("Items") or [] if e.get("Type") in kinds][:limit]

@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bookmark, BookmarkX, ExternalLink, FolderSearch, GitCommitHorizontal, RefreshCw, Search } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
+import { timelineHref } from "@/lib/crossapp";
 import { appErr, imageUrl, isReadOnly, nativeItemUrl, useApp, useArrCommand } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -108,10 +110,11 @@ export function ItemDrawer({ app, id, onClose }: { app: Integration; id: number;
                 {d.imdb_id ? <Button size="sm" variant="ghost" asChild><a href={`https://www.imdb.com/title/${d.imdb_id}`} target="_blank" rel="noreferrer">IMDb</a></Button> : null}
                 {d.tvdb_id ? <Button size="sm" variant="ghost" asChild><a href={`https://thetvdb.com/?tab=series&id=${d.tvdb_id}`} target="_blank" rel="noreferrer">TVDB</a></Button> : null}
               </section>
-              <p className="flex items-center gap-2 rounded-xl border border-dashed border-border-strong px-3 py-2.5 text-xs text-faint">
-                <GitCommitHorizontal className="size-4" /> The full Media Timeline (request → grab → download → import → subtitles → playback) arrives in Stage 8.
-              </p>
-            </div>
+              <Link to={timelineHref({ type: isSeries ? "series" : "movie", title: d.title, tmdb: d.tmdb_id, tvdb: d.tvdb_id, imdb: d.imdb_id, year: d.year })!}
+                className="flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm hover:bg-fg/[0.03]">
+                <GitCommitHorizontal className="size-4 text-muted" /> <span className="flex-1"><span className="font-medium">Media timeline</span>
+                <span className="block text-xs text-faint">Request → grab → download → import → subtitles → playback, across your apps</span></span>
+              </Link>            </div>
           )}
         </div>
         {d && confirmMon && (

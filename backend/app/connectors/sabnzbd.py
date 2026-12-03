@@ -2,7 +2,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event
 
 WHERE = "In SABnzbd: Config (gear) → General → Security → API Key (not the NZB key)."
 NZO_RE = re.compile(r"^[A-Za-z0-9_\-]{4,100}$")
@@ -135,3 +135,27 @@ class SABnzbdConnector(BaseConnector):
         else:
             raise ConnectorError("config", f"Unsupported client action '{action}'")
         return {"ok": True}
+
+    # ---- cross-app (timeline / search / activity) -----------------------------------------
+    async def find_download(self, download_id: str) -> dict[str, Any] | None:
+        d = await self.downloads()
+        hit = next((i for i in d["items"] if i["id"] == download_id), None)
+        if hit:
+            return hit
+        h = await self.history()
+        done = next((i for i in h["items"] if i["id"] == download_id), None)
+        if done:
+            return {"id": done["id"], "name": done["name"], "group": "completed" if done["status"] == "Completed" else "error",
+                    "label": done["status"], "progress": 100.0 if done["status"] == "Completed" else 0.0, "completed": done["completed"], "category": done["category"]}
+        return None
+
+    async def search(self, q: str) -> list[dict[str, Any]]:
+        needle = q.strip().lower()
+        d = await self.downloads()
+        return [{"title": i["name"], "subtitle": f"{i['label']} · {i['progress']:.0f}%", "path": f"queue?id={i['id']}"}
+                for i in d["items"] if needle in (i["name"] or "").lower()][:8]
+
+    async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
+        h = await self.history()
+        return [event(i["completed"], "finished" if i["status"] == "Completed" else "failed", i["name"],
+                      i.get("fail_message") or i.get("category") or "", path="history") for i in h["items"][:limit] if i.get("completed")]

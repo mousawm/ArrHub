@@ -2,7 +2,7 @@ import asyncio
 import re
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, info_section
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, event, info_section, ref
 from .media_server import quality_label, stream_totals
 
 WHERE = ("Sign in to Plex Web, open any media item → ⋯ → Get Info → View XML. The URL ends with "
@@ -182,3 +182,61 @@ class PlexConnector(BaseConnector):
             info_section("Transcoder", [("Active video transcodes", root.get("transcoderActiveVideoSessions")),
                                         ("Hardware transcoding", root.get("transcoderVideo") and "Supported by server")]),
         ], "notices": notices, "_partial": self.partial_errors or None}
+
+    # ---- cross-app (timeline / search / activity) -----------------------------------------
+    async def _machine(self) -> str | None:
+        return await self.memoized("machine", 3600, lambda: self._root_machine())
+
+    async def _root_machine(self) -> str | None:
+        return _mc(await self.get("/")).get("machineIdentifier")
+
+    async def _hub_items(self, term: str, limit: int = 10) -> list[dict]:
+        mc = _mc(await self.get("/hubs/search", params={"query": term, "includeGuids": 1, "limit": limit}))
+        return [m for h in mc.get("Hub") or [] if h.get("type") in ("movie", "show") for m in h.get("Metadata") or []]
+
+    @staticmethod
+    def _guids(m: dict) -> dict[str, str]:
+        out = {}
+        for g in m.get("Guid") or []:
+            gid = str(g.get("id") or "")
+            if "://" in gid:
+                k, v = gid.split("://", 1)
+                out[k] = v
+        return out
+
+    def _external(self, machine: str | None, rating_key: Any) -> str | None:
+        return f"/web/index.html#!/server/{machine}/details?key=%2Flibrary%2Fmetadata%2F{rating_key}" if machine and rating_key else None
+
+    async def find(self, r: dict) -> dict[str, Any] | None:
+        if not r.get("title"):
+            return None
+        items = await self._hub_items(r["title"])
+        want = {"tmdb": r.get("tmdb"), "tvdb": r.get("tvdb"), "imdb": r.get("imdb")}
+        hit = next((m for m in items if any(v and self._guids(m).get(k) == str(v) for k, v in want.items())), None)
+        if not hit:
+            hit = next((m for m in items if (m.get("title") or "").lower() == r["title"].lower() and (not r.get("year") or m.get("year") in (None, r["year"]))), None)
+        if not hit:
+            return None
+        return {"id": hit.get("ratingKey"), "title": hit.get("title"), "added": hit.get("addedAt"), "play_count": hit.get("viewCount"),
+                "last_viewed": hit.get("lastViewedAt"), "external": self._external(await self._machine(), hit.get("ratingKey"))}
+
+    async def search(self, q: str) -> list[dict[str, Any]]:
+        machine = await self._machine()
+        out = []
+        for m in await self._hub_items(q, 8):
+            g = self._guids(m)
+            out.append({"title": m.get("title"), "subtitle": " · ".join(str(b) for b in (m.get("year"), "Series" if m.get("type") == "show" else "Movie") if b),
+                        "image": m.get("thumb"), "external": self._external(machine, m.get("ratingKey")),
+                        "timeline": ref("series" if m.get("type") == "show" else "movie", m.get("title"), g.get("tmdb"), g.get("tvdb"), g.get("imdb"), m.get("year"))})
+        return out
+
+    async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
+        r = await self.soft(hist=self.get("/status/sessions/history/all", params={"sort": "viewedAt:desc", "X-Plex-Container-Start": 0, "X-Plex-Container-Size": limit}),
+                            accounts=self.memoized("accounts", 3600, lambda: self.get("/accounts")))
+        names = {a.get("id"): a.get("name") for a in _mc(r["accounts"]).get("Account") or []}
+        out = []
+        for m in _mc(r["hist"]).get("Metadata") or []:
+            title, sub, _ = self._labels(m)
+            who = names.get(m.get("accountID")) or "Someone"
+            out.append(event(m.get("viewedAt"), "watched", f"{title}{f' {sub.split(' · ')[0]}' if m.get('type') == 'episode' else ''}", f"by {who}", path="now-playing"))
+        return out

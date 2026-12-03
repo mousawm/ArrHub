@@ -1,7 +1,7 @@
 import asyncio
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, info_section
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section, ref
 
 WHERE = "In Seerr: Settings → General → API Key (copy the key shown there)."
 
@@ -155,3 +155,51 @@ class SeerrConnector(BaseConnector):
                                       ("Approved", c.get("approved")), ("Processing", c.get("processing")), ("Available", c.get("available")),
                                       ("Declined", c.get("declined")), ("Media items tracked", ab.get("totalMediaItems"))]),
         ], "notices": notices, "_partial": self.partial_errors or None}
+
+    # ---- cross-app (timeline / search / activity) -----------------------------------------
+    async def media_detail(self, kind: str, tmdb_id: int) -> dict[str, Any] | None:
+        kind = "tv" if kind in ("tv", "series") else "movie"
+        try:
+            d = await self.get(f"/api/v1/{kind}/{int(tmdb_id)}")
+        except ConnectorError as e:
+            if e.kind == "not_found":
+                return None
+            raise
+        mi = d.get("mediaInfo") or {}
+        reqs = [{"id": r.get("id"), "status": REQUEST_STATUS.get(r.get("status"), "unknown"), "is4k": bool(r.get("is4k")),
+                 "requested_by": (r.get("requestedBy") or {}).get("displayName"), "modified_by": (r.get("modifiedBy") or {}).get("displayName"),
+                 "created_at": r.get("createdAt"), "updated_at": r.get("updatedAt")} for r in mi.get("requests") or []]
+        date = d.get("releaseDate") or d.get("firstAirDate") or ""
+        return {"title": d.get("title") or d.get("name"), "year": int(date[:4]) if date[:4].isdigit() else None,
+                "poster": poster(d.get("posterPath")), "overview": (d.get("overview") or "")[:600],
+                "media_status": MEDIA_STATUS.get(mi.get("status"), "unknown") if mi else "not requested",
+                "requests": sorted(reqs, key=lambda r: r["created_at"] or ""), "external": f"/{kind}/{int(tmdb_id)}",
+                "imdb": (d.get("externalIds") or {}).get("imdbId"), "tvdb": (d.get("externalIds") or {}).get("tvdbId")}
+
+    async def search(self, q: str) -> list[dict[str, Any]]:
+        from urllib.parse import quote
+        data = await self.get(f"/api/v1/search?query={quote(q)}&page=1")
+        out = []
+        for r in (data or {}).get("results") or []:
+            if r.get("mediaType") not in ("movie", "tv"):
+                continue
+            date = r.get("releaseDate") or r.get("firstAirDate") or ""
+            year = int(date[:4]) if date[:4].isdigit() else None
+            title = r.get("title") or r.get("name")
+            status = MEDIA_STATUS.get((r.get("mediaInfo") or {}).get("status"), "not requested")
+            out.append({"title": title, "subtitle": " · ".join(str(b) for b in (year, "Series" if r["mediaType"] == "tv" else "Movie", status) if b),
+                        "image": poster(r.get("posterPath")), "external": f"/{r['mediaType']}/{r.get('id')}",
+                        "timeline": ref(r["mediaType"], title, r.get("id"), None, None, year)})
+        return out[:8]
+
+    async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
+        data = await self.get("/api/v1/request", params={"take": limit, "skip": 0, "filter": "all", "sort": "modified"})
+        rows = await self._enrich([self._request(q) for q in (data or {}).get("results") or []])
+        out = []
+        for r in rows:
+            name = r.get("title") or f"{'Series' if r['type'] == 'tv' else 'Movie'} #{r['id']}"
+            tl = ref(r["type"], r.get("title"), r.get("tmdb_id"), r.get("tvdb_id"), None, r.get("year"))
+            out.append(event(r["created_at"], "requested", name, f"by {r.get('requested_by') or 'someone'}", path="requests", timeline=tl))
+            if r["status"] in ("approved", "declined") and r.get("updated_at"):
+                out.append(event(r["updated_at"], r["status"], name, f"by {r.get('modified_by') or 'an admin'}", path="requests", timeline=tl))
+        return out

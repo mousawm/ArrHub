@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–7 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 8 – Media Timeline + deep links + global search + activity feed**.
+- Current status: **Stages 1–8 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 9 – Proxmox + LXC mapping (power actions)**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -122,7 +122,14 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | Plex | `X-Plex-Token` + `Accept: application/json` | `GET /` → `MediaContainer.version` | `/status/sessions` (Session.id, TranscodeSession video/audio decision + codecs, `transcodeHwRequested/Encoding`, `throttled`, Session bandwidth + location lan/wan, Player.state), terminate = **GET** `/status/sessions/terminate?sessionId&reason` (Plex Pass; off by default), `/library/sections` + `/all?X-Plex-Container-Size=0` → `totalSize` (`type=4` for episodes), `/library/sections/{key}/recentlyAdded`, refresh = **GET** `/library/sections/{key\|all}/refresh[?force=1]`, `/butler` + `POST /butler/{name}`, `/myplex/account` (`mappingState`: remote access), `/updater/status`, thumbs via `/photo/:/transcode`. |
 | qBittorrent (Web API v2) | form login `POST /api/v2/auth/login` → `Ok.` / `Fails.` (cookie SID); username optional (subnet bypass) | `/api/v2/app/version`, `/app/webapiVersion` | `/transfer/info` (`dl_rate_limit`, `up_rate_limit`), `/torrents/info`, `/torrents/categories`, `/transfer/speedLimitsMode`, `POST /transfer/toggleSpeedLimitsMode`. Writes are form-encoded `hashes=h1\|h2` (or `all`): `/torrents/{stop,start}` on **Web API ≥ 2.11 (qBittorrent 5)**, `/torrents/{pause,resume}` before; `/torrents/recheck`, `/torrents/reannounce`, `/torrents/delete` (`deleteFiles=true\|false`). v5 states `stoppedDL/UP` replace `pausedDL/UP`. |
 | SABnzbd | `apikey` query param | `mode=version` + `mode=queue` (validates key) | Errors come back as `{status:false,error}`. Numbers are strings (`kbpersec`, `mb`, `mbleft`, `percentage`, `speedlimit` in %, `speedlimit_abs` bytes). **Everything is GET, including writes**, so ArrHub never retries SAB writes. Ops: `queue&name=pause\|resume\|delete&value=id1,id2&del_files=0\|1`, `pause`/`resume` (global), `config&name=speedlimit&value=<pct>`, `history&limit=`, `history&name=delete`, `retry&value=<nzo_id>`, `get_cats`. |
-| Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`. Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. |
+| Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`, `/cluster/tasks` (activity: `vzstart`/`qmstart`/`vzshutdown`/`vzstop`/`vzreboot`/`vzdump`, `status` OK or error text). Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. |
+
+**Stage 8 cross-app endpoints** (all via each app's API):
+- Sonarr/Radarr: `GET /api/v3/history?page&pageSize&sortKey=date&sortDirection=descending&includeSeries&includeEpisode|includeMovie` (records: `eventType` grabbed / downloadFolderImported / downloadFailed / *FileDeleted / downloadIgnored, `downloadId`, `data.indexer`, `data.downloadClientName`, `data.importedPath`); per item `GET /history/series?seriesId&includeEpisode` or `/history/movie?movieId` (plain array).
+- Seerr: `GET /api/v1/search?query&page` (`mediaType` movie/tv/person), `/movie|tv/{tmdb}` → `mediaInfo.requests[]`, `externalIds.imdbId/tvdbId`.
+- Jellyfin: `GET /Items?searchTerm&Recursive&IncludeItemTypes=Movie,Series&Fields=ProviderIds` (`ProviderIds.Tmdb/Tvdb/Imdb`, `UserData.PlayCount` only with a user context), `GET /System/ActivityLog/Entries?limit` (`Type` VideoPlayback / VideoPlaybackStopped).
+- Plex: `GET /hubs/search?query&includeGuids=1` (`Guid[].id` = `tmdb://…`, `tvdb://…`, `imdb://…`), `GET /status/sessions/history/all?sort=viewedAt:desc` + `/accounts`, item link `/web/index.html#!/server/{machineIdentifier}/details?key=/library/metadata/{ratingKey}`.
+- Bazarr (*unverified field names*, parsed defensively): `/api/movies?radarrid[]`, `/api/episodes?seriesid[]` (`subtitles[]`, `missing_subtitles[]`), `/api/history/movies|series?start&length`.
 
 ---
 
@@ -146,6 +153,9 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D16 | Prowlarr **indexer and app tests are diagnostics**: allowed in read-only mode, not audited. Enabling/disabling an indexer is a write (instant + Undo per D2, blocked in read-only, audited). "Sync now" asks for confirmation because Full-sync apps get edits and removals | Done (Stage 6). Owner may adjust |
 | D17 | Media-server writes: **library scan** and **Run task** are harmless and start instantly with a toast; **Refresh all metadata** is heavy, so it asks to confirm. **Stop/terminate/message** a viewer always asks to confirm (not reversible), and only appears when the integration's toggle is on (also enforced by the server, 403). Seerr approve/decline always confirm (approval triggers downloads) | Done (Stage 7). Owner may adjust |
 | D18 | Seerr posters are TMDB images fetched by ArrHub's backend (browsers never contact TMDB); the source is configurable with `ARRHUB_TMDB_IMAGE_BASE`. Without internet on the ArrHub LXC, posters fall back to a placeholder | Done (Stage 7) |
+| D19 | **Media Timeline** is computed live (no ArrHub database of media). Matching order: TMDB → TVDB → IMDb → exact title + year. Steps only appear for configured, enabled apps; an app that's offline or errors shows an **Unknown** step plus a banner instead of failing the page. Download-client state is matched by the *arr's `downloadId` (torrent hash / nzo_id). Lingarr per-title status waits for Stage 10 | Done (Stage 8) |
+| D20 | **Global search** runs in parallel across apps with a 6 s per-app budget and returns grouped results (max 8 per app); selecting a media result opens its Timeline, a download opens it in the client tab. Debounced 250 ms, ≥ 2 characters | Done (Stage 8) |
+| D21 | **Activity feed** merges each app's recent history, cached 30 s server-side; max 8 events per app and 3 per download client, so a busy torrent client doesn't drown imports and plays | Done (Stage 8). Owner may adjust |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4). Owner may adjust |
 
 ---
@@ -161,8 +171,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 5 | Download clients (qBittorrent, SABnzbd) | ✅ (git log "Stage 5") |
 | 6 | Prowlarr | ✅ (git log "Stage 6") |
 | 7 | Seerr + Jellyfin + Plex | ✅ (git log "Stage 7") |
-| 8 | Media Timeline + deep links + global search + Home activity feed | ⏭ next |
-| 9 | Proxmox + LXC mapping (power actions) | |
+| 8 | Media Timeline + deep links + global search + Home activity feed | ✅ (git log "Stage 8") |
+| 9 | Proxmox + LXC mapping (power actions) | ⏭ next |
 | 10 | Bazarr + Lingarr | |
 | 11 | Recyclarr / TRaSH | |
 | 12 | App-settings editing + alert rules + Apprise + settings export/import | |
@@ -252,6 +262,11 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Library cards had nested interactive elements (a11y); now a select button plus sibling actions.
   - Stream cards no longer stretch their row; "Reported bandwidth" explains Jellyfin's direct-play gap.
 
+- **Stage 8 (cross-app):**
+  - Backend `services/crossapp.py` + `routers/crossapp.py`: `GET /api/timeline?type&tmdb&tvdb&imdb&title&year`, `GET /api/search?q`, `GET /api/activity?limit`. Per-app failures come back in `errors[]`; links are built server-side (`href` = ArrHub route, `external` = app web UI).
+  - Connector ops: `find_by_ids`, `history_events`, `queue_for`, `activity`, `search` (Sonarr/Radarr via `TimelineMixin`); Seerr `media_detail`/`search`/`activity`; Jellyfin/Plex `find`/`search`/`activity`; qBittorrent/SABnzbd `find_download`/`search`/`activity`; Bazarr `subtitles_for`/`activity`; Proxmox `activity` (`/cluster/tasks`).
+  - Frontend: `/timeline` page (vertical stepper, state icon + text label per step, progress bars, ArrHub/app links, full history, partial-data banner), links from the library drawer, Seerr request cards and activity rows; async grouped media search in the command palette; Home "Recent activity" card next to Issues.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -276,7 +291,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **Plex:** Now Playing (transcode reason, video/audio decision, HW, local vs remote bandwidth), optional terminate session (Plex Pass, off by default), libraries with counts + scan/refresh per section, recently added, server info (version, platform, update, remote access, transcoder sessions), butler tasks where available.
 - Shared views (Now Playing, Timeline "Available") merge Plex and Jellyfin.
 
-**Stage 8: Cross-app**
+**Stage 8: Cross-app**: ✅ done (kept for reference)
 - **Unified Media Timeline:** Requested (Seerr) → Grabbed (Prowlarr/*arr history) → Downloading (client, progress) → Imported (*arr) → Subtitles (Bazarr) → Translated (Lingarr) → Available/Watched (Jellyfin/Plex). Match by TMDB/TVDB/IMDb IDs and download hashes/IDs. Omit steps for unconfigured apps.
 - **Deep links** everywhere (movie → torrent, subtitles, request, Jellyfin/Plex item).
 - **Global search** across configured apps with grouped results, in the command palette.

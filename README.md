@@ -298,7 +298,7 @@ cd frontend && npm test && npm run build
 | 5 | qBittorrent, SABnzbd | ✅ |
 | 6 | Prowlarr | ✅ |
 | 7 | Seerr, Jellyfin, Plex | ✅ |
-| 8 | Media Timeline, deep links, global search, activity feed | |
+| 8 | Media Timeline, deep links, global search, activity feed | ✅ |
 | 9 | Proxmox and LXC mapping | |
 | 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | |
 | 11 | Recyclarr / TRaSH sync | |

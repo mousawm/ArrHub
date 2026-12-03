@@ -11,6 +11,7 @@ import { SettingsPage } from "@/pages/settings/SettingsLayout";
 import { TrashPage } from "@/pages/Placeholders";
 import { NotificationsPage } from "@/pages/Notifications";
 import { NowPlayingPage } from "@/pages/NowPlayingPage";
+import { TimelinePage } from "@/pages/TimelinePage";
 
 export default function App() {
   const auth = useAuth();
@@ -43,6 +44,7 @@ export default function App() {
         <Route path="app/:id/*" element={<AppTabPage />} />
         <Route path="tools/trash" element={<TrashPage />} />
         <Route path="tools/now-playing" element={<NowPlayingPage />} />
+        <Route path="timeline" element={<TimelinePage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="settings/*" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

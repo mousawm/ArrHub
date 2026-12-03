@@ -2,7 +2,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .arr import iso, servarr_common, summarize_health, summarize_queue, summarize_storage
-from .media_arr import MediaArrConnector, import_common, scan_common
+from .base import ref
+from .media_arr import MediaArrConnector, TimelineMixin, import_common, scan_common
 from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
 
 WHERE = "In Radarr: Settings → General → Security → API Key."
@@ -22,11 +23,16 @@ def release_in_window(m: dict, start: datetime, end: datetime) -> tuple[str | No
     return None, ""
 
 
-class RadarrConnector(MediaArrConnector):
+class RadarrConnector(TimelineMixin, MediaArrConnector):
     api_prefix = "/api/v3"
     kind = "movie"
     library_path = "/api/v3/movie"
     editor_ids_key = "movieIds"
+    history_path = "/api/v3/history/movie"
+    history_param = "movieId"
+    history_extra: dict = {}
+    activity_extra = {"includeMovie": "true"}
+    media_key = "movieId"
     COMMANDS = {
         "rss_sync": ("RssSync", None), "refresh_all": ("RefreshMovie", None), "rescan_all": ("RescanMovie", None),
         "search_missing": ("MissingMoviesSearch", None), "search_cutoff": ("CutoffUnmetMoviesSearch", None),
@@ -100,3 +106,11 @@ class RadarrConnector(MediaArrConnector):
         if not f.get("media_id"):
             raise ConnectorError("config", f"Choose a movie for {f.get('path')}")
         return import_common(f) | {"movieId": f["media_id"]}
+
+    def _history_label(self, h: dict) -> str:
+        m = h.get("movie") or {}
+        return f"{m['title']} ({m['year']})" if m.get("title") and m.get("year") else (m.get("title") or h.get("sourceTitle") or "Unknown movie")
+
+    def _history_ref(self, h: dict) -> dict | None:
+        m = h.get("movie") or {}
+        return ref("movie", m.get("title"), m.get("tmdbId"), None, m.get("imdbId"), m.get("year"))

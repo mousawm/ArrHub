@@ -1,0 +1,130 @@
+import httpx
+import respx
+
+from app.services import crossapp
+
+R = "http://10.0.0.5:7878/api/v3"
+SE = "http://10.0.0.6:5055/api/v1"
+Q = "http://10.0.0.7:8080/api/v2"
+J = "http://10.0.0.8:8096"
+B = "http://10.0.0.9:6767/api"
+
+MOVIE = {"id": 4, "title": "Dune", "year": 2021, "tmdbId": 438631, "imdbId": "tt1160419", "monitored": True, "hasFile": True,
+         "images": [{"coverType": "poster", "url": "/MediaCover/4/poster.jpg"}], "added": "2024-01-01T00:00:00Z", "sizeOnDisk": 5}
+
+
+def add(c, **kw):
+    r = c.post("/api/integrations", json=kw)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def setup_apps(c):
+    return {
+        "radarr": add(c, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"}),
+        "seerr": add(c, type="seerr", name="Seerr", host="10.0.0.6", port=5055, credentials={"api_key": "k"}),
+        "qbit": add(c, type="qbittorrent", name="qBit", host="10.0.0.7", port=8080, credentials={"username": "u", "password": "p"}),
+        "jelly": add(c, type="jellyfin", name="Jellyfin", host="10.0.0.8", port=8096, credentials={"api_key": "k"}),
+        "bazarr": add(c, type="bazarr", name="Bazarr", host="10.0.0.9", port=6767, credentials={"api_key": "k"}),
+    }
+
+
+def mock_radarr(queue=None):
+    respx.get(f"{R}/movie").mock(return_value=httpx.Response(200, json=[MOVIE, {"id": 5, "title": "Arrival", "year": 2016, "tmdbId": 329865}]))
+    respx.get(f"{R}/qualityprofile").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{R}/history/movie").mock(return_value=httpx.Response(200, json=[
+        {"eventType": "grabbed", "date": "2024-01-02T10:00:00Z", "downloadId": "ABC", "data": {"indexer": "NZBgeek", "downloadClientName": "qBit"},
+         "quality": {"quality": {"name": "Bluray-1080p"}}},
+        {"eventType": "downloadFolderImported", "date": "2024-01-02T11:00:00Z", "data": {"importedPath": "/m/Dune/Dune.mkv"}}]))
+    respx.get(f"{R}/queue").mock(return_value=httpx.Response(200, json={"totalRecords": len(queue or []), "records": queue or []}))
+
+
+@respx.mock
+def test_timeline_links_every_app(authed):
+    ids = setup_apps(authed)
+    mock_radarr([{"id": 77, "movieId": 4, "title": "Dune.2021.2160p", "movie": {"title": "Dune"}, "size": 100, "sizeleft": 40,
+                  "status": "downloading", "downloadId": "ABC", "protocol": "torrent", "downloadClient": "qBit"}])
+    respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={
+        "title": "Dune", "releaseDate": "2021-09-15", "posterPath": "/abc.jpg", "externalIds": {"imdbId": "tt1160419"},
+        "mediaInfo": {"status": 5, "requests": [{"id": 1, "status": 2, "requestedBy": {"displayName": "Mona"},
+                                                 "modifiedBy": {"displayName": "admin"}, "createdAt": "2024-01-01T09:00:00Z"}]}}))
+    respx.post(f"{Q}/auth/login").mock(return_value=httpx.Response(200, text="Ok."))
+    respx.get(f"{Q}/transfer/info").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{Q}/transfer/speedLimitsMode").mock(return_value=httpx.Response(200, text="0"))
+    respx.get(f"{Q}/torrents/categories").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{Q}/torrents/info").mock(return_value=httpx.Response(200, json=[{"hash": "abc", "name": "Dune.2021.2160p", "state": "downloading", "progress": 0.6}]))
+    respx.get(f"{J}/Items").mock(return_value=httpx.Response(200, json={"Items": [
+        {"Id": "j1", "Name": "Dune", "Type": "Movie", "ProductionYear": 2021, "ProviderIds": {"Tmdb": "438631"}, "UserData": {"PlayCount": 2}}]}))
+    respx.get(f"{B}/movies").mock(return_value=httpx.Response(200, json={"data": [{"subtitles": [{"name": "English", "path": "/x.srt"}],
+                                                                                    "missing_subtitles": [{"name": "Arabic"}]}]}))
+    r = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    keys = [s["key"] for s in t["steps"]]
+    assert keys[0] == "requested" and "grabbed" in keys and "imported" in keys and "available" in keys and "subtitles" in keys
+    byk = {s["key"]: s for s in t["steps"]}
+    assert byk["requested"]["state"] == "done" and "Mona" in byk["requested"]["detail"]
+    assert byk["grabbed"]["title"] == "Grabbed from NZBgeek"
+    dl = [s for s in t["steps"] if s["key"] == "downloading"]
+    assert any(s["href"] == f"/app/{ids['qbit']}/queue?id=abc" for s in dl) and any(s["href"] == f"/app/{ids['radarr']}/queue?id=77" for s in dl)
+    assert byk["available"]["detail"] == "Played 2×" and byk["available"]["external"].startswith("http://10.0.0.8:8096/web/")
+    assert byk["subtitles"]["state"] == "active" and "Arabic" in byk["subtitles"]["detail"]
+    assert t["meta"]["poster"] == f"/api/integrations/{ids['seerr']}/image?path=/t/p/w342/abc.jpg" or t["meta"]["poster"].startswith(f"/api/integrations/{ids['seerr']}/image")
+    assert t["errors"] == []
+
+
+@respx.mock
+def test_timeline_degrades_per_app(authed):
+    add(authed, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"})
+    add(authed, type="jellyfin", name="Jellyfin", host="10.0.0.8", port=8096, credentials={"api_key": "k"})
+    mock_radarr()
+    respx.get(f"{J}/Items").mock(return_value=httpx.Response(401))
+    t = authed.get("/api/timeline", params={"type": "movie", "title": "Dune", "year": 2021}).json()
+    assert [e["name"] for e in t["errors"]] == ["Jellyfin"]
+    assert any(s["key"] == "available" and s["state"] == "unknown" for s in t["steps"])
+    assert any(s["key"] == "imported" and s["state"] == "done" for s in t["steps"])
+    # No Seerr configured -> no "requested" step at all
+    assert not any(s["key"] == "requested" for s in t["steps"])
+
+
+def test_timeline_requires_identity(authed):
+    assert authed.get("/api/timeline", params={"type": "movie"}).status_code == 422
+    assert authed.get("/api/timeline", params={"type": "movie", "imdb": "nope"}).status_code == 422
+
+
+@respx.mock
+def test_search_grouped_with_links(authed):
+    ids = setup_apps(authed)
+    mock_radarr()
+    respx.get(f"{SE}/search").mock(return_value=httpx.Response(200, json={"results": [
+        {"mediaType": "movie", "id": 438631, "title": "Dune", "releaseDate": "2021-09-15"}, {"mediaType": "person", "id": 1}]}))
+    respx.post(f"{Q}/auth/login").mock(return_value=httpx.Response(200, text="Ok."))
+    respx.get(f"{Q}/torrents/info").mock(return_value=httpx.Response(200, json=[{"hash": "abc", "name": "Dune.2021", "state": "uploading", "progress": 1}]))
+    respx.get(f"{Q}/transfer/info").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{Q}/transfer/speedLimitsMode").mock(return_value=httpx.Response(200, text="0"))
+    respx.get(f"{Q}/torrents/categories").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{J}/Items").mock(side_effect=httpx.ConnectError("refused"))
+    r = authed.get("/api/search", params={"q": "dune"}).json()
+    groups = {g["app"]["type"]: g for g in r["groups"]}
+    assert groups["radarr"]["items"][0]["href"] == f"/app/{ids['radarr']}/library?item=4"
+    assert groups["radarr"]["items"][0]["timeline"]["tmdb"] == 438631
+    assert groups["seerr"]["items"][0]["external"] == "http://10.0.0.6:5055/movie/438631" and len(groups["seerr"]["items"]) == 1
+    assert groups["qbittorrent"]["items"][0]["href"] == f"/app/{ids['qbit']}/queue?id=abc"
+    assert [e["name"] for e in r["errors"]] == ["Jellyfin"]
+    assert authed.get("/api/search", params={"q": "d"}).status_code == 422
+
+
+@respx.mock
+def test_activity_merged_sorted(authed):
+    crossapp.clear_activity_cache()
+    add(authed, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"})
+    add(authed, type="jellyfin", name="Jellyfin", host="10.0.0.8", port=8096, credentials={"api_key": "k"})
+    respx.get(f"{R}/history").mock(return_value=httpx.Response(200, json={"records": [
+        {"eventType": "grabbed", "date": "2024-01-02T10:00:00Z", "movieId": 4, "movie": {"title": "Dune", "year": 2021, "tmdbId": 438631}, "data": {}},
+        {"eventType": "downloadIgnored", "date": "2024-01-03T10:00:00Z", "movieId": 4}]}))
+    respx.get(f"{J}/System/ActivityLog/Entries").mock(return_value=httpx.Response(200, json={"Items": [
+        {"Type": "VideoPlayback", "Date": "2024-01-04T10:00:00Z", "Name": "Mona is playing Dune"},
+        {"Type": "SessionStarted", "Date": "2024-01-05T10:00:00Z", "Name": "login"}]}))
+    ev = authed.get("/api/activity").json()["events"]
+    assert [(e["kind"], e["app"]["type"]) for e in ev] == [("playing", "jellyfin"), ("grabbed", "radarr")]
+    assert ev[1]["timeline"]["tmdb"] == 438631 and ev[1]["href"].endswith("/library?item=4")

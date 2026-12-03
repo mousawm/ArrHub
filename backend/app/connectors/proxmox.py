@@ -1,6 +1,6 @@
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, pct
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, event, pct
 
 
 class ProxmoxConnector(BaseConnector):
@@ -73,3 +73,22 @@ class ProxmoxConnector(BaseConnector):
             "top": sorted(running, key=lambda g: g["cpu"], reverse=True)[:3],
             "guests": {str(g["vmid"]): g for g in guests},
         }
+
+    # ---- activity: guest power/backup tasks ---------------------------------------------------
+    TASK_KINDS = {"vzstart": "started", "qmstart": "started", "vzshutdown": "shut down", "qmshutdown": "shut down", "vzstop": "stopped",
+                  "qmstop": "stopped", "vzreboot": "rebooted", "qmreboot": "rebooted", "vzdump": "backed up"}
+
+    async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
+        r = await self.soft(tasks=self.get("/api2/json/cluster/tasks"), guests=self.memoized("guests-names", 300, lambda: self.get("/api2/json/cluster/resources", params={"type": "vm"})))
+        names = {str(g.get("vmid")): (g.get("name"), g.get("type")) for g in ((r["guests"] or {}).get("data") or [])} if isinstance(r["guests"], dict) else {}
+        out = []
+        for t in ((r["tasks"] or {}).get("data") or []) if isinstance(r["tasks"], dict) else []:
+            verb = self.TASK_KINDS.get(t.get("type") or "")
+            if not verb:
+                continue
+            name, typ = names.get(str(t.get("id")), (None, "lxc" if (t.get("type") or "").startswith("vz") else "qemu"))
+            ok = (t.get("status") or "OK") == "OK"
+            label = f"{'LXC' if typ == 'lxc' else 'VM'} {t.get('id')}{f' ({name})' if name else ''} {verb}"
+            out.append(event(t.get("endtime") or t.get("starttime"), ("backup" if t.get("type") == "vzdump" else "power") if ok else "failed", label,
+                             f"by {t.get('user') or '?'}" + ("" if ok else f" · {t.get('status')}"), path="status"))
+        return sorted(out, key=lambda e: e["ts"] or "", reverse=True)[:limit]

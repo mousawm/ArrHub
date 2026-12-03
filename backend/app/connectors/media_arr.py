@@ -10,7 +10,7 @@ import time
 from typing import Any, ClassVar
 
 from .arr import ServarrConnector
-from .base import ConnectorError
+from .base import ConnectorError, event, ref
 
 POSTER_RE = re.compile(r"/MediaCover/(\d+)/poster(?:-\d+)?\.jpg")
 
@@ -219,3 +219,79 @@ def import_common(f: dict) -> dict[str, Any]:
     return {"path": f["path"], "folderName": f.get("folder_name"), "quality": _quality(f["quality"]),
             "languages": f.get("languages") or [], "releaseGroup": f.get("release_group"),
             "downloadId": f.get("download_id"), "indexerFlags": f.get("indexer_flags") or 0}
+
+
+HISTORY_KINDS = {"grabbed": "grabbed", "downloadFolderImported": "imported", "downloadFailed": "failed",
+                 "movieFileDeleted": "deleted", "episodeFileDeleted": "deleted", "downloadIgnored": "ignored"}
+
+
+def _history_detail(kind: str, h: dict) -> str:
+    d = h.get("data") or {}
+    q = ((h.get("quality") or {}).get("quality") or {}).get("name")
+    if kind == "grabbed":
+        bits = [d.get("indexer") and f"from {d['indexer']}", d.get("downloadClientName") or d.get("downloadClient"), q]
+        return " · ".join(b for b in bits if b)
+    if kind == "imported":
+        dest = (d.get("importedPath") or "").rsplit("/", 1)[-1]
+        return " · ".join(b for b in (q, dest) if b)
+    if kind == "failed":
+        return str(d.get("message") or "Download failed")
+    return h.get("sourceTitle") or ""
+
+
+class TimelineMixin:
+    """History / lookup ops used by the Media Timeline, global search and activity feed."""
+
+    async def find_by_ids(self: Any, tmdb: int | None = None, tvdb: int | None = None, imdb: str | None = None,
+                          title: str | None = None, year: int | None = None) -> dict | None:
+        lib = await self.library()
+        for key, val in (("tmdb_id", tmdb), ("tvdb_id", tvdb), ("imdb_id", imdb)):
+            if val:
+                hit = next((x for x in lib if x.get(key) and str(x.get(key)) == str(val)), None)
+                if hit:
+                    return hit
+        if title:
+            t = title.strip().lower()
+            return next((x for x in lib if (x.get("title") or "").lower() == t and (not year or not x.get("year") or x["year"] == year)), None)
+        return None
+
+    async def history_events(self: Any, item_id: int) -> list[dict]:
+        rows = await self.get(self.history_path, params={self.history_param: item_id, **self.history_extra})
+        out = []
+        for h in rows or []:
+            kind = HISTORY_KINDS.get(h.get("eventType") or "")
+            if not kind:
+                continue
+            label = self._history_label(h)
+            ev = event(h.get("date"), kind, label, _history_detail(kind, h), path=f"library?item={item_id}")
+            ev["download_id"] = h.get("downloadId")
+            ev["indexer"] = (h.get("data") or {}).get("indexer")
+            ev["client"] = (h.get("data") or {}).get("downloadClientName") or (h.get("data") or {}).get("downloadClient")
+            out.append(ev)
+        return sorted(out, key=lambda e: e["ts"] or "")
+
+    async def queue_for(self: Any, item_id: int) -> list[dict]:
+        q = await self.queue()
+        return [i for i in q["items"] if i.get("media_id") == item_id]
+
+    async def activity(self: Any, limit: int = 25) -> list[dict]:
+        data = await self.get(f"{self.api_prefix}/history", params={"page": 1, "pageSize": limit, "sortKey": "date",
+                                                                   "sortDirection": "descending", **self.activity_extra})
+        out = []
+        for h in (data or {}).get("records") or []:
+            kind = HISTORY_KINDS.get(h.get("eventType") or "")
+            if not kind or kind == "ignored":
+                continue
+            media_id = h.get(self.media_key)
+            out.append(event(h.get("date"), kind, self._history_label(h), _history_detail(kind, h),
+                             path=f"library?item={media_id}" if media_id else None, timeline=self._history_ref(h)))
+        return out
+
+    async def search(self: Any, q: str) -> list[dict]:
+        needle = q.strip().lower()
+        hits = [x for x in await self.library() if needle in (x.get("title") or "").lower()]
+        hits.sort(key=lambda x: (not (x.get("title") or "").lower().startswith(needle), x.get("sort_title") or ""))
+        return [{"title": x["title"], "subtitle": " · ".join(str(b) for b in (x.get("year"), "monitored" if x.get("monitored") else "not monitored",
+                 "downloaded" if x.get("has_file") and not x.get("missing") else ("missing" if x.get("missing") else None)) if b),
+                 "image": x.get("poster"), "path": f"library?item={x['id']}",
+                 "timeline": ref(self.kind, x.get("title"), x.get("tmdb_id"), x.get("tvdb_id"), x.get("imdb_id"), x.get("year"))} for x in hits[:8]]

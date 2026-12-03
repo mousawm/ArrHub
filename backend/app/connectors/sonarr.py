@@ -2,17 +2,23 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .arr import iso, servarr_common, summarize_health, summarize_queue, summarize_storage
-from .media_arr import MediaArrConnector, import_common, scan_common
+from .base import ref
+from .media_arr import MediaArrConnector, TimelineMixin, import_common, scan_common
 from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
 
 WHERE = "In Sonarr: Settings → General → Security → API Key."
 
 
-class SonarrConnector(MediaArrConnector):
+class SonarrConnector(TimelineMixin, MediaArrConnector):
     api_prefix = "/api/v3"
     kind = "series"
     library_path = "/api/v3/series"
     editor_ids_key = "seriesIds"
+    history_path = "/api/v3/history/series"
+    history_param = "seriesId"
+    history_extra = {"includeEpisode": "true"}
+    activity_extra = {"includeSeries": "true", "includeEpisode": "true"}
+    media_key = "seriesId"
     COMMANDS = {
         "rss_sync": ("RssSync", None), "refresh_all": ("RefreshSeries", None), "rescan_all": ("RescanSeries", None),
         "search_missing": ("MissingEpisodeSearch", None), "search_cutoff": ("CutoffUnmetEpisodeSearch", None),
@@ -107,3 +113,12 @@ class SonarrConnector(MediaArrConnector):
         eps = await self.get("/api/v3/episode", params={"seriesId": series_id})
         return [{"id": e.get("id"), "season": e.get("seasonNumber"), "episode": e.get("episodeNumber"), "title": e.get("title"),
                  "has_file": e.get("hasFile"), "air_date": e.get("airDateUtc")} for e in eps or []]
+
+    def _history_label(self, h: dict) -> str:
+        s, e = h.get("series") or {}, h.get("episode") or {}
+        code = f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}" if e else ""
+        return " ".join(b for b in (s.get("title"), code) if b) or h.get("sourceTitle") or "Unknown episode"
+
+    def _history_ref(self, h: dict) -> dict | None:
+        s = h.get("series") or {}
+        return ref("series", s.get("title"), s.get("tmdbId"), s.get("tvdbId"), s.get("imdbId"), s.get("year"))

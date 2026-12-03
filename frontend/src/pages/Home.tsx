@@ -10,6 +10,7 @@ import { DEFAULT_HOME_SETTINGS, EMPTY_LAYOUT, resolveLayout, useAlerts, useHome,
   type HomeLayout, type HomeSettings, type LayoutItem, type WidgetSize } from "@/lib/home";
 import type { Integration } from "@/lib/types";
 import { SummaryStrip } from "@/components/SummaryStrip";
+import { ActivityFeed } from "@/components/ActivityFeed";
 import { WidgetFrame } from "@/components/widgets/WidgetFrame";
 import { SeverityIcon } from "@/pages/Notifications";
 import { EmptyState } from "@/components/States";
@@ -112,7 +113,10 @@ export function HomePage() {
         <p className="text-center text-xs text-faint">{hiddenCount} hidden widget{hiddenCount === 1 ? "" : "s"} · <button className="underline underline-offset-2 hover:text-fg" onClick={() => setEditing(true)}>Customize</button></p>
       )}
 
-      <Issues />
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <Issues />
+        <ActivityFeed />
+      </div>
     </div>
   );
 }

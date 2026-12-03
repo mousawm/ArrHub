@@ -130,3 +130,20 @@ async def test_plex_status_remote_access_and_butler():
     assert run.called
     with pytest.raises(ConnectorError):
         await px().task_run("Backup;rm")
+
+
+@respx.mock
+async def test_plex_find_by_guid_and_activity():
+    respx.get(f"{X}/hubs/search").mock(return_value=httpx.Response(200, json={"MediaContainer": {"Hub": [
+        {"type": "movie", "Metadata": [{"ratingKey": "9", "title": "Dune", "year": 2021, "viewCount": 3, "Guid": [{"id": "tmdb://438631"}]}]},
+        {"type": "artist", "Metadata": [{"title": "Dune (band)"}]}]}}))
+    respx.get(f"{X}/").mock(return_value=httpx.Response(200, json={"MediaContainer": {"machineIdentifier": "m1"}}))
+    f = await px().find({"type": "movie", "title": "Dune", "tmdb": 438631})
+    assert f["play_count"] == 3 and f["external"] == "/web/index.html#!/server/m1/details?key=%2Flibrary%2Fmetadata%2F9"
+    s = await px().search("dune")
+    assert len(s) == 1 and s[0]["timeline"]["tmdb"] == 438631
+    respx.get(f"{X}/status/sessions/history/all").mock(return_value=httpx.Response(200, json={"MediaContainer": {"Metadata": [
+        {"type": "movie", "title": "Dune", "viewedAt": 1700000000, "accountID": 1}]}}))
+    respx.get(f"{X}/accounts").mock(return_value=httpx.Response(200, json={"MediaContainer": {"Account": [{"id": 1, "name": "Mona"}]}}))
+    a = await px().activity()
+    assert a[0]["kind"] == "watched" and a[0]["detail"] == "by Mona" and a[0]["ts"].startswith("2023-11-14")

@@ -338,3 +338,32 @@ def info_section(title: str, rows: list[tuple[str, Any]] | list[tuple[str, Any, 
             value = "Yes" if value else "No"
         out.append({"label": label, "value": str(value), "tone": r[2] if len(r) > 2 else None})
     return {"title": title, "rows": out}
+
+
+def ref(type_: str, title: str | None, tmdb: Any = None, tvdb: Any = None, imdb: Any = None, year: Any = None) -> dict[str, Any] | None:
+    """Cross-app identity of a movie/series, used by the Media Timeline. None when nothing identifies it."""
+    def num(v: Any) -> int | None:
+        try:
+            return int(v) if v not in (None, "", 0, "0") else None
+        except (TypeError, ValueError):
+            return None
+    out = {"type": "series" if type_ in ("tv", "series", "show", "episode") else "movie", "title": title,
+           "tmdb": num(tmdb), "tvdb": num(tvdb), "imdb": str(imdb) if imdb else None, "year": num(year)}
+    return out if (out["tmdb"] or out["tvdb"] or out["imdb"] or title) else None
+
+
+def event(ts: Any, kind: str, title: str, detail: str = "", path: str | None = None, timeline: dict | None = None,
+          external: str | None = None) -> dict[str, Any]:
+    """Activity/timeline event. `path` is relative to the integration's ArrHub tab (e.g. 'queue?id=…');
+    `external` is relative to the app's own web UI. The routers turn both into full links."""
+    return {"ts": iso_ts(ts), "kind": kind, "title": title, "detail": detail, "path": path, "timeline": timeline, "external": external}
+
+
+def iso_ts(v: Any) -> str | None:
+    """Accept ISO strings or unix seconds; return ISO-8601 UTC."""
+    from datetime import datetime, timezone
+    if v in (None, "", 0):
+        return None
+    if isinstance(v, (int, float)) or (isinstance(v, str) and v.isdigit()):
+        return datetime.fromtimestamp(int(v), timezone.utc).isoformat()
+    return str(v)

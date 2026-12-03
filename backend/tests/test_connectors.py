@@ -183,3 +183,17 @@ async def test_lingarr_version_and_key():
 
 def test_all_registered_connectors_have_unique_types():
     assert len(REGISTRY) == len({c.meta.type for c in REGISTRY.values()})
+
+
+@respx.mock
+async def test_proxmox_activity_names_guests():
+    base = "https://192.168.1.10:8006/api2/json"
+    respx.get(f"{base}/cluster/tasks").mock(return_value=httpx.Response(200, json={"data": [
+        {"type": "vzstart", "id": "105", "user": "root@pam", "status": "OK", "starttime": 1700000000, "endtime": 1700000005},
+        {"type": "vzdump", "id": "106", "user": "root@pam", "status": "ERROR: disk full", "endtime": 1700000100},
+        {"type": "aptupdate", "id": "", "status": "OK", "endtime": 1700000200}]}))
+    respx.get(f"{base}/cluster/resources").mock(return_value=httpx.Response(200, json={"data": [{"vmid": 105, "name": "sonarr", "type": "lxc"}]}))
+    c = ProxmoxConnector(cfg(8006, use_https=True, creds={"token_id": "a@pve!b", "token_secret": "s"}), memo={})
+    a = await c.activity()
+    assert [(e["kind"], e["title"]) for e in a] == [("failed", "LXC 106 backed up"), ("power", "LXC 105 (sonarr) started")]
+    assert "disk full" in a[0]["detail"]

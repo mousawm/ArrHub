@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertOctagon, Check, ChevronLeft, ChevronRight, ExternalLink, GitCommitHorizontal, ImageOff, Inbox, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
+import { timelineHref } from "@/lib/crossapp";
 import { appErr, isReadOnly } from "@/lib/apps";
 import { seasonsLabel, type SeerrRequest } from "@/lib/media";
 import type { Integration } from "@/lib/types";
@@ -141,7 +143,8 @@ function RequestCard({ app, r, ro, selected, open, onSelect, onAction }: {
               </>
             )}
             <a href={open} target="_blank" rel="noreferrer" className="ms-auto inline-flex items-center gap-1 text-xs text-muted hover:text-fg"><ExternalLink className="size-3" />Seerr</a>
-            <span className="inline-flex items-center gap-1 text-xs text-faint" title="The full request → download → import → playback timeline arrives in Stage 8"><GitCommitHorizontal className="size-3" />Timeline soon</span>
+            <Link to={timelineHref({ type: r.type === "tv" ? "series" : "movie", title: r.title, tmdb: r.tmdb_id, tvdb: r.tvdb_id, year: r.year }) ?? "/timeline"}
+              className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg" aria-label={`Media timeline for ${r.title ?? `request ${r.id}`}`}><GitCommitHorizontal className="size-3" />Timeline</Link>
           </div>
         </div>
       </Card>

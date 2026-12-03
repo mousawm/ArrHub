@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
 
@@ -156,3 +156,19 @@ class QBittorrentConnector(BaseConnector):
             await self.download_action(action.split("_")[0], ["all"])
             return {"ok": True}
         raise ConnectorError("config", f"Unsupported client action '{action}'")
+
+    # ---- cross-app (timeline / search / activity) -----------------------------------------
+    async def find_download(self, download_id: str) -> dict[str, Any] | None:
+        d = await self.downloads()
+        return next((i for i in d["items"] if i["id"] == (download_id or "").lower()), None)
+
+    async def search(self, q: str) -> list[dict[str, Any]]:
+        needle = q.strip().lower()
+        d = await self.downloads()
+        return [{"title": i["name"], "subtitle": f"{i['label']} · {i['progress']:.0f}%{' · ' + i['category'] if i['category'] else ''}",
+                 "path": f"queue?id={i['id']}"} for i in d["items"] if needle in (i["name"] or "").lower()][:8]
+
+    async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
+        d = await self.downloads()
+        done = sorted((i for i in d["items"] if i.get("completed")), key=lambda i: i["completed"], reverse=True)[:limit]
+        return [event(i["completed"], "finished", i["name"], i.get("category") or "", path=f"queue?id={i['id']}") for i in done]
