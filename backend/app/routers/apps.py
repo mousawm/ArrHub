@@ -106,6 +106,19 @@ async def episodes(iid: int, item_id: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "episodes", item_id)
 
 
+@router.get("/{iid}/downloads")
+async def downloads(iid: int, db: Session = Depends(get_db)):
+    row = _row(db, iid)
+    data = await _call(row, "downloads")
+    from ..services.owners import attach_owners
+    return await attach_owners(row, data)
+
+
+@router.get("/{iid}/history")
+async def history(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "history")
+
+
 @router.get("/{iid}/commands/{cid}")
 async def command_status(iid: int, cid: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "command_status", cid)
@@ -195,6 +208,41 @@ async def manual_import(iid: int, body: ManualImportIn, request: Request, db: Se
     audit(db, request, user, "manual_import", row.name, {
         "mode": body.import_mode, "count": len(body.files),
         "files": [{"path": f.path, "target": f.label} for f in body.files[:50]]})
+    _after_write(row)
+    return result
+
+
+class DownloadActionIn(BaseModel):
+    action: str = Field(pattern=r"^[a-z_]{2,30}$")
+    ids: list[str] = Field(min_length=1, max_length=2000)
+    delete_files: bool = False
+    labels: list[str] = []
+
+
+class ClientActionIn(BaseModel):
+    action: str = Field(pattern=r"^[a-z_]{2,30}$")
+    value: int | str | None = None
+
+
+@router.post("/{iid}/downloads/action")
+async def download_action(iid: int, body: DownloadActionIn, request: Request, db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "download_action", body.action, body.ids, body.delete_files)
+    audit(db, request, user, f"download.{body.action}", row.name,
+          {"count": len(body.ids), "delete_files": body.delete_files, "items": body.labels[:50] or body.ids[:50]})
+    _after_write(row)
+    return {"ok": True}
+
+
+@router.post("/{iid}/client")
+async def client_action(iid: int, body: ClientActionIn, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    result = await _call(row, "client_action", body.action, body.value)
+    audit(db, request, user, f"client.{body.action}", row.name, {"value": body.value})
     _after_write(row)
     return result
 

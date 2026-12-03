@@ -1,6 +1,29 @@
+import re
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec
+
+HASH_RE = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
+
+# qBittorrent state -> (group, label). Groups drive the UI filters.
+STATES: dict[str, tuple[str, str]] = {
+    "downloading": ("downloading", "Downloading"), "forcedDL": ("downloading", "Downloading (forced)"),
+    "metaDL": ("downloading", "Fetching metadata"), "forcedMetaDL": ("downloading", "Fetching metadata"),
+    "stalledDL": ("stalled", "Stalled"), "queuedDL": ("queued", "Queued"), "queuedUP": ("queued", "Queued (seed)"),
+    "pausedDL": ("paused", "Paused"), "stoppedDL": ("paused", "Stopped"),
+    "pausedUP": ("completed", "Completed"), "stoppedUP": ("completed", "Completed"),
+    "uploading": ("seeding", "Seeding"), "forcedUP": ("seeding", "Seeding (forced)"), "stalledUP": ("seeding", "Seeding (idle)"),
+    "checkingDL": ("checking", "Checking"), "checkingUP": ("checking", "Checking"), "checkingResumeData": ("checking", "Checking"),
+    "moving": ("checking", "Moving"), "error": ("error", "Error"), "missingFiles": ("error", "Missing files"),
+}
+
+
+def _iso(epoch: int | None) -> str | None:
+    if not epoch or epoch < 0:
+        return None
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
 class QBittorrentConnector(BaseConnector):
@@ -15,6 +38,7 @@ class QBittorrentConnector(BaseConnector):
         ],
         capabilities=Capabilities(has_downloads=True, has_queue=True),
     )
+    _logged_in = False
 
     async def _login(self) -> None:
         if not self.creds.get("username"):
@@ -25,33 +49,110 @@ class QBittorrentConnector(BaseConnector):
         if resp.text.strip() != "Ok.":
             raise ConnectorError("auth", "qBittorrent rejected the username/password")
 
+    async def _session(self) -> None:
+        if not self._logged_in:
+            await self._login()
+            self._logged_in = True
+
     async def fetch_version(self) -> tuple[str | None, dict[str, Any]]:
-        await self._login()
+        await self._session()
         ver = (await self.get("/api/v2/app/version", expect_json=False)).text.strip()
         api = (await self.get("/api/v2/app/webapiVersion", expect_json=False)).text.strip()
         if not ver.startswith("v") and not ver[:1].isdigit():
             raise ConnectorError("bad_response", "Response does not look like qBittorrent")
         return ver.lstrip("v"), {"webapi_version": api}
 
+    async def _webapi(self) -> tuple[int, ...]:
+        async def fetch() -> str:
+            return (await self.get("/api/v2/app/webapiVersion", expect_json=False)).text.strip()
+        raw = await self.memoized("webapi", 3600, fetch)
+        try:
+            return tuple(int(x) for x in raw.split("."))
+        except ValueError:
+            return (2, 0)
+
+    async def _verbs(self) -> tuple[str, str]:
+        """qBittorrent 5 (Web API 2.11+) renamed pause/resume to stop/start."""
+        return ("stop", "start") if await self._webapi() >= (2, 11) else ("pause", "resume")
 
     async def fetch_summary(self) -> dict[str, Any]:
+        await self._session()
         r = await self.soft(transfer=self.get("/api/v2/transfer/info"),
                             torrents=self.get("/api/v2/torrents/info", params={"filter": "all"}),
                             alt=self.get("/api/v2/transfer/speedLimitsMode", expect_json=False))
         t = r["transfer"] if isinstance(r["transfer"], dict) else {}
         torrents = r["torrents"] if isinstance(r["torrents"], list) else []
-        states = [x.get("state", "") for x in torrents]
+        groups = [STATES.get(x.get("state", ""), ("other", ""))[0] for x in torrents]
         incomplete = [x for x in torrents if (x.get("progress") or 0) < 1]
         top = sorted(incomplete, key=lambda x: (x.get("dlspeed") or 0, x.get("progress") or 0), reverse=True)[:3]
         return {
             "dl_speed": t.get("dl_info_speed"), "ul_speed": t.get("up_info_speed"),
-            "downloading": sum(1 for s in states if s in ("downloading", "forcedDL", "metaDL", "forcedMetaDL")),
-            "stalled": sum(1 for s in states if s == "stalledDL"),
-            "paused": sum(1 for s in states if s in ("pausedDL", "stoppedDL", "pausedUP", "stoppedUP")),
-            "seeding": sum(1 for s in states if s in ("uploading", "stalledUP", "forcedUP")),
-            "errored": sum(1 for s in states if s in ("error", "missingFiles")),
-            "total": len(torrents) if r["torrents"] is not None else None,
+            "downloading": groups.count("downloading"), "stalled": groups.count("stalled"),
+            "paused": groups.count("paused") + groups.count("completed"), "seeding": groups.count("seeding"),
+            "errored": groups.count("error"), "total": len(torrents) if r["torrents"] is not None else None,
             "alt_speed": (r["alt"].text.strip() == "1") if r["alt"] is not None else None,
             "top": [{"name": x.get("name"), "progress": round(100 * (x.get("progress") or 0), 1), "speed": x.get("dlspeed"),
                      "eta": x.get("eta"), "state": x.get("state"), "category": x.get("category")} for x in top],
         }
+
+    # ---- generic app API -------------------------------------------------------
+    async def downloads(self) -> dict[str, Any]:
+        await self._session()
+        r = await self.soft(transfer=self.get("/api/v2/transfer/info"),
+                            torrents=self.get("/api/v2/torrents/info", params={"filter": "all"}),
+                            alt=self.get("/api/v2/transfer/speedLimitsMode", expect_json=False),
+                            categories=self.get("/api/v2/torrents/categories"))
+        if r["torrents"] is None:
+            raise ConnectorError("bad_response", "; ".join(self.partial_errors) or "Couldn't list torrents")
+        t = r["transfer"] or {}
+        items = []
+        for x in r["torrents"]:
+            group, label = STATES.get(x.get("state", ""), ("other", x.get("state") or "Unknown"))
+            size = x.get("size") or x.get("total_size")
+            items.append({
+                "id": (x.get("hash") or "").lower(), "name": x.get("name"), "state": x.get("state"), "group": group, "label": label,
+                "progress": round(100 * (x.get("progress") or 0), 1), "size": size, "size_left": x.get("amount_left"),
+                "dl_speed": x.get("dlspeed"), "ul_speed": x.get("upspeed"), "eta": x.get("eta"),
+                "ratio": round(x.get("ratio") or 0, 2), "seeds": x.get("num_seeds"), "seeds_total": x.get("num_complete"),
+                "peers": x.get("num_leechs"), "peers_total": x.get("num_incomplete"), "category": x.get("category") or "",
+                "tags": [t_.strip() for t_ in (x.get("tags") or "").split(",") if t_.strip()],
+                "added": _iso(x.get("added_on")), "completed": _iso(x.get("completion_on")), "save_path": x.get("save_path"),
+                "tracker": urlparse(x.get("tracker") or "").hostname, "uploaded": x.get("uploaded"), "downloaded": x.get("downloaded"),
+            })
+        return {
+            "client": "qbittorrent",
+            "speed": {"dl": t.get("dl_info_speed"), "ul": t.get("up_info_speed"), "dl_limit": t.get("dl_rate_limit") or 0,
+                      "ul_limit": t.get("up_rate_limit") or 0},
+            "alt_speed": (r["alt"].text.strip() == "1") if r["alt"] is not None else None,
+            "paused": None, "speed_limit_pct": None,
+            "categories": sorted((r["categories"] or {}).keys()) if isinstance(r["categories"], dict) else [],
+            "items": items, "_partial": self.partial_errors or None,
+        }
+
+    ACTIONS = {"pause", "resume", "recheck", "reannounce", "delete"}
+
+    async def download_action(self, action: str, ids: list[str], delete_files: bool = False) -> None:
+        if action not in self.ACTIONS:
+            raise ConnectorError("config", f"Unsupported action '{action}'")
+        if ids != ["all"] and not all(HASH_RE.match(i or "") for i in ids):
+            raise ConnectorError("config", "Invalid torrent hash")
+        if ids == ["all"] and action not in ("pause", "resume"):
+            raise ConnectorError("config", f"'{action}' needs explicit torrents")
+        await self._session()
+        stop, start = await self._verbs()
+        endpoint = {"pause": stop, "resume": start, "recheck": "recheck", "reannounce": "reannounce", "delete": "delete"}[action]
+        data = {"hashes": "|".join(i.lower() for i in ids) if ids != ["all"] else "all"}
+        if action == "delete":
+            data["deleteFiles"] = "true" if delete_files else "false"
+        await self.request("POST", f"/api/v2/torrents/{endpoint}", expect_json=False, data=data)
+
+    async def client_action(self, action: str, value: Any = None) -> dict[str, Any]:
+        await self._session()
+        if action == "toggle_alt_speed":
+            await self.request("POST", "/api/v2/transfer/toggleSpeedLimitsMode", expect_json=False)
+            mode = (await self.get("/api/v2/transfer/speedLimitsMode", expect_json=False, retry=False)).text.strip()
+            return {"alt_speed": mode == "1"}
+        if action in ("pause_all", "resume_all"):
+            await self.download_action(action.split("_")[0], ["all"])
+            return {"ok": True}
+        raise ConnectorError("config", f"Unsupported client action '{action}'")

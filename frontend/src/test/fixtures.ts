@@ -1,6 +1,6 @@
 import type { Catalog, ConnectorMeta, Integration } from "@/lib/types";
 
-const caps = { has_status: true, has_health: false, has_queue: false, has_library: false, has_settings: false, has_logs: false, has_sessions: false, has_power_actions: false, has_manual_import: false, has_requests: false, has_indexers: false, has_subtitles: false, has_translations: false, has_downloads: false, home_widget: true };
+const caps = { has_status: true, has_health: false, has_queue: false, has_library: false, has_settings: false, has_logs: false, has_sessions: false, has_power_actions: false, has_manual_import: false, has_requests: false, has_indexers: false, has_subtitles: false, has_translations: false, has_downloads: false, has_history: false, home_widget: true };
 
 function meta(type: string, name: string, section: ConnectorMeta["section"], extra: Partial<ConnectorMeta["capabilities"]> = {}): ConnectorMeta {
   return { type, name, description: `${name} app`, section, default_port: 1, default_url_base: "", default_https: false, default_verify_tls: true, accent: "#0ea5e9", icon: "tv", auth_method: "key", api_version: "v3", docs_url: "", fields: [], capabilities: { ...caps, ...extra }, feature_toggles: [], notes: "" };

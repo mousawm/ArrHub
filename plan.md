@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–4 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 5 – Download clients (qBittorrent, SABnzbd)**.
+- Current status: **Stages 1–5 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 6 – Prowlarr**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -61,8 +61,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 
 ### 2.2 Generic app API (pattern for every future app)
 `/api/apps/{integration_id}/{operation}`. A route works for any connector that implements the method, and returns **404 "not supported"** otherwise.
-- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `commands/{cid}`.
-- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`).
+- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `downloads` (enriched with the owning *arr instance), `history`, `commands/{cid}`.
+- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`), `downloads/action` (`{action, ids, delete_files}`), `client` (`{action, value}`, e.g. toggle alt speed, pause/resume all, SAB speed limit).
 - **Every write:** an allow-listed op/command only, **403 if the integration is read-only**, **409 if disabled**, audit-logged, then `poller.poke()` so the cache refreshes soon.
 - Upstream errors become **502** with `{message, kind}`. Config/unsupported action becomes **400**.
 
@@ -99,6 +99,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Audit log for every write.
   - Power/termination actions disabled by default.
   - Intended for LAN or behind an auth proxy.
+- **Routing:** fallback redirects inside nested `<Routes>` must use **absolute paths** (`/app/{id}/status`), and app tabs wait for the catalog before generating sub-routes. Relative redirects from a splat route loop in React Router v7 (`/queue/status/status…`). See the Stage 5 bug fix and `test/routing.test.tsx`.
+- **Virtualized tables in tests:** `@tanstack/virtual-core` measures with `clientWidth/clientHeight`; stub those in jsdom tests or rows won't render (and "absence" assertions pass vacuously).
 - **Testing:** backend `pytest` + `respx` (mocked HTTP) for every connector op and guard; frontend `vitest` + Testing Library (sidebar/Home visibility, layout merge, queue logic); Playwright E2E against mock apps before each commit.
 
 ---
@@ -108,15 +110,15 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 
 | App | Auth | Connection check | Notes |
 |---|---|---|---|
-| Sonarr v4 / Radarr v5+ (API v3) | `X-Api-Key` | `GET /api/v3/system/status` (`appName` used to detect the wrong app) | queue `?includeSeries&includeEpisode` / `includeMovie`; bulk `DELETE /api/v3/queue/bulk?removeFromClient&blocklist&skipRedownload` body `{ids}`; `POST /queue/grab/bulk`; `POST /command {name,...}` + `GET /command/{id}`; editor `PUT /series/editor {seriesIds, monitored}` / `/movie/editor {movieIds,...}`; posters `/MediaCover/{id}/poster-250.jpg` (proxied). Manual import: `GET /filesystem?path=&includeFiles=false&allowFoldersWithoutTrailingSlashes=true`, `GET /manualimport?folder=|downloadId=&filterExistingFiles=true` (items carry `rejections[{reason,type: permanent|temporary}]`), `GET /qualitydefinition`, `GET /language`, submit `POST /command {name:"ManualImport", importMode: auto|move|copy, files:[{path, folderName, seriesId+episodeIds | movieId, quality, languages, releaseGroup, downloadId, indexerFlags, releaseType}]}`. |
+| Sonarr v4 / Radarr v5+ (API v3) | `X-Api-Key` (download clients: `GET /downloadclient` → `implementation`, fields `host`, `port`, `tvCategory`/`movieCategory`/`*ImportedCategory`, used to map a download's category to its owning instance) | `GET /api/v3/system/status` (`appName` used to detect the wrong app) | queue `?includeSeries&includeEpisode` / `includeMovie`; bulk `DELETE /api/v3/queue/bulk?removeFromClient&blocklist&skipRedownload` body `{ids}`; `POST /queue/grab/bulk`; `POST /command {name,...}` + `GET /command/{id}`; editor `PUT /series/editor {seriesIds, monitored}` / `/movie/editor {movieIds,...}`; posters `/MediaCover/{id}/poster-250.jpg` (proxied). Manual import: `GET /filesystem?path=&includeFiles=false&allowFoldersWithoutTrailingSlashes=true`, `GET /manualimport?folder=|downloadId=&filterExistingFiles=true` (items carry `rejections[{reason,type: permanent|temporary}]`), `GET /qualitydefinition`, `GET /language`, submit `POST /command {name:"ManualImport", importMode: auto|move|copy, files:[{path, folderName, seriesId+episodeIds | movieId, quality, languages, releaseGroup, downloadId, indexerFlags, releaseType}]}`. |
 | Prowlarr (API v1) | `X-Api-Key` | `GET /api/v1/system/status` | `/indexer`, `/indexerstatus` (`disabledTill`), `/indexerstats?startDate&endDate`, `/health`. |
 | Bazarr | `X-API-KEY` | `GET /api/system/status` → `data.bazarr_version` | `/api/badges` (episodes, movies, providers, status), `/api/providers`. |
 | **Lingarr** (github.com/lingarr-translate/lingarr) | optional `X-Api-Key` (only enforced when Lingarr user auth is on; 403 `onboardingRequired` before onboarding) | `GET /api/Version` (anonymous) + `GET /api/Statistics` (auth probe) | Port 9876. Controllers: `TranslationRequest` (`/active`, `/requests?pageSize&pageNumber`, `/{id}`, `/cancel`, `/remove`, `/retry`, `/resume`), `Translate` (`/file`, `/bulk`, `/languages`), `Statistics` (`""`, `/daily/{days}`), `Media` (`/movies`, `/shows`, `/include`), `Schedule` (`/jobs`, `/job/start {JobName}`, `/job/automation`), `Setting`, `Logs/stream` (SSE). SignalR hubs `TranslationRequestsHub`, `JobProgressHub` (routes *unverified*). DTO field names *unverified* (parsed defensively). No URL-base support found. lingarr.com docs were unreachable. |
 | Seerr (ex Jellyseerr/Overseerr) | `X-Api-Key` | `GET /api/v1/status` (public) + `GET /api/v1/request/count` (validates key) | Port 5055. Request status: 1 pending, 2 approved, 3 declined, 4 failed, 5 completed. Media status: 1 unknown … 5 available. Titles/posters need extra lookups (planned Stage 7). |
 | Jellyfin | `Authorization: MediaBrowser … Token="<key>"` | `GET /System/Info` | `/Sessions`, `/Items/Counts`, `/Items?SortBy=DateCreated…`, images `/Items/{id}/Images/Primary` (proxied). |
 | Plex | `X-Plex-Token` + `Accept: application/json` | `GET /` → `MediaContainer.version` | `/status/sessions` (TranscodeSession video/audio decision, `transcodeHwRequested`, Session bandwidth + location lan/wan), `/library/sections` + `/library/sections/{key}/all?X-Plex-Container-Size=0` → `totalSize`, `/library/recentlyAdded`, thumbs via `/photo/:/transcode`. Terminate session needs Plex Pass (off by default). |
-| qBittorrent (Web API v2) | form login `POST /api/v2/auth/login` → `Ok.` / `Fails.` (cookie SID); username optional (subnet bypass) | `/api/v2/app/version`, `/app/webapiVersion` | `/transfer/info`, `/torrents/info`, `/transfer/speedLimitsMode`. v5 uses `stoppedDL/UP` instead of `pausedDL/UP`. |
-| SABnzbd | `apikey` query param | `mode=version` + `mode=queue` (validates key) | Errors come back as `{status:false,error}`. `kbpersec` is a string. |
+| qBittorrent (Web API v2) | form login `POST /api/v2/auth/login` → `Ok.` / `Fails.` (cookie SID); username optional (subnet bypass) | `/api/v2/app/version`, `/app/webapiVersion` | `/transfer/info` (`dl_rate_limit`, `up_rate_limit`), `/torrents/info`, `/torrents/categories`, `/transfer/speedLimitsMode`, `POST /transfer/toggleSpeedLimitsMode`. Writes are form-encoded `hashes=h1\|h2` (or `all`): `/torrents/{stop,start}` on **Web API ≥ 2.11 (qBittorrent 5)**, `/torrents/{pause,resume}` before; `/torrents/recheck`, `/torrents/reannounce`, `/torrents/delete` (`deleteFiles=true\|false`). v5 states `stoppedDL/UP` replace `pausedDL/UP`. |
+| SABnzbd | `apikey` query param | `mode=version` + `mode=queue` (validates key) | Errors come back as `{status:false,error}`. Numbers are strings (`kbpersec`, `mb`, `mbleft`, `percentage`, `speedlimit` in %, `speedlimit_abs` bytes). **Everything is GET, including writes**, so ArrHub never retries SAB writes. Ops: `queue&name=pause\|resume\|delete&value=id1,id2&del_files=0\|1`, `pause`/`resume` (global), `config&name=speedlimit&value=<pct>`, `history&limit=`, `history&name=delete`, `retry&value=<nzo_id>`, `get_cats`. |
 | Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`. Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. |
 
 ---
@@ -136,6 +138,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D10 | Summary strip is computed server-side. Heavy library calls memoized (Sonarr/Radarr lists 5 min, Plex section counts and Jellyfin counts 10 min). Speed history = last 60 samples per download client | Done |
 | D11 | Home layout and Home settings stored as **per-user prefs** (`home_layout`, `home_settings`) | Done |
 | D12 | Manual Import only submits **paths returned by a scan in the last hour** (per-integration memo), so ArrHub can't be used to import arbitrary paths | Done (Stage 4) |
+| D14 | Download clients: removing **without** files is a plain confirm; removing **with** files requires typing `remove N` (even for one item), because torrent/NZB names are long release names (D3 spirit). Pause/resume, alt speed, global pause and the SAB speed limit apply instantly with **Undo** (D2) | Done (Stage 5). Owner may adjust |
+| D15 | A download's owning *arr instance comes from that app's own download-client settings (matching implementation + host/port + category). A name-based guess (`sonarr`/`tv`, `radarr`/`movie`) is used only with exactly one instance of that type and is marked with `?` | Done (Stage 5) |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4). Owner may adjust |
 
 ---
@@ -148,8 +152,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 2 | Home (summary strip, widgets, customizable layout) + Notifications Center (basic) | ✅ `6fb1988` |
 | 3 | Sonarr/Radarr status, queue, library (+ logs, actions) | ✅ `d7ed6e6` |
 | 4 | Manual Import | ✅ (see git log, "Stage 4") |
-| 5 | Download clients (qBittorrent, SABnzbd) | ⏭ next |
-| 6 | Prowlarr | |
+| 5 | Download clients (qBittorrent, SABnzbd) | ✅ (git log "Stage 5") |
+| 6 | Prowlarr | ⏭ next |
 | 7 | Seerr + Jellyfin + Plex | |
 | 8 | Media Timeline + deep links + global search + Home activity feed | |
 | 9 | Proxmox + LXC mapping (power actions) | |
@@ -190,6 +194,23 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Queue integration: **Import manually** in the row menu and inside expanded blocked rows.
 - Server: path allow-list from recent scans, read-only guard, audit (`manual_import` with files → targets).
 
+**Stage 5**
+- **qBittorrent (Queue tab):**
+  - Live speed chart (seeded from poller history, extended every 2.5 s) and the client limits.
+  - Alternative speed toggle and Pause all / Resume all (instant + Undo).
+  - Status filters with counts (downloading, seeding, completed, paused, stalled, queued, checking, errored), category filter and search.
+  - Sortable, **virtualized** table: size, progress, status, ↓/↑, ETA, ratio, seeds/peers, tags, owner link.
+  - Expandable rows (added, completed, tracker, save path, hash).
+  - Per-row and bulk Pause/Resume (Undo), Force recheck, Reannounce, and Remove (optionally with files: `remove N`).
+- **SABnzbd:**
+  - Queue tab with the same layout, a global *Downloading* switch, speed-limit presets (Off/75/50/25%, Undo), per-item pause/resume, and remove.
+  - **History** tab (new `has_history` capability): Completed/Failed filter, fail message, retry failed, delete with or without files, day/week/total sizes.
+- **Cross-app:**
+  - Each download links to its owning Sonarr/Radarr instance (D15).
+  - Sonarr/Radarr queue → client deep link `?id=<hash|nzo_id>` scrolls to, highlights and expands the exact item.
+- **Backend safety:** allow-listed actions, hash/nzo-id validation, qBittorrent v4/v5 verb detection, **no retries on SAB writes**, read-only guard, audit (`download.*`, `client.*`).
+- **Bug fix:** app tabs could render blank on a full page load (deep link rendered before the catalog loaded, then the relative catch-all redirect looped). Tabs now wait for the catalog and all fallback redirects are absolute. Regression test added.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -200,7 +221,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Handle "import pending / stuck / blocked" queue items: an **Import manually** action from the Queue row opens Manual Import prefilled with `downloadId`.
 - Confirm with diff (files → destination), audit, read-only guard. Tests + E2E.
 
-**Stage 5: Download clients**
+**Stage 5: Download clients**: ✅ done (kept for reference)
 - **qBittorrent:** global speeds chart, torrents table (state, progress, ratio, category, size, ETA, seeds/peers), pause/resume/recheck, delete with or without files (type-to-confirm), alternative speed limit toggle, category filter.
 - **SABnzbd:** queue, history, speed, pause/resume (global and per item), speed limit, delete.
 - Show the owning *arr app via category with a deep link. Accept `?id=<hash|nzo_id>` from Sonarr/Radarr queue links (already emitted) to highlight the item.

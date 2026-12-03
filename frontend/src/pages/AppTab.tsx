@@ -1,6 +1,6 @@
 import { Link, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { Construction, ExternalLink, RefreshCw, Settings2 } from "lucide-react";
-import { useConnectorMap, useLiveIntegrations, useRecheck } from "@/lib/queries";
+import { useCatalog, useConnectorMap, useLiveIntegrations, useRecheck } from "@/lib/queries";
 import type { Capabilities, Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
 import { StatusPill } from "@/components/Status";
@@ -18,6 +18,8 @@ import { ArrQueueTab } from "./apps/arr/QueueTab";
 import { ArrLibraryTab } from "./apps/arr/LibraryTab";
 import { ArrActionsMenu } from "./apps/arr/ActionsMenu";
 import { ArrManualImportTab } from "./apps/arr/ManualImportTab";
+import { DownloadsTab } from "./apps/downloads/DownloadsTab";
+import { HistoryTab } from "./apps/downloads/HistoryTab";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
@@ -25,6 +27,7 @@ const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
   { cap: "has_sessions", path: "now-playing", label: "Now Playing" },
   { cap: "has_requests", path: "requests", label: "Requests" },
   { cap: "has_queue", path: "queue", label: "Queue" },
+  { cap: "has_history", path: "history", label: "History" },
   { cap: "has_manual_import", path: "manual-import", label: "Manual Import" },
   { cap: "has_library", path: "library", label: "Library" },
   { cap: "has_indexers", path: "indexers", label: "Indexers" },
@@ -46,6 +49,8 @@ type TabComponent = (p: { app: Integration }) => React.ReactNode;
 const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | undefined> = {
   sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
   radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
+  qbittorrent: { queue: DownloadsTab },
+  sabnzbd: { queue: DownloadsTab, history: HistoryTab },
 };
 const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu };
 
@@ -57,7 +62,10 @@ export function AppTabPage() {
   const { id } = useParams();
   const { data, isLoading } = useLiveIntegrations();
   const metaMap = useConnectorMap();
-  if (isLoading) return <div className="space-y-4"><Skeleton className="h-16 w-full rounded-2xl" /><Skeleton className="h-64 w-full rounded-2xl" /></div>;
+  const catalog = useCatalog();
+  // Wait for the catalog too: sub-routes are generated from connector capabilities, and rendering
+  // them early (status only) would send deep links like /queue to the catch-all redirect.
+  if (isLoading || catalog.isLoading) return <div className="space-y-4"><Skeleton className="h-16 w-full rounded-2xl" /><Skeleton className="h-64 w-full rounded-2xl" /></div>;
   const app = data?.find((i) => String(i.id) === id);
   if (!app) {
     return <EmptyState icon={Settings2} title="This app isn't configured" action={<Button asChild variant="primary"><Link to="/settings/integrations">Go to Integrations</Link></Button>}>It may have been removed. Apps appear here once they're added in Settings.</EmptyState>;
@@ -69,7 +77,7 @@ export function AppTabPage() {
       <Header app={app} icon={meta?.icon ?? ""} typeName={meta?.name ?? app.type} />
       <RouteTabs layoutId={`tabs-${app.id}`} tabs={tabs.map((t) => ({ to: `/app/${app.id}/${t.path}`, label: t.label }))} />
       <Routes>
-        <Route index element={<Navigate to="status" replace />} />
+        <Route index element={<Navigate to={`/app/${app.id}/status`} replace />} />
         {tabs.map((t) => {
           const Comp = TAB_COMPONENTS[app.type]?.[t.path] ?? (t.path === "status" ? StatusTab : null);
           const bad = app.status.state === "error" || app.status.state === "offline";
@@ -83,7 +91,7 @@ export function AppTabPage() {
             } />
           );
         })}
-        <Route path="*" element={<Navigate to="status" replace />} />
+        <Route path="*" element={<Navigate to={`/app/${app.id}/status`} replace />} />
       </Routes>
     </div>
   );

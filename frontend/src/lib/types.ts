@@ -27,6 +27,7 @@ export interface Capabilities {
   has_subtitles: boolean;
   has_translations: boolean;
   has_downloads: boolean;
+  has_history: boolean;
   home_widget: boolean;
 }
 

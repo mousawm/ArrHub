@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 4 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), and **Manual Import**. Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 5 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, and the **qBittorrent / SABnzbd** download client tabs. Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -22,7 +22,7 @@ All configuration happens in the web UI (**Settings**). There are no config file
   - **Grab now** for delayed releases.
   - **Blocklist & search again** to reject a bad release and look for another one.
   - **Remove**, optionally deleting the download from the client.
-  The client name links to that download client's tab once it's configured.
+  The client name opens that exact download in the qBittorrent/SABnzbd tab, if that client is configured in ArrHub.
 - **Library:** virtualized poster grid or list (thousands of items stay smooth), search, filters (monitored, missing, complete, continuing/ended), and sorting. Click a title to open a drawer with seasons, file and quality details, links to TMDB/IMDb/TVDB, and **Search / Refresh / Rescan / Monitor** actions.
 - **Actions menu** in the header: RSS Sync, Search missing, Search cutoff unmet, Refresh/Rescan all, and Check finished downloads. A toast follows each command until it finishes.
 - **Write safety:**
@@ -34,6 +34,16 @@ All configuration happens in the web UI (**Settings**). There are no config file
   - Each file shows why it was rejected. Match it to a series and episodes (or a movie), quality and languages, singly or in bulk, then choose Auto, Move or Copy.
   - ArrHub only submits files that came from a recent scan.
 - **LXC mapping:** if the integration has a Proxmox LXC ID, the tab header shows that container's live CPU and RAM.
+
+### qBittorrent & SABnzbd tabs
+- **Live view:** a speed chart, client limits, and status filters with counts (downloading, seeding, stalled, paused, errored…), plus category filter, search, and a sortable table that stays fast with thousands of torrents.
+- **Quick controls apply instantly, with Undo:**
+  - qBittorrent: alternative speed limits, pause/resume all.
+  - SABnzbd: pause the whole queue, speed limit presets (75/50/25%).
+  - Pausing or resuming single items.
+- **Actions:** recheck and reannounce (qBittorrent), retry failed jobs and clear history (SABnzbd), and remove. Removing **with files** requires typing `remove N`.
+- **Ownership:** each download shows which Sonarr/Radarr instance owns it (read from that app's own download-client settings). Clicking the client in a Sonarr/Radarr queue opens the exact torrent or NZB, highlighted.
+- Works with qBittorrent 4 and 5 (the API renamed pause/resume to stop/start in v5).
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
@@ -264,7 +274,7 @@ cd frontend && npm test && npm run build
 | 2 | Home (summary strip, per-app widgets, customizable layout) and Notifications Center (basic) | ✅ |
 | 3 | Sonarr/Radarr status, queue, library | ✅ |
 | 4 | Manual Import | ✅ |
-| 5 | qBittorrent, SABnzbd | |
+| 5 | qBittorrent, SABnzbd | ✅ |
 | 6 | Prowlarr | |
 | 7 | Seerr, Jellyfin, Plex | |
 | 8 | Media Timeline, deep links, global search, activity feed | |

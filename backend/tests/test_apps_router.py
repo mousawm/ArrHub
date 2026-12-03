@@ -64,3 +64,29 @@ def test_manual_import_guards(authed):
     assert authed.post(f"/api/apps/{rw}/manual-import", json={**body, "import_mode": "hardlink"}).status_code == 422
     plex = add(authed, type="plex", name="Plex", port=32400, credentials={"token": "t"})
     assert authed.get(f"/api/apps/{plex}/manual-import", params={"folder": "/x"}).status_code == 404
+
+
+@respx.mock
+def test_downloads_owner_mapping_from_arr_settings(authed):
+    son = add(authed)
+    qbit = add(authed, type="qbittorrent", name="qBit", host="10.0.0.9", port=8080, credentials={})
+    respx.get("http://10.0.0.5:8989/api/v3/downloadclient").mock(return_value=httpx.Response(200, json=[
+        {"name": "qBittorrent", "implementation": "QBittorrent", "enable": True,
+         "fields": [{"name": "host", "value": "10.0.0.9"}, {"name": "port", "value": 8080}, {"name": "tvCategory", "value": "tv-sonarr"}]}]))
+    Q = "http://10.0.0.9:8080/api/v2"
+    respx.get(f"{Q}/transfer/info").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{Q}/transfer/speedLimitsMode").mock(return_value=httpx.Response(200, text="0"))
+    respx.get(f"{Q}/torrents/categories").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{Q}/torrents/info").mock(return_value=httpx.Response(200, json=[
+        {"hash": "c" * 40, "name": "a", "state": "downloading", "category": "tv-sonarr"},
+        {"hash": "d" * 40, "name": "b", "state": "downloading", "category": "movies"},
+        {"hash": "e" * 40, "name": "c", "state": "downloading", "category": ""}]))
+    items = authed.get(f"/api/apps/{qbit}/downloads").json()["items"]
+    assert items[0]["owner"] == {"integration_id": son, "name": "Sonarr", "type": "sonarr"}
+    assert items[1]["owner"] is None and items[2]["owner"] is None  # no Radarr configured
+
+
+def test_download_writes_read_only(authed):
+    qbit = add(authed, type="qbittorrent", name="qBit", port=8080, credentials={}, options={"read_only": True})
+    assert authed.post(f"/api/apps/{qbit}/downloads/action", json={"action": "pause", "ids": ["a" * 40]}).status_code == 403
+    assert authed.post(f"/api/apps/{qbit}/client", json={"action": "toggle_alt_speed"}).status_code == 403

@@ -62,6 +62,7 @@ class Capabilities(BaseModel):
     has_subtitles: bool = False
     has_translations: bool = False
     has_downloads: bool = False
+    has_history: bool = False
     home_widget: bool = True
 
 
@@ -169,8 +170,9 @@ class BaseConnector:
     async def __aexit__(self, *exc):
         await self.aclose()
 
-    async def request(self, method: str, path: str, *, expect_json: bool = True, **kw: Any) -> Any:
-        attempts = self.retries + 1 if method.upper() == "GET" else 1
+    async def request(self, method: str, path: str, *, expect_json: bool = True, retry: bool = True, **kw: Any) -> Any:
+        """retry=False for GET requests that change state (e.g. SABnzbd's API) so they are never sent twice."""
+        attempts = self.retries + 1 if method.upper() == "GET" and retry else 1
         last: ConnectorError | None = None
         for i in range(attempts):
             try:

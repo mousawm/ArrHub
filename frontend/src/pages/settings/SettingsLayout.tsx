@@ -31,7 +31,7 @@ export function SettingsPage() {
         </nav>
         <div className="min-w-0 flex-1">
           <Routes>
-            <Route index element={<Navigate to="integrations" replace />} />
+            <Route index element={<Navigate to="/settings/integrations" replace />} />
             <Route path="integrations" element={<IntegrationsSettings />} />
             <Route path="account" element={<AccountSettings />} />
             <Route path="appearance" element={<AppearanceSettings />} />
@@ -39,7 +39,7 @@ export function SettingsPage() {
             {Object.entries(LATER).map(([id, v]) => (
               <Route key={id} path={id} element={<EmptyState icon={Construction} title={`${SETTINGS_SECTIONS.find((s) => s.id === id)?.label} settings arrive in Stage ${v.stage}`}>{v.text}</EmptyState>} />
             ))}
-            <Route path="*" element={<Navigate to="integrations" replace />} />
+            <Route path="*" element={<Navigate to="/settings/integrations" replace />} />
           </Routes>
         </div>
       </div>

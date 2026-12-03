@@ -73,6 +73,19 @@ class MediaArrConnector(ServarrConnector):
         return [{"time": x.get("time"), "level": (x.get("level") or "").lower(), "logger": x.get("logger"),
                  "message": x.get("message"), "exception": (x.get("exception") or "")[:4000]} for x in (data or {}).get("records") or []]
 
+    async def download_clients(self) -> list[dict[str, Any]]:
+        """Download clients configured in this *arr app, with host/port and category fields."""
+        data = await self.memoized("downloadclients", 600, lambda: self.get(f"{self.api_prefix}/downloadclient"))
+        out = []
+        for c in data or []:
+            fields = {f.get("name"): f.get("value") for f in c.get("fields") or []}
+            out.append({
+                "name": c.get("name"), "implementation": (c.get("implementation") or "").lower(), "enabled": c.get("enable", True),
+                "host": fields.get("host"), "port": fields.get("port"),
+                "categories": [str(v) for k, v in fields.items() if k and k.lower().endswith("category") and v],
+            })
+        return out
+
     # ---- queue ---------------------------------------------------------------
     def queue_params(self) -> dict[str, Any]:
         return {"page": 1, "pageSize": 500, "sortKey": "timeleft", "sortDirection": "ascending"}
