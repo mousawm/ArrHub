@@ -10,6 +10,7 @@ import { AppTabPage } from "@/pages/AppTab";
 import { SettingsPage } from "@/pages/settings/SettingsLayout";
 import { TrashPage } from "@/pages/Placeholders";
 import { NotificationsPage } from "@/pages/Notifications";
+import { NowPlayingPage } from "@/pages/NowPlayingPage";
 
 export default function App() {
   const auth = useAuth();
@@ -41,6 +42,7 @@ export default function App() {
         <Route index element={<HomePage />} />
         <Route path="app/:id/*" element={<AppTabPage />} />
         <Route path="tools/trash" element={<TrashPage />} />
+        <Route path="tools/now-playing" element={<NowPlayingPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="settings/*" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

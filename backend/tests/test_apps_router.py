@@ -108,3 +108,42 @@ def test_prowlarr_apps_linked_to_integrations_and_guards(authed):
     assert authed.post(f"/api/apps/{pr}/indexers/enable", json={"ids": [1], "enabled": False}).status_code == 403
     respx.post(f"{P}/indexer/testall").mock(return_value=httpx.Response(200, json=[]))
     assert authed.post(f"/api/apps/{pr}/indexers/test", json={}).status_code == 200
+
+
+def test_session_actions_need_feature_toggle(authed):
+    jf = add(authed, type="jellyfin", name="JF", host="10.0.0.9", port=8096)
+    r = authed.post(f"/api/apps/{jf}/sessions/abc/action", json={"action": "stop"})
+    assert r.status_code == 403 and "Allow stopping playback" in r.json()["detail"]
+    ro = add(authed, type="jellyfin", name="JF RO", host="10.0.0.9", port=8096, options={"allow_stop_playback": True, "read_only": True})
+    assert authed.post(f"/api/apps/{ro}/sessions/abc/action", json={"action": "stop"}).status_code == 403
+
+
+@respx.mock
+def test_session_action_allowed_when_enabled_and_audited(authed):
+    jf = add(authed, type="jellyfin", name="JF", host="10.0.0.9", port=8096, options={"allow_stop_playback": True})
+    respx.post("http://10.0.0.9:8096/Sessions/abc/Playing/Stop").mock(return_value=httpx.Response(204))
+    assert authed.post(f"/api/apps/{jf}/sessions/abc/action", json={"action": "stop", "label": "Sara · The Bear"}).status_code == 200
+    with SessionLocal() as db:
+        assert db.query(AuditLog).filter(AuditLog.action == "session.stop").count() == 1
+
+
+@respx.mock
+def test_now_playing_merges_servers_and_isolates_failures(authed):
+    add(authed, type="jellyfin", name="JF", host="10.0.0.9", port=8096)
+    add(authed, type="plex", name="Plex", host="10.0.0.10", port=32400, credentials={"token": "t"})
+    respx.get("http://10.0.0.9:8096/Sessions").mock(return_value=httpx.Response(200, json=[
+        {"Id": "a", "UserName": "Sara", "NowPlayingItem": {"Name": "Dune", "Type": "Movie"}, "PlayState": {"PlayMethod": "DirectPlay"}}]))
+    respx.get("http://10.0.0.10:32400/status/sessions").mock(return_value=httpx.Response(401))
+    d = authed.get("/api/now-playing").json()
+    assert [s["name"] for s in d["servers"]] == ["JF", "Plex"]
+    assert d["servers"][1]["error"] and d["servers"][0]["count"] == 1
+    assert d["streams"][0]["title"] == "Dune" and d["streams"][0]["server"]["name"] == "JF" and d["streams"][0]["server"]["can_stop"] is False
+
+
+@respx.mock
+def test_seerr_poster_proxy_allowlist(authed, monkeypatch):
+    se = add(authed, type="seerr", name="Seerr", host="10.0.0.8", port=5055)
+    assert authed.get(f"/api/integrations/{se}/image", params={"path": "/api/v1/settings/main"}).status_code == 404
+    respx.get("https://image.tmdb.org/t/p/w300/abc.jpg").mock(return_value=httpx.Response(200, content=b"\\x89PNG", headers={"content-type": "image/png"}))
+    r = authed.get(f"/api/integrations/{se}/image", params={"path": "/t/p/w300/abc.jpg"})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"

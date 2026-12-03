@@ -23,6 +23,7 @@ export function buildNav(catalog: Catalog | undefined, integrations: Integration
     .filter((s) => s.items.length > 0);
 
   const tools: NonNullable<NavSection["tools"]> = [];
+  if (enabled.some((i) => i.type === "jellyfin" || i.type === "plex")) tools.push({ id: "now-playing", label: "Now Playing", href: "/tools/now-playing" });
   if (enabled.some((i) => i.type === "sonarr" || i.type === "radarr")) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
   tools.push({ id: "notifications", label: "Notifications", href: "/notifications" });
   sections.push({ id: "tools", label: "Tools", items: [], tools });

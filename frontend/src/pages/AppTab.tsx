@@ -23,6 +23,14 @@ import { HistoryTab } from "./apps/downloads/HistoryTab";
 import { IndexersTab } from "./apps/prowlarr/IndexersTab";
 import { StatsTab } from "./apps/prowlarr/StatsTab";
 import { LinkedAppsTab } from "./apps/prowlarr/LinkedAppsTab";
+import { InfoStatusTab } from "./apps/InfoStatusTab";
+import { NowPlayingTab } from "./apps/media/NowPlayingTab";
+import { LibrariesTab } from "./apps/media/LibrariesTab";
+import { TasksTab } from "./apps/media/TasksTab";
+import { ServerLogsTab } from "./apps/media/ServerLogsTab";
+import { RequestsTab } from "./apps/seerr/RequestsTab";
+import { UsersTab } from "./apps/seerr/UsersTab";
+import { SeerrRecentTab } from "./apps/seerr/RecentTab";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
@@ -36,6 +44,8 @@ const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
   { cap: "has_indexers", path: "indexers", label: "Indexers" },
   { cap: "has_stats", path: "stats", label: "Stats" },
   { cap: "has_linked_apps", path: "apps", label: "Apps" },
+  { cap: "has_users", path: "users", label: "Users" },
+  { cap: "has_tasks", path: "tasks", label: "Tasks" },
   { cap: "has_subtitles", path: "wanted", label: "Wanted" },
   { cap: "has_translations", path: "jobs", label: "Jobs" },
   { cap: "has_power_actions", path: "guests", label: "Containers & VMs" },
@@ -55,6 +65,9 @@ const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | und
   sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
   radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
   qbittorrent: { queue: DownloadsTab },
+  seerr: { status: InfoStatusTab, requests: RequestsTab, library: SeerrRecentTab, users: UsersTab },
+  jellyfin: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab, logs: ServerLogsTab },
+  plex: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab },
   prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, logs: ArrLogsTab },
   sabnzbd: { queue: DownloadsTab, history: HistoryTab },
 };

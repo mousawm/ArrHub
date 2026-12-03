@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     static_dir: Path = Path(__file__).resolve().parent.parent / "static"
     tz: str = os.environ.get("TZ", "Asia/Amman")
+    # Seerr only knows TMDB poster paths; ArrHub fetches them server-side (browsers never contact TMDB).
+    tmdb_image_base: str = "https://image.tmdb.org"
 
     @property
     def db_path(self) -> Path:

@@ -30,6 +30,8 @@ export interface Capabilities {
   has_history: boolean;
   has_stats: boolean;
   has_linked_apps: boolean;
+  has_users: boolean;
+  has_tasks: boolean;
   home_widget: boolean;
 }
 

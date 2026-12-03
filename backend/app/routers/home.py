@@ -25,6 +25,8 @@ IMAGE_PATHS = {
     "plex": re.compile(r"^/library/metadata/\d+/(thumb|art)(/\d+)?$"),
     "sonarr": re.compile(r"^/MediaCover/\d+/poster(-250|-500)?\.jpg$"),
     "radarr": re.compile(r"^/MediaCover/\d+/poster(-250|-500)?\.jpg$"),
+    # Seerr: TMDB poster paths, fetched server-side from settings.tmdb_image_base
+    "seerr": re.compile(r"^/t/p/w(92|154|185|300|342|500)/[A-Za-z0-9_\-]+\.(jpg|png)$"),
 }
 
 
@@ -116,6 +118,8 @@ async def image(iid: int, path: str = Query(max_length=300), db: Session = Depen
     rule = IMAGE_PATHS.get(row.type) if row else None
     if not row or not rule or not rule.match(path):
         raise HTTPException(404, "Image not available")
+    if row.type == "seerr":
+        return await _tmdb_image(path)
     connector = get_connector_class(row.type)(connection_config(row))
     try:
         if row.type == "plex":
@@ -135,3 +139,43 @@ async def image(iid: int, path: str = Query(max_length=300), db: Session = Depen
     if not ctype.startswith("image/"):
         raise HTTPException(502, "Upstream did not return an image")
     return Response(resp.content, media_type=ctype, headers={"Cache-Control": "private, max-age=86400"})
+
+
+async def _tmdb_image(path: str) -> Response:
+    import httpx
+
+    from ..config import get_settings
+    base = get_settings().tmdb_image_base.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
+            resp = await c.get(base + path)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Poster unavailable: {e.__class__.__name__}") from e
+    if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image/"):
+        raise HTTPException(502, "Poster unavailable")
+    return Response(resp.content, media_type=resp.headers["content-type"], headers={"Cache-Control": "private, max-age=604800"})
+
+
+PLAYER_TYPES = ("jellyfin", "plex")
+
+
+@router.get("/now-playing")
+async def now_playing(db: Session = Depends(get_db)):
+    """Live sessions from every enabled Jellyfin/Plex, merged. One failing server never hides the others."""
+    import asyncio
+    rows = db.query(Integration).filter(Integration.enabled.is_(True), Integration.type.in_(PLAYER_TYPES)) \
+        .order_by(Integration.sort_order, Integration.id).all()
+
+    async def one(row: Integration) -> dict:
+        conn = get_connector_class(row.type)(connection_config(row), memo=poller.memo.setdefault(row.id, {}))
+        server = {"integration_id": row.id, "name": row.name, "type": row.type, "accent": row.accent_color,
+                  "can_stop": bool((row.options or {}).get(getattr(conn, "SESSION_ACTION_TOGGLE", ""))) and not (row.options or {}).get("read_only")}
+        try:
+            return server | {"streams": await conn.sessions(), "error": None}
+        except ConnectorError as e:
+            return server | {"streams": [], "error": e.message}
+        finally:
+            await conn.aclose()
+    servers = list(await asyncio.gather(*(one(r) for r in rows)))
+    streams = [s | {"server": {k: srv[k] for k in ("integration_id", "name", "type", "accent", "can_stop")}} for srv in servers for s in srv["streams"]]
+    return {"servers": [{k: v for k, v in s.items() if k != "streams"} | {"count": len(s["streams"])} for s in servers], "streams": streams}

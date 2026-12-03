@@ -4,6 +4,7 @@ import type { Integration } from "@/lib/types";
 import type { LayoutItem, WidgetData } from "@/lib/home";
 import { formatBytes, formatEta, formatNumber, formatSpeed, shortDate } from "@/lib/utils";
 import { Bar, Empty, Pill, Poster, Row, Section, Stat, StatGrid } from "./primitives";
+import { METHOD } from "@/lib/media";
 
 export interface BodyProps { app: Integration; data: WidgetData; size: LayoutItem["size"] }
 
@@ -105,8 +106,9 @@ export function LingarrBody({ data }: BodyProps) {
 
 const REQ_TONE: Record<string, "ok" | "warn" | "err" | "muted" | "info"> = { pending: "warn", approved: "info", declined: "err", failed: "err", completed: "ok" };
 
-export function SeerrBody({ data }: BodyProps) {
+export function SeerrBody({ app, data, size }: BodyProps) {
   const s = data.summary ?? {};
+  const latest: { id: number; type: string; status: string; title?: string; year?: number; poster?: string; requested_by: string; created_at: string }[] = s.latest ?? [];
   return (
     <>
       <StatGrid cols={3}>
@@ -115,19 +117,25 @@ export function SeerrBody({ data }: BodyProps) {
         <Stat label="Processing" value={formatNumber(s.processing)} />
       </StatGrid>
       <Section title="Latest requests">
-        {s.latest?.length ? (
+        {latest.length === 0 ? <Empty>No requests yet.</Empty> : big(size) ? (
+          <div className="grid grid-cols-3 gap-3">
+            {latest.map((r) => <Poster key={r.id} src={r.poster ? `/api/integrations/${app.id}/image?path=${encodeURIComponent(r.poster)}` : null}
+              title={r.title ?? `Request #${r.id}`} subtitle={`${r.requested_by ?? "Someone"} · ${r.status}`} />)}
+          </div>
+        ) : (
           <ul className="divide-y divide-border">
-            {s.latest.map((r: { id: number; type: string; status: string; media_status: string; requested_by: string; created_at: string }) => (
-              <Row key={r.id} title={`${r.type === "tv" ? "Series" : "Movie"} request #${r.id}`} subtitle={`${r.requested_by ?? "Someone"} · ${shortDate(r.created_at)} · ${r.media_status}`} right={<Pill tone={REQ_TONE[r.status] ?? "muted"}>{r.status}</Pill>} />
+            {latest.map((r) => (
+              <Row key={r.id} title={`${r.title ?? `${r.type === "tv" ? "Series" : "Movie"} request #${r.id}`}${r.year ? ` (${r.year})` : ""}`}
+                subtitle={`${r.requested_by ?? "Someone"} · ${shortDate(r.created_at)}`} right={<Pill tone={REQ_TONE[r.status] ?? "muted"}>{r.status}</Pill>} />
             ))}
           </ul>
-        ) : <Empty>No requests yet.</Empty>}
+        )}
       </Section>
     </>
   );
 }
 
-interface Stream { user: string; device: string; title: string; subtitle: string; progress: number | null; paused: boolean; transcode: boolean; method: string; local?: boolean; hw?: boolean; bandwidth_kbps?: number; transcode_reason?: string }
+type Stream = import("@/lib/media").Stream;
 
 export function MediaServerBody({ app, data, size }: BodyProps) {
   const s = data.summary ?? {};
@@ -153,7 +161,7 @@ export function MediaServerBody({ app, data, size }: BodyProps) {
               <li key={i} className="min-w-0">
                 <div className="flex items-baseline gap-2 text-[13px]">
                   <span className="min-w-0 flex-1 truncate font-medium">{st.title}{st.subtitle ? <span className="font-normal text-faint"> · {st.subtitle}</span> : null}</span>
-                  <Pill tone={st.transcode ? "warn" : "ok"}>{st.method.replace(/([a-z])([A-Z])/g, "$1 $2")}{st.hw ? " (HW)" : ""}</Pill>
+                  <Pill tone={METHOD[st.method]?.tone ?? "muted"}>{METHOD[st.method]?.label ?? st.method}{st.hw ? " (HW)" : ""}</Pill>
                 </div>
                 <p className="mb-1 flex items-center gap-1.5 truncate text-xs text-faint">
                   {st.paused ? <Pause className="size-3" /> : <MonitorPlay className="size-3" />}{st.user} · {st.device}

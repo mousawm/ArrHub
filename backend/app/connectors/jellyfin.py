@@ -1,8 +1,16 @@
+import re
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, info_section
+from .media_server import is_lan, quality_label, stream_totals
 
 WHERE = "In Jellyfin: Dashboard → Advanced → API Keys → '+' to create a key named ArrHub."
+ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+LOG_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,128}\.(log|txt)$")
+TICKS = 10_000  # 100ns ticks -> ms
+METHODS = {"DirectPlay": "direct_play", "DirectStream": "direct_stream", "Transcode": "transcode"}
+COUNT_TYPES = {"movies": "Movie", "tvshows": "Series", "music": "MusicAlbum", "books": "Book", "boxsets": "BoxSet",
+               "musicvideos": "MusicVideo", "homevideos": "Video", "photos": "Photo"}
 
 
 class JellyfinConnector(BaseConnector):
@@ -11,10 +19,12 @@ class JellyfinConnector(BaseConnector):
         section="requests", default_port=8096, accent="#a855f7", icon="play-circle",
         auth_method="Authorization: MediaBrowser Token", api_version="10.x", docs_url="https://api.jellyfin.org/",
         fields=[api_key_field(WHERE)],
-        capabilities=Capabilities(has_sessions=True, has_library=True, has_logs=True),
+        capabilities=Capabilities(has_sessions=True, has_library=True, has_tasks=True, has_logs=True),
         feature_toggles=[FeatureToggle(key="allow_stop_playback", label="Allow stopping playback / sending messages",
-                                       help="Lets ArrHub stop a user's stream.", danger=True)],
+                                       help="Lets ArrHub stop a user's stream or show them a message.", danger=True)],
     )
+    SESSION_ACTION_TOGGLE = "allow_stop_playback"
+    SESSION_ACTIONS = {"stop", "message"}
 
     def default_headers(self) -> dict[str, str]:
         key = str(self.creds.get("api_key", ""))
@@ -30,6 +40,49 @@ class JellyfinConnector(BaseConnector):
             "update_available": info.get("HasUpdateAvailable"),
         }
 
+    # ---- normalizers ----------------------------------------------------------------
+    @staticmethod
+    def _item_labels(item: dict) -> tuple[str, str]:
+        if item.get("SeriesName"):
+            return item["SeriesName"], f"S{item.get('ParentIndexNumber') or 0:02d}E{item.get('IndexNumber') or 0:02d} · {item.get('Name')}"
+        return item.get("Name") or "Unknown", str(item.get("ProductionYear") or "")
+
+    @staticmethod
+    def _image(item: dict) -> str | None:
+        iid = item.get("SeriesId") or item.get("Id")
+        return f"/Items/{iid}/Images/Primary" if iid else None
+
+    def _stream(self, s: dict) -> dict[str, Any]:
+        item, play, ti = s.get("NowPlayingItem") or {}, s.get("PlayState") or {}, s.get("TranscodingInfo") or {}
+        method = METHODS.get(play.get("PlayMethod") or "DirectPlay", "direct_play")
+        title, subtitle = self._item_labels(item)
+        streams = item.get("MediaStreams") or []
+        src_v = next((m.get("Codec") for m in streams if m.get("Type") == "Video"), None)
+        src_a = next((m.get("Codec") for m in streams if m.get("Type") == "Audio"), None)
+        transcoding = method == "transcode"
+        v_direct, a_direct = ti.get("IsVideoDirect", not transcoding), ti.get("IsAudioDirect", not transcoding)
+        hw = ti.get("HardwareAccelerationType")
+        run, pos = item.get("RunTimeTicks") or 0, play.get("PositionTicks") or 0
+        return {
+            "id": s.get("Id"), "user": s.get("UserName"), "device": s.get("DeviceName"), "client": s.get("Client"),
+            "title": title, "subtitle": subtitle, "kind": (item.get("Type") or "").lower(), "image": self._image(item),
+            "progress": round(100 * pos / run, 1) if run else None, "position_ms": pos // TICKS, "duration_ms": run // TICKS if run else None,
+            "state": "paused" if play.get("IsPaused") else "playing", "paused": bool(play.get("IsPaused")),
+            "method": method, "transcode": transcoding,
+            "video": {"source": src_v, "target": ti.get("VideoCodec") or src_v, "decision": "copy" if v_direct else "transcode"},
+            "audio": {"source": src_a, "target": ti.get("AudioCodec") or src_a, "decision": "copy" if a_direct else "transcode"},
+            "reasons": [re.sub(r"(?<!^)([A-Z])", r" \1", r).lower().capitalize() for r in ti.get("TranscodeReasons") or []],
+            "hw": bool(hw) and str(hw).lower() != "none", "hw_type": hw if hw and str(hw).lower() != "none" else None,
+            "quality": quality_label(height=ti.get("Height") or item.get("Height")),
+            "bitrate_kbps": round(ti["Bitrate"] / 1000) if ti.get("Bitrate") else None,
+            "local": is_lan(s.get("RemoteEndPoint")), "address": s.get("RemoteEndPoint"),
+        }
+
+    def _recent(self, it: dict) -> dict[str, Any]:
+        title, sub = self._item_labels(it)
+        return {"id": it.get("Id"), "title": title, "subtitle": sub, "type": it.get("Type"), "added_at": it.get("DateCreated"), "image": self._image(it)}
+
+    # ---- summary ----------------------------------------------------------------------
     async def fetch_summary(self) -> dict[str, Any]:
         r = await self.soft(
             sessions=self.get("/Sessions", params={"activeWithinSeconds": 960}),
@@ -38,33 +91,116 @@ class JellyfinConnector(BaseConnector):
                                               "IncludeItemTypes": "Movie,Series,Episode", "Limit": 8, "Fields": "DateCreated",
                                               "ImageTypeLimit": 1, "EnableImageTypes": "Primary"}),
         )
-        streams = []
-        for s in r["sessions"] if isinstance(r["sessions"], list) else []:
-            item = s.get("NowPlayingItem")
-            if not item:
-                continue
-            play = s.get("PlayState") or {}
-            method = (play.get("PlayMethod") or "DirectPlay")
-            ticks = item.get("RunTimeTicks") or 0
-            title = item.get("SeriesName") or item.get("Name")
-            sub = (f"S{item.get('ParentIndexNumber') or 0:02d}E{item.get('IndexNumber') or 0:02d} · {item.get('Name')}"
-                   if item.get("SeriesName") else str(item.get("ProductionYear") or ""))
-            streams.append({
-                "user": s.get("UserName"), "device": s.get("DeviceName"), "client": s.get("Client"), "title": title, "subtitle": sub,
-                "progress": round(100 * (play.get("PositionTicks") or 0) / ticks, 1) if ticks else None,
-                "paused": play.get("IsPaused"), "transcode": method == "Transcode", "method": method,
-                "bitrate": (s.get("TranscodingInfo") or {}).get("Bitrate"),
-            })
+        streams = [self._stream(s) for s in r["sessions"] or [] if s.get("NowPlayingItem")] if isinstance(r["sessions"], list) else []
         c = r["counts"] if isinstance(r["counts"], dict) else {}
-        latest = []
-        for it in ((r["latest"] or {}).get("Items") or []) if isinstance(r["latest"], dict) else []:
-            latest.append({"title": it.get("SeriesName") or it.get("Name"),
-                           "subtitle": it.get("Name") if it.get("SeriesName") else str(it.get("ProductionYear") or ""),
-                           "type": it.get("Type"), "added_at": it.get("DateCreated"),
-                           "image": f"/Items/{it.get('SeriesId') or it.get('Id')}/Images/Primary" if it.get("Id") else None})
-        return {
-            "streams": streams, "stream_count": len(streams), "direct": sum(1 for s in streams if not s["transcode"]),
-            "transcode": sum(1 for s in streams if s["transcode"]),
-            "counts": {"movies": c.get("MovieCount"), "series": c.get("SeriesCount"), "episodes": c.get("EpisodeCount")} if c else None,
-            "latest": latest[:6],
-        }
+        latest = [self._recent(i) for i in ((r["latest"] or {}).get("Items") or [])] if isinstance(r["latest"], dict) else []
+        return {"streams": streams, **stream_totals(streams),
+                "counts": {"movies": c.get("MovieCount"), "series": c.get("SeriesCount"), "episodes": c.get("EpisodeCount")} if c else None,
+                "latest": latest[:6]}
+
+    # ---- generic app API ------------------------------------------------------------------
+    async def sessions(self) -> list[dict[str, Any]]:
+        data = await self.get("/Sessions", params={"activeWithinSeconds": 960})
+        return [self._stream(s) for s in data or [] if s.get("NowPlayingItem")]
+
+    async def session_action(self, session_id: str, action: str, message: str | None = None) -> None:
+        if action not in self.SESSION_ACTIONS or not ID_RE.match(session_id or ""):
+            raise ConnectorError("config", "Unsupported session action")
+        if action == "stop":
+            await self.request("POST", f"/Sessions/{session_id}/Playing/Stop", expect_json=False)
+        else:
+            text = (message or "").strip()[:500]
+            if not text:
+                raise ConnectorError("config", "Message text is required")
+            await self.request("POST", f"/Sessions/{session_id}/Message", expect_json=False,
+                               json={"Header": "ArrHub", "Text": text, "TimeoutMs": 15000})
+
+    async def libraries(self) -> list[dict[str, Any]]:
+        folders = await self.get("/Library/VirtualFolders")
+
+        async def counts() -> dict[str, Any]:
+            out = {}
+            for f in folders or []:
+                kind = (f.get("CollectionType") or "").lower()
+                params = {"ParentId": f.get("ItemId"), "Recursive": "true", "Limit": 0}
+                if COUNT_TYPES.get(kind):
+                    params["IncludeItemTypes"] = COUNT_TYPES[kind]
+                res = await self.get("/Items", params=params)
+                out[f.get("ItemId")] = {"count": res.get("TotalRecordCount")}
+                if kind == "tvshows":
+                    eps = await self.get("/Items", params={**params, "IncludeItemTypes": "Episode"})
+                    out[f.get("ItemId")]["episodes"] = eps.get("TotalRecordCount")
+            return out
+        try:
+            c = await self.memoized("libcounts", 600, counts)
+        except ConnectorError:
+            c = {}
+        return [{"id": f.get("ItemId"), "name": f.get("Name"), "type": (f.get("CollectionType") or "mixed").lower(),
+                 "locations": f.get("Locations") or [], "refreshing": f.get("RefreshStatus") == "Active",
+                 **(c.get(f.get("ItemId")) or {"count": None})} for f in folders or []]
+
+    async def library_recent(self, library_id: str) -> list[dict[str, Any]]:
+        if not ID_RE.match(library_id or ""):
+            raise ConnectorError("config", "Invalid library id")
+        data = await self.get("/Items", params={"ParentId": library_id, "SortBy": "DateCreated", "SortOrder": "Descending", "Recursive": "true",
+                                                "IncludeItemTypes": "Movie,Episode,MusicAlbum,Book,Video", "Limit": 18, "Fields": "DateCreated"})
+        return [self._recent(i) for i in (data or {}).get("Items") or []]
+
+    async def library_scan(self, library_id: str | None = None, force: bool = False) -> None:
+        if library_id is None:
+            await self.request("POST", "/Library/Refresh", expect_json=False)
+            return
+        if not ID_RE.match(library_id):
+            raise ConnectorError("config", "Invalid library id")
+        mode = "FullRefresh" if force else "Default"
+        await self.request("POST", f"/Items/{library_id}/Refresh", expect_json=False,
+                           params={"Recursive": "true", "MetadataRefreshMode": mode, "ImageRefreshMode": mode,
+                                   "ReplaceAllMetadata": str(force).lower(), "ReplaceAllImages": "false"})
+        self.memo.pop("libcounts", None)
+
+    async def tasks(self) -> list[dict[str, Any]]:
+        data = await self.get("/ScheduledTasks", params={"isHidden": "false"})
+        out = []
+        for t in data or []:
+            last = t.get("LastExecutionResult") or {}
+            out.append({"id": t.get("Id"), "name": t.get("Name"), "category": t.get("Category"), "description": t.get("Description"),
+                        "state": (t.get("State") or "Idle").lower(), "progress": t.get("CurrentProgressPercentage"),
+                        "last": {"status": (last.get("Status") or "").lower() or None, "started": last.get("StartTimeUtc"), "ended": last.get("EndTimeUtc"),
+                                 "error": last.get("ErrorMessage")} if last else None,
+                        "triggers": len(t.get("Triggers") or []), "runnable": True})
+        return sorted(out, key=lambda x: (x["category"] or "", x["name"] or ""))
+
+    async def task_run(self, task_id: str) -> None:
+        if not ID_RE.match(task_id or ""):
+            raise ConnectorError("config", "Invalid task id")
+        await self.request("POST", f"/ScheduledTasks/Running/{task_id}", expect_json=False)
+
+    async def app_status(self) -> dict[str, Any]:
+        r = await self.soft(info=self.get("/System/Info"), counts=self.get("/Items/Counts"))
+        i, c = r["info"] or {}, r["counts"] or {}
+        notices = []
+        if i.get("HasUpdateAvailable"):
+            notices.append({"tone": "info", "text": "A Jellyfin update is available."})
+        if i.get("HasPendingRestart"):
+            notices.append({"tone": "warn", "text": "Jellyfin needs a restart to finish applying changes."})
+        return {"sections": [
+            info_section("Server", [("Name", i.get("ServerName")), ("Version", i.get("Version")), ("OS", i.get("OperatingSystemDisplayName") or i.get("OperatingSystem")),
+                                    ("Architecture", i.get("SystemArchitecture")), ("Update available", i.get("HasUpdateAvailable")),
+                                    ("Pending restart", i.get("HasPendingRestart"), "warn" if i.get("HasPendingRestart") else None)]),
+            info_section("Library", [("Movies", c.get("MovieCount")), ("Series", c.get("SeriesCount")), ("Episodes", c.get("EpisodeCount")),
+                                     ("Albums", c.get("AlbumCount")), ("Books", c.get("BookCount"))]),
+            info_section("Paths", [("Program data", i.get("ProgramDataPath")), ("Cache", i.get("CachePath")), ("Logs", i.get("LogPath")),
+                                   ("Transcoding temp", i.get("TranscodingTempPath")), ("ffmpeg", i.get("EncoderLocation"))]),
+        ], "notices": notices, "_partial": self.partial_errors or None}
+
+    async def server_logs(self) -> list[dict[str, Any]]:
+        data = await self.get("/System/Logs")
+        return sorted(({"name": x.get("Name"), "modified": x.get("DateModified"), "size": x.get("Size")} for x in data or []),
+                      key=lambda x: x["modified"] or "", reverse=True)
+
+    async def server_log(self, name: str) -> dict[str, Any]:
+        if not LOG_RE.match(name or ""):
+            raise ConnectorError("config", "Invalid log file name")
+        resp = await self.get("/System/Logs/Log", params={"name": name}, expect_json=False)
+        lines = resp.text.splitlines()
+        return {"name": name, "lines": lines[-400:], "truncated": len(lines) > 400, "total_lines": len(lines)}

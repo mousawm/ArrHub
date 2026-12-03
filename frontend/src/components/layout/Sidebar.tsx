@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { Bell, ChevronsLeft, ChevronsRight, House, Settings, Sparkles } from "lucide-react";
+import { Bell, ChevronsLeft, ChevronsRight, House, MonitorPlay, Settings, Sparkles } from "lucide-react";
 import type { NavSection } from "@/lib/nav";
 import { AppIcon } from "../AppIcon";
 import { StatusDot } from "../Status";
@@ -66,7 +66,7 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
             ))}
             {s.tools?.map((t) => (
               <Item key={t.id} to={t.href} label={t.label} collapsed={collapsed} onNavigate={onNavigate}>
-                {t.id === "trash" ? <Sparkles className="size-[18px] shrink-0 text-emerald-500" /> : <Bell className="size-[18px] shrink-0" />}
+                {t.id === "trash" ? <Sparkles className="size-[18px] shrink-0 text-emerald-500" /> : t.id === "now-playing" ? <MonitorPlay className="size-[18px] shrink-0" /> : <Bell className="size-[18px] shrink-0" />}
                 {!collapsed && t.label}
               </Item>
             ))}

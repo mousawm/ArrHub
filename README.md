@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 6 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, and **Prowlarr** (indexers, stats, linked apps). Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 7 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page. Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -50,6 +50,21 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Stats:** queries (successful vs failed), grabs and response time per day over 7, 14 or 30 days, the busiest indexers, and which apps are searching. Every chart has a table view.
 - **Apps:** see which Sonarr/Radarr instances Prowlarr feeds, their sync level and health, open them in ArrHub, test the connection, and **Sync now**.
 - Testing indexers or apps changes nothing, so it also works in read-only mode.
+
+### Seerr, Jellyfin & Plex
+- **Seerr requests:**
+  - Poster cards with title, year, season(s), 4K and the requester.
+  - Filter by Pending, Approved, Processing, Available or Failed, and **approve or decline** one at a time or in bulk.
+  - Users and quotas are shown read-only, along with recently added titles.
+  - Posters come from TMDB, fetched by ArrHub's backend so your browser never contacts TMDB. Point `ARRHUB_TMDB_IMAGE_BASE` elsewhere if you need a mirror.
+- **Now Playing:**
+  - Each stream shows who's watching what and on which device, with progress.
+  - It shows **Direct play / Direct stream / Transcode** (with hardware acceleration), quality, bitrate, LAN vs remote, and *why* it's transcoding.
+  - **Tools → Now Playing** merges every Jellyfin and Plex server into one view.
+  - Stopping a stream or messaging a viewer only appears after you turn on *Allow stopping playback* (Jellyfin) or *Allow terminating sessions* (Plex) for that integration.
+- **Libraries:** item and episode counts, folders, and recently added. **Scan** a library (or all of them) or refresh its metadata.
+- **Tasks:** run Jellyfin scheduled tasks (with live progress and the last result) or Plex maintenance tasks on demand.
+- **Status:** versions, available updates, Plex remote access and Plex Pass, plus Jellyfin log files with a filter.
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
@@ -282,7 +297,7 @@ cd frontend && npm test && npm run build
 | 4 | Manual Import | ✅ |
 | 5 | qBittorrent, SABnzbd | ✅ |
 | 6 | Prowlarr | ✅ |
-| 7 | Seerr, Jellyfin, Plex | |
+| 7 | Seerr, Jellyfin, Plex | ✅ |
 | 8 | Media Timeline, deep links, global search, activity feed | |
 | 9 | Proxmox and LXC mapping | |
 | 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | |

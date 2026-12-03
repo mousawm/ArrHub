@@ -101,8 +101,10 @@ async def test_seerr_summary():
     respx.get(f"{H}:5055/api/v1/request/count").mock(return_value=httpx.Response(200, json={"total": 9, "pending": 2, "approved": 5, "processing": 1, "available": 4}))
     respx.get(f"{H}:5055/api/v1/request").mock(return_value=httpx.Response(200, json={"results": [
         {"id": 7, "type": "movie", "status": 1, "requestedBy": {"displayName": "Sara"}, "media": {"tmdbId": 603, "status": 2}}]}))
+    respx.get(f"{H}:5055/api/v1/movie/603").mock(return_value=httpx.Response(200, json={"title": "The Matrix", "releaseDate": "1999-03-31", "posterPath": "/abc.jpg"}))
     s = await SeerrConnector(cfg(5055)).fetch_summary()
     assert s["pending"] == 2 and s["latest"][0]["status"] == "pending" and s["latest"][0]["requested_by"] == "Sara"
+    assert (s["latest"][0]["title"], s["latest"][0]["year"], s["latest"][0]["poster"]) == ("The Matrix", 1999, "/t/p/w300/abc.jpg")
 
 
 @respx.mock

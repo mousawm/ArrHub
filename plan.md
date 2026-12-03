@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–6 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 7 – Seerr + Jellyfin + Plex**.
+- Current status: **Stages 1–7 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 8 – Media Timeline + deep links + global search + activity feed**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -50,6 +50,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - `base.py`: `BaseConnector`, `ConnectorMeta`, `FieldSpec`, `Capabilities`, `FeatureToggle`, `ConnectionConfig`, `TestResult`, `ConnectorError`. Also: typed error classification (`unreachable | timeout | tls | auth | not_found | bad_response | config | unknown`) with user hints, retries on GET, `fetch_version()`, `fetch_summary()`, `poll()`, `memoized()` (cross-poll cache for heavy calls), and `soft()` (parallel calls where one failure doesn't blank the widget; recorded in `_partial`).
   - `arr.py`: Servarr base (X-Api-Key) shared by Sonarr/Radarr/Prowlarr: `app_status` (storage optional via `STATUS_STORAGE`), `logs`, allow-listed `run_action` / `command_status` (`COMMANDS`, `ITEM_COMMANDS`), plus summary helpers. `media_arr.py`: Sonarr/Radarr ops (status, logs, queue, queue remove/grab, commands, library, item, monitor).
   - One file per app: `sonarr, radarr, prowlarr, bazarr, lingarr, seerr, jellyfin, plex, qbittorrent, sabnzbd, proxmox`. Registry and `SECTIONS` live in `connectors/__init__.py`.
+- `connectors/media_server.py`: the shared **stream model** (every Jellyfin/Plex session normalized to one shape) plus `is_lan` (explicit private networks incl. CGNAT/Tailscale) and quality labels.
+- `connectors/base.py` also provides `info_section()`: the generic status format (titled sections of label/value rows + notices) rendered by `InfoStatusTab`.
 - `services/poller.py` (status + summary cache, speed history, `poke()`, `invalidate()`, `forget()`, `refresh_all()`, `on_cycle` hooks), `services/alerts.py` (alert engine), `services/integrations.py`.
 - `routers/`
   - `auth`: setup, login, logout, password, sessions.
@@ -61,8 +63,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 
 ### 2.2 Generic app API (pattern for every future app)
 `/api/apps/{integration_id}/{operation}`. A route works for any connector that implements the method, and returns **404 "not supported"** otherwise.
-- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `downloads` (enriched with the owning *arr instance), `history`, `indexers`, `indexer-stats?days=`, `applications` (linked to ArrHub integrations by host:port), `commands/{cid}`.
-- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`), `downloads/action` (`{action, ids, delete_files}`), `client` (`{action, value}`, e.g. toggle alt speed, pause/resume all, SAB speed limit), `indexers/enable`. Diagnostic tests (`indexers/test`, `applications/{id}/test`) change nothing, so they are allowed in read-only mode and not audited (D16).
+- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `downloads` (enriched with the owning *arr instance), `history`, `indexers`, `indexer-stats?days=`, `applications` (linked to ArrHub integrations by host:port), `requests?filter=&page=`, `users`, `recently-added`, `sessions`, `libraries`, `libraries/{id}/recent`, `tasks`, `server-logs`, `server-logs/{name}`, `commands/{cid}`. Plus `GET /api/now-playing` (all Jellyfin/Plex sessions merged, per-server errors isolated).
+- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`), `downloads/action` (`{action, ids, delete_files}`), `client` (`{action, value}`, e.g. toggle alt speed, pause/resume all, SAB speed limit), `indexers/enable`, `requests/action` (approve/decline), `sessions/{id}/action` (stop/message/terminate: **also requires the integration's feature toggle**, else 403), `libraries/scan` (`{library_id?, force}`), `tasks/{id}/run`. Diagnostic tests (`indexers/test`, `applications/{id}/test`) change nothing, so they are allowed in read-only mode and not audited (D16).
 - **Every write:** an allow-listed op/command only, **403 if the integration is read-only**, **409 if disabled**, audit-logged, then `poller.poke()` so the cache refreshes soon.
 - Upstream errors become **502** with `{message, kind}`. Config/unsupported action becomes **400**.
 
@@ -115,9 +117,9 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | Prowlarr (API v1) | `X-Api-Key` | `GET /api/v1/system/status` | `/indexer`, `/indexer/{id}` (GET then PUT the full resource to change `enable`), `/indexerstatus` (`disabledTill`, `initialFailure`), `/indexerstats?startDate&endDate` (per-indexer counts, `userAgents`; daily series = one call per day), `POST /indexer/test` (full resource; **400 + `[{errorMessage}]`** on failure, possibly plain text), `POST /indexer/testall` → `[{id,isValid,validationFailures}]`, `/applications` (+ `/applications/{id}`, `POST /applications/test`), `syncLevel` fullSync / addOnly / disabled, fields `baseUrl` / `prowlarrUrl`, `/health` (app failures come from sources `ApplicationStatusCheck` / `ApplicationLongTermStatusCheck`), commands `ApplicationIndexerSync`, `CheckHealth`; no diskspace/rootfolder. |
 | Bazarr | `X-API-KEY` | `GET /api/system/status` → `data.bazarr_version` | `/api/badges` (episodes, movies, providers, status), `/api/providers`. |
 | **Lingarr** (github.com/lingarr-translate/lingarr) | optional `X-Api-Key` (only enforced when Lingarr user auth is on; 403 `onboardingRequired` before onboarding) | `GET /api/Version` (anonymous) + `GET /api/Statistics` (auth probe) | Port 9876. Controllers: `TranslationRequest` (`/active`, `/requests?pageSize&pageNumber`, `/{id}`, `/cancel`, `/remove`, `/retry`, `/resume`), `Translate` (`/file`, `/bulk`, `/languages`), `Statistics` (`""`, `/daily/{days}`), `Media` (`/movies`, `/shows`, `/include`), `Schedule` (`/jobs`, `/job/start {JobName}`, `/job/automation`), `Setting`, `Logs/stream` (SSE). SignalR hubs `TranslationRequestsHub`, `JobProgressHub` (routes *unverified*). DTO field names *unverified* (parsed defensively). No URL-base support found. lingarr.com docs were unreachable. |
-| Seerr (ex Jellyseerr/Overseerr) | `X-Api-Key` | `GET /api/v1/status` (public) + `GET /api/v1/request/count` (validates key) | Port 5055. Request status: 1 pending, 2 approved, 3 declined, 4 failed, 5 completed. Media status: 1 unknown … 5 available. Titles/posters need extra lookups (planned Stage 7). |
-| Jellyfin | `Authorization: MediaBrowser … Token="<key>"` | `GET /System/Info` | `/Sessions`, `/Items/Counts`, `/Items?SortBy=DateCreated…`, images `/Items/{id}/Images/Primary` (proxied). |
-| Plex | `X-Plex-Token` + `Accept: application/json` | `GET /` → `MediaContainer.version` | `/status/sessions` (TranscodeSession video/audio decision, `transcodeHwRequested`, Session bandwidth + location lan/wan), `/library/sections` + `/library/sections/{key}/all?X-Plex-Container-Size=0` → `totalSize`, `/library/recentlyAdded`, thumbs via `/photo/:/transcode`. Terminate session needs Plex Pass (off by default). |
+| Seerr (ex Jellyseerr/Overseerr) | `X-Api-Key` | `GET /api/v1/status` (public) + `GET /api/v1/request/count` (validates key) | Port 5055. Request status: 1 pending, 2 approved, 3 declined, 4 failed, 5 completed. Media status: 1 unknown, 2 pending, 3 processing, 4 partially, 5 available. `GET /request?take&skip&filter&sort=added` (`pageInfo.pages/results`), `POST /request/{id}/approve\|decline`, titles via `/movie/{tmdbId}` / `/tv/{tmdbId}` (cached 24 h), posters are TMDB `posterPath` fetched **server-side** from `ARRHUB_TMDB_IMAGE_BASE` (default https://image.tmdb.org), `/user?take` + `/user/{id}/quota`, `/media?filter=allavailable&sort=mediaAdded`, `/settings/about`. User emails are deliberately not passed to the UI. |
+| Jellyfin | `Authorization: MediaBrowser … Token="<key>"` | `GET /System/Info` | `/Sessions` (PlayState.PlayMethod, TranscodingInfo: codecs, IsVideoDirect/IsAudioDirect, Bitrate, HardwareAccelerationType, TranscodeReasons; RemoteEndPoint), `POST /Sessions/{id}/Playing/Stop`, `POST /Sessions/{id}/Message {Header,Text,TimeoutMs}`, `/Library/VirtualFolders`, counts via `/Items?ParentId&IncludeItemTypes&Limit=0` → `TotalRecordCount`, `POST /Library/Refresh`, `POST /Items/{id}/Refresh?MetadataRefreshMode=Default\|FullRefresh`, `/ScheduledTasks` + `POST /ScheduledTasks/Running/{id}`, `/System/Logs` + `/System/Logs/Log?name=`, images `/Items/{id}/Images/Primary` (proxied). Bitrate is only reported for transcodes. |
+| Plex | `X-Plex-Token` + `Accept: application/json` | `GET /` → `MediaContainer.version` | `/status/sessions` (Session.id, TranscodeSession video/audio decision + codecs, `transcodeHwRequested/Encoding`, `throttled`, Session bandwidth + location lan/wan, Player.state), terminate = **GET** `/status/sessions/terminate?sessionId&reason` (Plex Pass; off by default), `/library/sections` + `/all?X-Plex-Container-Size=0` → `totalSize` (`type=4` for episodes), `/library/sections/{key}/recentlyAdded`, refresh = **GET** `/library/sections/{key\|all}/refresh[?force=1]`, `/butler` + `POST /butler/{name}`, `/myplex/account` (`mappingState`: remote access), `/updater/status`, thumbs via `/photo/:/transcode`. |
 | qBittorrent (Web API v2) | form login `POST /api/v2/auth/login` → `Ok.` / `Fails.` (cookie SID); username optional (subnet bypass) | `/api/v2/app/version`, `/app/webapiVersion` | `/transfer/info` (`dl_rate_limit`, `up_rate_limit`), `/torrents/info`, `/torrents/categories`, `/transfer/speedLimitsMode`, `POST /transfer/toggleSpeedLimitsMode`. Writes are form-encoded `hashes=h1\|h2` (or `all`): `/torrents/{stop,start}` on **Web API ≥ 2.11 (qBittorrent 5)**, `/torrents/{pause,resume}` before; `/torrents/recheck`, `/torrents/reannounce`, `/torrents/delete` (`deleteFiles=true\|false`). v5 states `stoppedDL/UP` replace `pausedDL/UP`. |
 | SABnzbd | `apikey` query param | `mode=version` + `mode=queue` (validates key) | Errors come back as `{status:false,error}`. Numbers are strings (`kbpersec`, `mb`, `mbleft`, `percentage`, `speedlimit` in %, `speedlimit_abs` bytes). **Everything is GET, including writes**, so ArrHub never retries SAB writes. Ops: `queue&name=pause\|resume\|delete&value=id1,id2&del_files=0\|1`, `pause`/`resume` (global), `config&name=speedlimit&value=<pct>`, `history&limit=`, `history&name=delete`, `retry&value=<nzo_id>`, `get_cats`. |
 | Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`. Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. |
@@ -142,6 +144,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D14 | Download clients: removing **without** files is a plain confirm; removing **with** files requires typing `remove N` (even for one item), because torrent/NZB names are long release names (D3 spirit). Pause/resume, alt speed, global pause and the SAB speed limit apply instantly with **Undo** (D2) | Done (Stage 5). Owner may adjust |
 | D15 | A download's owning *arr instance comes from that app's own download-client settings (matching implementation + host/port + category). A name-based guess (`sonarr`/`tv`, `radarr`/`movie`) is used only with exactly one instance of that type and is marked with `?` | Done (Stage 5) |
 | D16 | Prowlarr **indexer and app tests are diagnostics**: allowed in read-only mode, not audited. Enabling/disabling an indexer is a write (instant + Undo per D2, blocked in read-only, audited). "Sync now" asks for confirmation because Full-sync apps get edits and removals | Done (Stage 6). Owner may adjust |
+| D17 | Media-server writes: **library scan** and **Run task** are harmless and start instantly with a toast; **Refresh all metadata** is heavy, so it asks to confirm. **Stop/terminate/message** a viewer always asks to confirm (not reversible), and only appears when the integration's toggle is on (also enforced by the server, 403). Seerr approve/decline always confirm (approval triggers downloads) | Done (Stage 7). Owner may adjust |
+| D18 | Seerr posters are TMDB images fetched by ArrHub's backend (browsers never contact TMDB); the source is configurable with `ARRHUB_TMDB_IMAGE_BASE`. Without internet on the ArrHub LXC, posters fall back to a placeholder | Done (Stage 7) |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4). Owner may adjust |
 
 ---
@@ -156,8 +160,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 4 | Manual Import | ✅ (see git log, "Stage 4") |
 | 5 | Download clients (qBittorrent, SABnzbd) | ✅ (git log "Stage 5") |
 | 6 | Prowlarr | ✅ (git log "Stage 6") |
-| 7 | Seerr + Jellyfin + Plex | ⏭ next |
-| 8 | Media Timeline + deep links + global search + Home activity feed | |
+| 7 | Seerr + Jellyfin + Plex | ✅ (git log "Stage 7") |
+| 8 | Media Timeline + deep links + global search + Home activity feed | ⏭ next |
 | 9 | Proxmox + LXC mapping (power actions) | |
 | 10 | Bazarr + Lingarr | |
 | 11 | Recyclarr / TRaSH | |
@@ -229,6 +233,25 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - `StatGrid` didn't adapt outside Home widgets (it now provides its own container).
   - Chart y-axis labels were skipped or wrapped.
 
+**Stage 7**
+- **Seerr:**
+  - Status (generic info sections + update/restart notices).
+  - **Requests**: filters with counts (All/Pending/Approved/Processing/Available/Failed), poster cards with title/year, Movie/Series + 4K, seasons, requester and time, request and media status, Approve/Decline (confirmed with before/after), bulk select pending, paging, open in Seerr.
+  - **Library** = recently added posters.
+  - **Users** & quotas: read-only, no emails.
+  - The Home widget now shows titles, and posters at M/L size.
+- **Jellyfin / Plex:**
+  - Status (info sections: server, library counts, paths; Plex remote access, Plex Pass, update).
+  - **Now Playing**: shared StreamCard with poster, progress and times, Direct play / Direct stream / Transcode, HW, quality, bitrate, LAN/Remote, expandable video/audio decisions and "why it's transcoding". Stop/Message (Jellyfin) and Terminate (Plex) only with the toggle.
+  - **Library**: library cards with counts (+ episodes), locations, scanning state, Scan, Refresh metadata (confirm), Scan all, and recently added per library.
+  - **Tasks**: Jellyfin scheduled tasks with live progress and last result/error; Plex butler tasks; Run now.
+  - **Logs** (Jellyfin): log files with the last 400 lines, filter, and error/warning colouring.
+- **Merged Now Playing:** new sidebar tool (shown only when Jellyfin or Plex is configured) with a server filter; one failing server never hides the others.
+- **Fixes:**
+  - `is_lan` used Python's `is_private`, which treats documentation ranges as LAN; it now uses explicit private networks.
+  - Library cards had nested interactive elements (a11y); now a select button plus sibling actions.
+  - Stream cards no longer stretch their row; "Reported bandwidth" explains Jellyfin's direct-play gap.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -247,7 +270,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 **Stage 6: Prowlarr**: ✅ done (kept for reference)
 - Indexers grid (status, enable/disable, Test / Test all), stats charts (queries, grabs, failures, response times), linked apps sync status + trigger sync, health and log errors.
 
-**Stage 7: Seerr + Jellyfin + Plex**
+**Stage 7: Seerr + Jellyfin + Plex**: ✅ done (kept for reference)
 - **Seerr:** requests with filters (pending/approved/processing/available/failed), approve/decline, titles + posters (TMDB lookups via Seerr `/movie/{id}`, `/tv/{id}`), users and quotas (read-only), recently added. Request details link to the Media Timeline.
 - **Jellyfin:** Now Playing (user, device, progress, direct vs transcode, bitrate), stop-playback / send-message (behind toggle), recently added per library, library counts, scheduled tasks + trigger library scan, server info + update availability.
 - **Plex:** Now Playing (transcode reason, video/audio decision, HW, local vs remote bandwidth), optional terminate session (Plex Pass, off by default), libraries with counts + scan/refresh per section, recently added, server info (version, platform, update, remote access, transcoder sessions), butler tasks where available.
@@ -292,7 +315,6 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Queue "time left" shows `0m` for completed items. Consider "–".
 - Manual Import: no interactive "reprocess" of a single file and no episode auto-suggest by filename when Sonarr can't parse it. Revisit if needed.
 - Docker Hub rate limits (429) hit the sandbox build intermittently. Stage 4 image was built with the prebuilt-frontend fallback; the lockfile is unchanged since Stage 3, whose full build succeeded.
-- Seerr widget shows request IDs, not titles (Stage 7).
 - Integration form "Proxmox LXC/VM ID" is a free text field until Stage 9.
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.

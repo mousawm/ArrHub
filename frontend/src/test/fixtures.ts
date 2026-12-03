@@ -1,6 +1,6 @@
 import type { Catalog, ConnectorMeta, Integration } from "@/lib/types";
 
-const caps = { has_status: true, has_health: false, has_queue: false, has_library: false, has_settings: false, has_logs: false, has_sessions: false, has_power_actions: false, has_manual_import: false, has_requests: false, has_indexers: false, has_subtitles: false, has_translations: false, has_downloads: false, has_history: false, has_stats: false, has_linked_apps: false, home_widget: true };
+const caps = { has_status: true, has_health: false, has_queue: false, has_library: false, has_settings: false, has_logs: false, has_sessions: false, has_power_actions: false, has_manual_import: false, has_requests: false, has_indexers: false, has_subtitles: false, has_translations: false, has_downloads: false, has_history: false, has_stats: false, has_linked_apps: false, has_users: false, has_tasks: false, home_widget: true };
 
 function meta(type: string, name: string, section: ConnectorMeta["section"], extra: Partial<ConnectorMeta["capabilities"]> = {}): ConnectorMeta {
   return { type, name, description: `${name} app`, section, default_port: 1, default_url_base: "", default_https: false, default_verify_tls: true, accent: "#0ea5e9", icon: "tv", auth_method: "key", api_version: "v3", docs_url: "", fields: [], capabilities: { ...caps, ...extra }, feature_toggles: [], notes: "" };
@@ -19,6 +19,7 @@ export const catalog: Catalog = {
     meta("qbittorrent", "qBittorrent", "indexers"),
     meta("prowlarr", "Prowlarr", "indexers", { has_indexers: true, has_stats: true, has_linked_apps: true, has_logs: true }),
     meta("plex", "Plex", "requests", { has_sessions: true }),
+    meta("seerr", "Seerr", "requests", { has_requests: true, has_users: true }),
     meta("proxmox", "Proxmox VE", "infrastructure"),
   ],
 };

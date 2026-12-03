@@ -143,6 +143,51 @@ async def applications(iid: int, db: Session = Depends(get_db)):
     return data
 
 
+@router.get("/{iid}/requests")
+async def requests_list(iid: int, filter: str = Query("all", max_length=20), page: int = Query(1, ge=1, le=1000), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "requests", filter, page)
+
+
+@router.get("/{iid}/users")
+async def users(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "users")
+
+
+@router.get("/{iid}/recently-added")
+async def recently_added(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "recently_added")
+
+
+@router.get("/{iid}/sessions")
+async def sessions(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "sessions")
+
+
+@router.get("/{iid}/libraries")
+async def libraries(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "libraries")
+
+
+@router.get("/{iid}/libraries/{library_id}/recent")
+async def library_recent(iid: int, library_id: str, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "library_recent", library_id)
+
+
+@router.get("/{iid}/tasks")
+async def tasks(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "tasks")
+
+
+@router.get("/{iid}/server-logs")
+async def server_logs(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "server_logs")
+
+
+@router.get("/{iid}/server-logs/{name}")
+async def server_log(iid: int, name: str, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "server_log", name)
+
+
 @router.get("/{iid}/commands/{cid}")
 async def command_status(iid: int, cid: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "command_status", cid)
@@ -301,6 +346,70 @@ async def indexer_enable(iid: int, body: EnableIn, request: Request, db: Session
 @router.post("/{iid}/applications/{app_id}/test")
 async def application_test(iid: int, app_id: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "application_test", app_id)
+
+
+class RequestActionIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    action: str = Field(pattern="^(approve|decline)$")
+    labels: list[str] = []
+
+
+class SessionActionIn(BaseModel):
+    action: str = Field(pattern="^(stop|message|terminate)$")
+    message: str | None = Field(default=None, max_length=500)
+    label: str = ""
+
+
+class ScanIn(BaseModel):
+    library_id: str | None = Field(default=None, max_length=64)
+    force: bool = False
+    label: str = ""
+
+
+@router.post("/{iid}/requests/action")
+async def request_action(iid: int, body: RequestActionIn, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "request_action", body.ids, body.action)
+    audit(db, request, user, f"request.{body.action}", row.name, {"ids": body.ids, "titles": body.labels[:50]})
+    _after_write(row)
+    return {"ok": True}
+
+
+@router.post("/{iid}/sessions/{session_id}/action")
+async def session_action(iid: int, session_id: str, body: SessionActionIn, request: Request, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    cls = get_connector_class(row.type)
+    toggle = getattr(cls, "SESSION_ACTION_TOGGLE", None)
+    if not toggle or not (row.options or {}).get(toggle):
+        label = next((t.label for t in cls.meta.feature_toggles if t.key == toggle), "session actions")
+        raise HTTPException(403, f"'{label}' is turned off for {row.name} (Settings → Integrations)")
+    await _call(row, "session_action", session_id, body.action, body.message)
+    audit(db, request, user, f"session.{body.action}", row.name, {"session": session_id, "stream": body.label, "message": body.message})
+    _after_write(row)
+    return {"ok": True}
+
+
+@router.post("/{iid}/libraries/scan")
+async def library_scan(iid: int, body: ScanIn, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "library_scan", body.library_id, body.force)
+    audit(db, request, user, "library.scan", row.name, {"library": body.label or body.library_id or "all", "force": body.force})
+    _after_write(row)
+    return {"ok": True}
+
+
+@router.post("/{iid}/tasks/{task_id}/run")
+async def task_run(iid: int, task_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "task_run", task_id)
+    audit(db, request, user, "task.run", row.name, {"task": task_id})
+    _after_write(row)
+    return {"ok": True}
 
 
 @router.post("/{iid}/library/monitor")

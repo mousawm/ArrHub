@@ -65,6 +65,8 @@ class Capabilities(BaseModel):
     has_history: bool = False
     has_stats: bool = False
     has_linked_apps: bool = False
+    has_users: bool = False
+    has_tasks: bool = False
     home_widget: bool = True
 
 
@@ -323,3 +325,16 @@ def pct(used: float | None, total: float | None) -> float | None:
     if not total or used is None:
         return None
     return round(100.0 * float(used) / float(total), 1)
+
+
+def info_section(title: str, rows: list[tuple[str, Any]] | list[tuple[str, Any, str]]) -> dict[str, Any]:
+    """Generic status card: rows are (label, value[, tone]); empty values are dropped."""
+    out = []
+    for r in rows:
+        label, value = r[0], r[1]
+        if value is None or value == "":
+            continue
+        if isinstance(value, bool):
+            value = "Yes" if value else "No"
+        out.append({"label": label, "value": str(value), "tone": r[2] if len(r) > 2 else None})
+    return {"title": title, "rows": out}

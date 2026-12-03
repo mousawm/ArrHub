@@ -1,10 +1,19 @@
 import asyncio
+import re
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, info_section
+from .media_server import quality_label, stream_totals
 
 WHERE = ("Sign in to Plex Web, open any media item → ⋯ → Get Info → View XML. The URL ends with "
          "'X-Plex-Token=…' – copy that value. (Or read PlexOnlineToken from Preferences.xml on the server.)")
+KEY_RE = re.compile(r"^\d{1,8}$")
+SESSION_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
+BUTLER_RE = re.compile(r"^[A-Za-z]{2,64}$")
+
+
+def _mc(data: Any) -> dict:
+    return (data or {}).get("MediaContainer") or {} if isinstance(data, dict) else {}
 
 
 class PlexConnector(BaseConnector):
@@ -14,76 +23,162 @@ class PlexConnector(BaseConnector):
         api_version="PMS", docs_url="https://www.plexopedia.com/plex-media-server/api/",
         fields=[FieldSpec(key="token", label="X-Plex-Token", type="password", secret=True,
                           placeholder="20-character token", where_to_find=WHERE)],
-        capabilities=Capabilities(has_sessions=True, has_library=True),
+        capabilities=Capabilities(has_sessions=True, has_library=True, has_tasks=True),
         feature_toggles=[FeatureToggle(key="allow_terminate_session", label="Allow terminating sessions",
-                                       help="Requires Plex Pass on the server.", danger=True)],
+                                       help="Stop a user's stream with a message. Requires Plex Pass on the server.", danger=True)],
     )
+    SESSION_ACTION_TOGGLE = "allow_terminate_session"
+    SESSION_ACTIONS = {"terminate"}
 
     def default_headers(self) -> dict[str, str]:
         return {**super().default_headers(), "X-Plex-Token": str(self.creds.get("token", "")),
                 "X-Plex-Client-Identifier": "arrhub", "X-Plex-Product": "ArrHub"}
 
     async def fetch_version(self) -> tuple[str | None, dict[str, Any]]:
-        data = await self.get("/")
-        mc = data.get("MediaContainer") if isinstance(data, dict) else None
-        if not isinstance(mc, dict):
+        mc = _mc(await self.get("/"))
+        if not mc:
             raise ConnectorError("bad_response", "Response does not look like Plex Media Server")
         return mc.get("version"), {
             "server_name": mc.get("friendlyName"), "platform": mc.get("platform"),
             "plex_pass": mc.get("myPlexSubscription"), "transcoder_sessions": mc.get("transcoderActiveVideoSessions"),
         }
 
+    # ---- normalizers ----------------------------------------------------------------
+    @staticmethod
+    def _labels(m: dict) -> tuple[str, str, str | None]:
+        kind = m.get("type")
+        if kind == "episode":
+            return (m.get("grandparentTitle") or m.get("title"), f"S{int(m.get('parentIndex') or 0):02d}E{int(m.get('index') or 0):02d} · {m.get('title')}",
+                    m.get("grandparentThumb") or m.get("thumb"))
+        if kind == "track":
+            return m.get("title"), f"{m.get('grandparentTitle') or ''} · {m.get('parentTitle') or ''}".strip(" ·"), m.get("parentThumb") or m.get("thumb")
+        if kind == "season":
+            return m.get("parentTitle") or m.get("title"), m.get("title") or "", m.get("parentThumb") or m.get("thumb")
+        return m.get("title") or "Unknown", str(m.get("year") or ""), m.get("thumb")
+
+    def _stream(self, m: dict) -> dict[str, Any]:
+        ts, sess, player = m.get("TranscodeSession") or {}, m.get("Session") or {}, m.get("Player") or {}
+        media = (m.get("Media") or [{}])[0]
+        vdec, adec = ts.get("videoDecision"), ts.get("audioDecision")
+        transcoding = "transcode" in (vdec, adec)
+        method = "transcode" if transcoding else ("direct_stream" if ts else "direct_play")
+        title, subtitle, thumb = self._labels(m)
+        reasons = []
+        if vdec == "transcode":
+            reasons.append(f"Video {media.get('videoCodec') or ts.get('sourceVideoCodec') or '?'} → {ts.get('videoCodec') or '?'}")
+        if adec == "transcode":
+            reasons.append(f"Audio {media.get('audioCodec') or ts.get('sourceAudioCodec') or '?'} → {ts.get('audioCodec') or '?'}")
+        if ts.get("container") and media.get("container") and ts.get("container") != media.get("container"):
+            reasons.append(f"Container {media.get('container')} → {ts.get('container')}")
+        if ts.get("throttled"):
+            reasons.append("Throttled (transcoder ahead of playback)")
+        duration, offset = m.get("duration") or 0, m.get("viewOffset") or 0
+        loc = sess.get("location")
+        return {
+            "id": sess.get("id"), "user": (m.get("User") or {}).get("title"), "device": player.get("title") or player.get("device"),
+            "client": player.get("product"), "title": title, "subtitle": subtitle, "kind": m.get("type"), "image": thumb,
+            "progress": round(100 * offset / duration, 1) if duration else None, "position_ms": offset, "duration_ms": duration or None,
+            "state": player.get("state") or "playing", "paused": player.get("state") == "paused",
+            "method": method, "transcode": transcoding,
+            "video": {"source": media.get("videoCodec"), "target": ts.get("videoCodec") or media.get("videoCodec"), "decision": vdec or "copy"},
+            "audio": {"source": media.get("audioCodec"), "target": ts.get("audioCodec") or media.get("audioCodec"), "decision": adec or "copy"},
+            "reasons": reasons,
+            "hw": bool(ts.get("transcodeHwRequested") or ts.get("transcodeHwEncoding") or ts.get("transcodeHwDecoding")),
+            "hw_type": ts.get("transcodeHwEncoding") or ts.get("transcodeHwDecoding") or None,
+            "quality": quality_label(resolution=media.get("videoResolution")),
+            "bitrate_kbps": int(sess.get("bandwidth") or media.get("bitrate") or 0) or None,
+            "local": loc == "lan" if loc else player.get("local"), "address": player.get("address"),
+        }
+
+    def _recent(self, m: dict) -> dict[str, Any]:
+        title, sub, thumb = self._labels(m)
+        return {"id": m.get("ratingKey"), "title": title, "subtitle": sub, "type": m.get("type"), "added_at": m.get("addedAt"), "image": thumb}
+
     async def _section_counts(self) -> list[dict]:
-        data = await self.get("/library/sections")
-        dirs = (data.get("MediaContainer") or {}).get("Directory") or []
+        dirs = _mc(await self.get("/library/sections")).get("Directory") or []
+
         async def count(d: dict) -> dict:
-            res = await self.get(f"/library/sections/{d.get('key')}/all",
-                                 params={"X-Plex-Container-Start": 0, "X-Plex-Container-Size": 0})
-            mc = res.get("MediaContainer") or {}
-            return {"key": d.get("key"), "title": d.get("title"), "type": d.get("type"), "count": mc.get("totalSize", mc.get("size"))}
+            base = {"X-Plex-Container-Start": 0, "X-Plex-Container-Size": 0}
+            mc = _mc(await self.get(f"/library/sections/{d.get('key')}/all", params=base))
+            out = {"key": d.get("key"), "title": d.get("title"), "type": d.get("type"), "count": mc.get("totalSize", mc.get("size")),
+                   "refreshing": bool(d.get("refreshing")), "locations": [x.get("path") for x in d.get("Location") or []],
+                   "updated_at": d.get("updatedAt"), "scanned_at": d.get("scannedAt")}
+            if d.get("type") == "show":
+                eps = _mc(await self.get(f"/library/sections/{d.get('key')}/all", params={**base, "type": 4}))
+                out["episodes"] = eps.get("totalSize")
+            return out
         return list(await asyncio.gather(*(count(d) for d in dirs)))
 
+    # ---- summary ----------------------------------------------------------------------
     async def fetch_summary(self) -> dict[str, Any]:
         r = await self.soft(
             sessions=self.get("/status/sessions"),
             sections=self.memoized("sections", 600, self._section_counts),
             recent=self.get("/library/recentlyAdded", params={"X-Plex-Container-Start": 0, "X-Plex-Container-Size": 8}),
         )
-        streams, local_kbps, remote_kbps = [], 0, 0
-        meta = ((r["sessions"] or {}).get("MediaContainer") or {}).get("Metadata") or [] if isinstance(r["sessions"], dict) else []
-        for m in meta:
-            ts = m.get("TranscodeSession") or {}
-            sess = m.get("Session") or {}
-            player = m.get("Player") or {}
-            transcode = "transcode" in (ts.get("videoDecision"), ts.get("audioDecision"))
-            decision = "Transcode" if transcode else ("DirectStream" if ts else "DirectPlay")
-            bw = int(sess.get("bandwidth") or 0)
-            is_local = sess.get("location") == "lan" or player.get("local") is True
-            if is_local:
-                local_kbps += bw
-            else:
-                remote_kbps += bw
-            duration = m.get("duration") or 0
-            is_ep = m.get("type") == "episode"
-            streams.append({
-                "user": (m.get("User") or {}).get("title"), "device": player.get("title") or player.get("product"),
-                "client": player.get("product"), "title": m.get("grandparentTitle") if is_ep else m.get("title"),
-                "subtitle": f"S{int(m.get('parentIndex') or 0):02d}E{int(m.get('index') or 0):02d} · {m.get('title')}" if is_ep else str(m.get("year") or ""),
-                "progress": round(100 * (m.get("viewOffset") or 0) / duration, 1) if duration else None,
-                "paused": player.get("state") == "paused", "transcode": transcode, "method": decision,
-                "hw": bool(ts.get("transcodeHwRequested")), "local": is_local, "bandwidth_kbps": bw,
-                "transcode_reason": ", ".join(x for x in (ts.get("videoDecision") and f"video {ts['videoDecision']}", ts.get("audioDecision") and f"audio {ts['audioDecision']}") if x) or None,
-            })
-        recent = []
-        rmeta = ((r["recent"] or {}).get("MediaContainer") or {}).get("Metadata") or [] if isinstance(r["recent"], dict) else []
-        for m in rmeta:
-            kind = m.get("type")
-            title = m.get("grandparentTitle") or m.get("parentTitle") if kind in ("episode", "season") else m.get("title")
-            sub = m.get("title") if kind in ("episode", "season") else str(m.get("year") or "")
-            thumb = m.get("grandparentThumb") or m.get("parentThumb") or m.get("thumb") if kind in ("episode", "season") else m.get("thumb")
-            recent.append({"title": title, "subtitle": sub, "type": kind, "added_at": m.get("addedAt"), "image": thumb})
-        return {
-            "streams": streams, "stream_count": len(streams), "direct": sum(1 for s in streams if not s["transcode"]),
-            "transcode": sum(1 for s in streams if s["transcode"]), "bandwidth": {"local_kbps": local_kbps, "remote_kbps": remote_kbps},
-            "sections": r["sections"], "latest": recent[:6],
-        }
+        streams = [self._stream(m) for m in _mc(r["sessions"]).get("Metadata") or []]
+        return {"streams": streams, **stream_totals(streams), "sections": r["sections"],
+                "latest": [self._recent(m) for m in _mc(r["recent"]).get("Metadata") or []][:6]}
+
+    # ---- generic app API ------------------------------------------------------------------
+    async def sessions(self) -> list[dict[str, Any]]:
+        return [self._stream(m) for m in _mc(await self.get("/status/sessions")).get("Metadata") or []]
+
+    async def session_action(self, session_id: str, action: str, message: str | None = None) -> None:
+        if action not in self.SESSION_ACTIONS or not SESSION_RE.match(session_id or ""):
+            raise ConnectorError("config", "Unsupported session action")
+        reason = (message or "").strip()[:300] or "Your stream was stopped by the server administrator."
+        await self.request("GET", "/status/sessions/terminate", expect_json=False, retry=False,
+                           params={"sessionId": session_id, "reason": reason})
+
+    async def libraries(self) -> list[dict[str, Any]]:
+        secs = await self.memoized("sections", 600, self._section_counts)
+        return [{"id": s["key"], "name": s["title"], "type": s["type"], "count": s.get("count"), "episodes": s.get("episodes"),
+                 "locations": s.get("locations") or [], "refreshing": s.get("refreshing", False), "scanned_at": s.get("scanned_at")} for s in secs]
+
+    async def library_recent(self, library_id: str) -> list[dict[str, Any]]:
+        if not KEY_RE.match(library_id or ""):
+            raise ConnectorError("config", "Invalid library id")
+        mc = _mc(await self.get(f"/library/sections/{library_id}/recentlyAdded", params={"X-Plex-Container-Start": 0, "X-Plex-Container-Size": 18}))
+        return [self._recent(m) for m in mc.get("Metadata") or []]
+
+    async def library_scan(self, library_id: str | None = None, force: bool = False) -> None:
+        if library_id is not None and not KEY_RE.match(library_id):
+            raise ConnectorError("config", "Invalid library id")
+        path = f"/library/sections/{library_id}/refresh" if library_id else "/library/sections/all/refresh"
+        await self.request("GET", path, expect_json=False, retry=False, params={"force": 1} if force else None)
+        self.memo.pop("sections", None)
+
+    async def tasks(self) -> list[dict[str, Any]]:
+        mc = _mc(await self.get("/butler"))
+        items = (mc.get("ButlerTasks") or {}).get("ButlerTask") if isinstance(mc.get("ButlerTasks"), dict) else mc.get("ButlerTask")
+        return [{"id": t.get("name"), "name": t.get("title") or t.get("name"), "category": "Scheduled maintenance",
+                 "description": t.get("description"), "state": "idle", "progress": None, "last": None,
+                 "enabled": t.get("enabled"), "interval_days": t.get("interval"), "runnable": bool(t.get("enabled", True))}
+                for t in items or []]
+
+    async def task_run(self, task_id: str) -> None:
+        if not BUTLER_RE.match(task_id or ""):
+            raise ConnectorError("config", "Invalid task name")
+        await self.request("POST", f"/butler/{task_id}", expect_json=False)
+
+    async def app_status(self) -> dict[str, Any]:
+        r = await self.soft(root=self.get("/"), account=self.get("/myplex/account"), updater=self.get("/updater/status"))
+        root, acct, upd = _mc(r["root"]), _mc(r["account"]) or (r["account"] or {}), _mc(r["updater"])
+        mapping = acct.get("mappingState")
+        release = (upd.get("Release") or [{}])[0] if upd.get("Release") else {}
+        notices = []
+        if upd.get("canInstall") or release.get("version"):
+            notices.append({"tone": "info", "text": f"Plex update available: {release.get('version') or 'new version'}."})
+        if mapping and mapping != "mapped":
+            notices.append({"tone": "warn", "text": f"Remote access is not available ({acct.get('mappingError') or mapping})."})
+        return {"sections": [
+            info_section("Server", [("Name", root.get("friendlyName")), ("Version", root.get("version")),
+                                    ("Platform", f"{root.get('platform') or ''} {root.get('platformVersion') or ''}".strip()),
+                                    ("Plex Pass", root.get("myPlexSubscription")), ("Signed in as", root.get("myPlexUsername"))]),
+            info_section("Remote access", [("Status", "Available" if mapping == "mapped" else (mapping or "Unknown"), "ok" if mapping == "mapped" else "warn"),
+                                           ("Public address", f"{acct.get('publicAddress')}:{acct.get('publicPort')}" if acct.get("publicAddress") else None),
+                                           ("Private address", f"{acct.get('privateAddress')}:{acct.get('privatePort')}" if acct.get("privateAddress") else None)]),
+            info_section("Transcoder", [("Active video transcodes", root.get("transcoderActiveVideoSessions")),
+                                        ("Hardware transcoding", root.get("transcoderVideo") and "Supported by server")]),
+        ], "notices": notices, "_partial": self.partial_errors or None}
