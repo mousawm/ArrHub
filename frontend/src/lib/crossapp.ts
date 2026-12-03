@@ -9,6 +9,8 @@ export type StepState = "done" | "active" | "failed" | "pending" | "unknown";
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
+  /** Lingarr step: lets the Timeline start a translation for this title (D27). */
+  translate?: { integration_id: number; media_type: "Movie" | "Show"; media_id: number; title: string; targets: { code: string; name: string }[]; done: string[] };
 }
 export interface TimelineEvent { ts: string | null; kind: string; title: string; detail: string; indexer?: string | null; client?: string | null; app: AppRef }
 export interface Timeline {

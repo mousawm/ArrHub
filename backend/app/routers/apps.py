@@ -6,9 +6,13 @@ only allow-listed operations, and are recorded in the audit log.
 """
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import json
+import time
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -474,3 +478,189 @@ async def guest_power(iid: int, vmid: int, body: PowerIn, request: Request, db: 
     from ..services.crossapp import clear_activity_cache
     clear_activity_cache()
     return res
+
+
+# ---- Stage 10: Bazarr ----------------------------------------------------------
+Kind = Literal["episodes", "movies"]
+
+
+@router.get("/{iid}/wanted")
+async def wanted(iid: int, kind: Kind = "episodes", start: int = Query(0, ge=0, le=100000), length: int = Query(50, ge=1, le=200),
+                 db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "wanted", kind, start, length)
+
+
+@router.get("/{iid}/subtitle-history")
+async def subtitle_history(iid: int, kind: Kind = "episodes", start: int = Query(0, ge=0, le=100000), length: int = Query(50, ge=1, le=200),
+                           db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "subtitle_history", kind, start, length)
+
+
+@router.get("/{iid}/subtitle-stats")
+async def subtitle_stats(iid: int, timeframe: Literal["week", "month", "trimester", "year"] = "month", db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "history_stats", timeframe)
+
+
+@router.get("/{iid}/providers")
+async def providers(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "providers")
+
+
+@router.get("/{iid}/profiles")
+async def profiles(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "profiles")
+
+
+@router.post("/{iid}/providers/reset")
+async def providers_reset(iid: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "providers_reset")
+    audit(db, request, user, "subtitles.providers_reset", row.name)
+    _after_write(row)
+    return {"ok": True}
+
+
+class SubtitleSearchIn(BaseModel):
+    kind: Literal["movie", "episode"]
+    id: int = Field(ge=1)
+    series_id: int | None = Field(None, ge=1)
+    language: str = Field(min_length=2, max_length=10)
+    forced: bool = False
+    hi: bool = False
+    title: str = Field("", max_length=300)
+
+
+@router.post("/{iid}/subtitles/search")
+async def subtitle_search(iid: int, body: SubtitleSearchIn, request: Request, db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "search_subtitle", body.kind, body.id, body.language, body.forced, body.hi, body.series_id)
+    audit(db, request, user, "subtitles.search", row.name, {"kind": body.kind, "id": body.id, "title": body.title, "language": body.language})
+    _after_write(row)
+    return {"ok": True}
+
+
+class SearchAllIn(BaseModel):
+    kind: Kind
+
+
+@router.post("/{iid}/subtitles/search-all")
+async def subtitle_search_all(iid: int, body: SearchAllIn, request: Request, db: Session = Depends(get_db),
+                              user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "search_all", body.kind)
+    audit(db, request, user, "subtitles.search_all", row.name, {"kind": body.kind})
+    _after_write(row)
+    return {"ok": True}
+
+
+# ---- Stage 10: Lingarr ---------------------------------------------------------
+@router.get("/{iid}/jobs")
+async def translation_jobs(iid: int, search: str = Query("", max_length=100), page: int = Query(1, ge=1, le=10000),
+                           page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "jobs", search, page, page_size)
+
+
+@router.get("/{iid}/jobs/{job_id}")
+async def translation_job(iid: int, job_id: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "job_detail", job_id)
+
+
+@router.post("/{iid}/jobs/{job_id}/{action}")
+async def translation_job_action(iid: int, job_id: int, action: Literal["cancel", "remove", "retry", "resume"], request: Request,
+                                 db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    res = await _call(row, "job_action", job_id, action)
+    audit(db, request, user, f"translation.{action}", row.name, {"job": job_id, "title": (res.get("job") or {}).get("title")})
+    _after_write(row)
+    return res
+
+
+@router.get("/{iid}/translation-stats")
+async def translation_stats(iid: int, days: int = Query(30, ge=1, le=365), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "stats", days)
+
+
+@router.get("/{iid}/media")
+async def lingarr_media(iid: int, kind: Literal["movies", "shows"] = "movies", search: str = Query("", max_length=100),
+                        page: int = Query(1, ge=1, le=10000), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "media", kind, search, page, page_size)
+
+
+@router.get("/{iid}/languages")
+async def lingarr_languages(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "languages")
+
+
+class TranslateIn(BaseModel):
+    media_type: Literal["Movie", "Show", "Season", "Episode"]
+    media_ids: list[int] = Field(min_length=1, max_length=200)
+    target: str = Field(min_length=2, max_length=10)
+    title: str = Field("", max_length=300)
+
+
+@router.post("/{iid}/translate")
+async def lingarr_translate(iid: int, body: TranslateIn, request: Request, db: Session = Depends(get_db),
+                            user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "translate", body.media_type, body.media_ids, body.target)
+    audit(db, request, user, "translation.start", row.name,
+          {"media_type": body.media_type, "ids": body.media_ids[:20], "count": len(body.media_ids), "target": body.target, "title": body.title})
+    _after_write(row)
+    from ..services.crossapp import clear_activity_cache
+    clear_activity_cache()
+    return {"ok": True}
+
+
+LOG_STREAM_MAX_S = 30 * 60
+LOG_STREAM_PING_S = 15
+
+
+@router.get("/{iid}/logs/stream")
+async def logs_stream(iid: int, request: Request, db: Session = Depends(get_db)):
+    """Relay an app's live log stream (Lingarr SSE) as SSE. Keys stay server-side; the browser's
+    EventSource reconnects after the 30-minute cap or a dropped upstream."""
+    row = _row(db, iid)
+    conn = _connector(row, "log_stream")
+
+    async def gen():
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
+
+        async def pump():
+            try:
+                async for entry in conn.log_stream():
+                    await queue.put(("log", entry))
+                await queue.put(("end", {"message": "The app closed the log stream"}))
+            except ConnectorError as e:
+                await queue.put(("error", {"message": e.message, "kind": e.kind}))
+            except Exception as e:  # noqa: BLE001 - never leak tracebacks to the stream
+                await queue.put(("error", {"message": f"Log stream failed ({e.__class__.__name__})", "kind": "unknown"}))
+
+        task = asyncio.create_task(pump())
+        started = time.monotonic()
+        try:
+            yield "retry: 5000\n\n"
+            while time.monotonic() - started < LOG_STREAM_MAX_S:
+                if await request.is_disconnected():
+                    break
+                try:
+                    kind, data = await asyncio.wait_for(queue.get(), timeout=LOG_STREAM_PING_S)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                if kind == "log":
+                    yield f"data: {json.dumps(data, default=str)}\n\n"
+                else:
+                    yield f"event: {'app_error' if kind == 'error' else kind}\ndata: {json.dumps(data)}\n\n"
+                    break
+        finally:
+            task.cancel()
+            await conn.aclose()
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

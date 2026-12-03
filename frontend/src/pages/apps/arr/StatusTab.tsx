@@ -28,7 +28,7 @@ export function LogLine({ l }: { l: Log }) {
         <Icon className={cn("mt-0.5 size-3.5 shrink-0", tone)} />
         <span className="min-w-0 flex-1">
           <span className="block break-words text-[13px]">{l.message}</span>
-          <span className="text-[11px] text-faint">{l.logger} · {new Date(l.time).toLocaleString()}</span>
+          <span className="text-[11px] text-faint">{[l.logger, l.time ? new Date(l.time).toLocaleString() : ""].filter(Boolean).join(" · ")}</span>
         </span>
         {l.exception && <ChevronRight className={cn("mt-0.5 size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />}
       </button>

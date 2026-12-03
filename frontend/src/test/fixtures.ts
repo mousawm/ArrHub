@@ -21,6 +21,8 @@ export const catalog: Catalog = {
     meta("plex", "Plex", "requests", { has_sessions: true }),
     meta("seerr", "Seerr", "requests", { has_requests: true, has_users: true }),
     meta("proxmox", "Proxmox VE", "infrastructure"),
+    meta("bazarr", "Bazarr", "media", { has_subtitles: true, has_history: true, has_tasks: true, has_logs: true }),
+    meta("lingarr", "Lingarr", "media", { has_translations: true, has_library: true, has_stats: true, has_tasks: true, has_logs: true }),
   ],
 };
 

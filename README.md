@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 9 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, and **Proxmox** (node and guest monitoring, charts, opt-in power actions). Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 10 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, **Proxmox** (node and guest monitoring, charts, opt-in power actions), and **Bazarr / Lingarr** (wanted subtitles, history, providers, translation jobs, on-demand translation, live logs). Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -76,6 +76,15 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Containers & VMs:** every LXC and VM with status, CPU, RAM, disk and the ArrHub apps mapped to it. Filter, search, and expand any guest to see its own charts. Tell ArrHub which container it runs in, so it can warn you before an action takes ArrHub itself offline.
 - **Power actions (off by default):** Start, Shutdown (graceful) and Reboot only. No hard stop and no node power. Turn on *Allow LXC/VM power actions* in the Proxmox integration first; the server refuses power calls until you do. Each action asks for confirmation, shows the before/after state and the affected apps, follows the Proxmox task to completion, and is recorded in the audit log.
 - **Tasks:** recent Proxmox tasks, filterable by power, backups, or problems.
+
+### Bazarr & Lingarr
+- **Bazarr Status:** health warnings, provider status (with **Reset throttled providers**), and language profiles.
+- **Wanted:** missing subtitles for episodes and movies, one **Search** button per missing language, or **Search all**. Bazarr runs searches as background jobs; their progress shows above the list.
+- **History:** downloaded, upgraded, synced and translated subtitles, with a chart (or table) of activity over time.
+- **Tasks & Logs:** Bazarr's scheduled tasks with next run and **Run now**; logs newest first with a level filter.
+- **Lingarr Translations:** every translation job with its status as text, progress, errors and a step-by-step history. Cancel, Retry, Resume or Remove depending on status.
+- **Translate on demand:** from Lingarr's **Library** tab or the **Translated** step of the Media Timeline. Pick a target language; Lingarr finds the source subtitle itself.
+- **Stats, Tasks and live Logs:** translation totals and per-day chart, Lingarr's scheduled jobs, and a live log stream you can pause. The stream is relayed by the ArrHub backend, so your browser never connects to Lingarr directly.
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
@@ -311,7 +320,7 @@ cd frontend && npm test && npm run build
 | 7 | Seerr, Jellyfin, Plex | ✅ |
 | 8 | Media Timeline, deep links, global search, activity feed | ✅ |
 | 9 | Proxmox and LXC mapping | ✅ |
-| 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | |
+| 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | ✅ |
 | 11 | Recyclarr / TRaSH sync | |
 | 12 | App-settings editing, alert rules, Apprise, settings export/import | |
 

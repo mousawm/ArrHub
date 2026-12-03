@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowDownToLine, Captions, Check, CircleCheck, Clapperboard, Download, Eye, FileX2, GitCommitHorizontal, HardDriveDownload,
+import { ArrowDownToLine, Captions, Check, Languages, CircleCheck, Clapperboard, Download, Eye, FileX2, GitCommitHorizontal, HardDriveDownload,
   Inbox, Play, Power, Archive, Square, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { useActivity, timelineHref, type ActivityEvent } from "@/lib/crossapp";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
@@ -22,6 +22,7 @@ export const EVENT_KINDS: Record<string, { icon: LucideIcon; label: string; tone
   stopped: { icon: Square, label: "Stopped" },
   watched: { icon: Eye, label: "Watched" },
   subtitle: { icon: Captions, label: "Subtitle" },
+  translated: { icon: Languages, label: "Translated", tone: "ok" },
   power: { icon: Power, label: "Power" },
   backup: { icon: Archive, label: "Backup", tone: "ok" },
   download: { icon: Download, label: "Download" },

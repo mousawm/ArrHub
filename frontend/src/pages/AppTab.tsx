@@ -35,12 +35,16 @@ import { NodeTab } from "./apps/proxmox/NodeTab";
 import { GuestsTab } from "./apps/proxmox/GuestsTab";
 import { PveTasksTab } from "./apps/proxmox/TasksTab";
 import { RestartLxcButton } from "./apps/proxmox/RestartLxcButton";
+import { BazarrStatusTab, SubtitleHistoryTab, WantedTab } from "./apps/bazarr/BazarrTabs";
+import { LingarrMediaTab, LingarrStatsTab, LiveLogsTab, TranslationJobsTab } from "./apps/lingarr/LingarrTabs";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
   { cap: "has_status", path: "status", label: "Status" },
   { cap: "has_sessions", path: "now-playing", label: "Now Playing" },
   { cap: "has_requests", path: "requests", label: "Requests" },
+  { cap: "has_subtitles", path: "wanted", label: "Wanted" },
+  { cap: "has_translations", path: "jobs", label: "Translations" },
   { cap: "has_queue", path: "queue", label: "Queue" },
   { cap: "has_history", path: "history", label: "History" },
   { cap: "has_manual_import", path: "manual-import", label: "Manual Import" },
@@ -51,8 +55,6 @@ const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
   { cap: "has_users", path: "users", label: "Users" },
   { cap: "has_power_actions", path: "guests", label: "Containers & VMs" },
   { cap: "has_tasks", path: "tasks", label: "Tasks" },
-  { cap: "has_subtitles", path: "wanted", label: "Wanted" },
-  { cap: "has_translations", path: "jobs", label: "Jobs" },
   { cap: "has_settings", path: "settings", label: "Settings" },
   { cap: "has_logs", path: "logs", label: "Logs" },
 ];
@@ -75,6 +77,8 @@ const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | und
   prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, logs: ArrLogsTab },
   sabnzbd: { queue: DownloadsTab, history: HistoryTab },
   proxmox: { status: NodeTab, guests: GuestsTab, tasks: PveTasksTab },
+  bazarr: { status: BazarrStatusTab, wanted: WantedTab, history: SubtitleHistoryTab, tasks: TasksTab, logs: ArrLogsTab },
+  lingarr: { status: InfoStatusTab, jobs: TranslationJobsTab, library: LingarrMediaTab, stats: LingarrStatsTab, tasks: TasksTab, logs: LiveLogsTab },
 };
 const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu, prowlarr: ArrActionsMenu };
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from urllib.parse import quote
 from typing import Any, Awaitable, Callable
 
 from ..connectors import BaseConnector, get_connector_class
@@ -237,10 +238,18 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             for e in errs:
                 steps.append(_step("subtitles", "unknown", "Subtitles unavailable", e["message"], app=e))
 
-    # 5) Lingarr: details arrive with the Lingarr stage
-    for lrow in by_type.get("lingarr", []):
-        if lrow.enabled and item_hits and poller.snapshot(lrow).state != "offline":
-            steps.append(_step("translated", "unknown", "Translation", "Per-title translation status arrives in Stage 10", app=app_ref(lrow), href=f"/app/{lrow.id}"))
+    # 5) Lingarr: per-title translation jobs (matched by Radarr/Sonarr id, then title)
+    if item_hits:
+        ling_rows = [x for x in by_type.get("lingarr", []) if _usable(x, "translation_for")]
+        _row0, it0 = item_hits[0]
+        title = it0.get("title") or meta["title"] or r.get("title") or ""
+        if ling_rows and title:
+            ok, errs = await gather(ling_rows, lambda c: c.translation_for(kind, it0.get("id"), title))
+            errors += errs
+            for lrow, t in ok:
+                steps.append(_lingarr_step(lrow, t, title))
+            for e in errs:
+                steps.append(_step("translated", "unknown", "Translation unavailable", e["message"], app=e))
 
     # 6) Media servers: availability + plays
     ms_rows = [x for x in rows if x.type in ("jellyfin", "plex") and _usable(x, "find")]
@@ -265,6 +274,42 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
     steps.sort(key=lambda s: (order.get(s["key"], 99), s["ts"] or "~"))
     return {"ref": r, "meta": meta, "steps": steps, "events": sorted(events, key=lambda e: e["ts"] or ""), "errors": errors,
             "apps_considered": sorted({x.type for x in rows})}
+
+
+def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, Any]:
+    if t is None:
+        return _step("translated", "pending", "Translation", "Not in Lingarr yet (it picks titles up on its next Radarr/Sonarr sync)",
+                     app=app_ref(lrow), href=f"/app/{lrow.id}/library")
+    m, jobs = t.get("media"), t.get("jobs") or []
+    latest: dict[str, dict] = {}
+    for j in jobs:  # newest first: keep the latest job per target language
+        latest.setdefault(j.get("target") or "?", j)
+    active = [j for j in latest.values() if j["status"] in ("pending", "in_progress")]
+    failed = [j for j in latest.values() if j["status"] in ("failed", "interrupted")]
+    done = [j for j in latest.values() if j["status"] == "completed"]
+    names = {x["code"]: x.get("name") or x["code"] for x in t.get("targets") or []}
+    lang = lambda js: ", ".join(names.get(j.get("target"), j.get("target") or "?") for j in js)  # noqa: E731
+    parts = []
+    if done:
+        parts.append(f"Translated to {lang(done)}")
+    if active:
+        prog = next((j.get("progress") for j in active if j.get("progress") is not None), None)
+        parts.append(f"Translating to {lang(active)}" + (f" ({prog}%)" if prog is not None else ""))
+    if failed:
+        parts.append(f"Failed for {lang(failed)}" + (f": {failed[0]['error'][:120]}" if failed[0].get("error") else ""))
+    state = "active" if active else "failed" if failed else "done" if done else "pending"
+    if not parts:
+        parts.append("No translations yet")
+    ts = max((j.get("completed") or j.get("updated") or "" for j in latest.values()), default="") or None
+    newest = jobs[0] if jobs else None
+    extra: dict[str, Any] = {"jobs": len(jobs)}
+    if active:
+        extra["progress"] = next((j.get("progress") for j in active if j.get("progress") is not None), None)
+    if m:
+        extra["translate"] = {"integration_id": lrow.id, "media_type": m["media_type"], "media_id": m["id"], "title": m.get("title") or title,
+                              "targets": t.get("targets") or [], "done": sorted({j.get("target") for j in done if j.get("target")})}
+    return _step("translated", state, "Translation", " · ".join(parts), _ts(ts), app_ref(lrow),
+                 f"/app/{lrow.id}/jobs" + (f"?q={quote(title)}" if newest else ""), extra=extra)
 
 
 def _ts(v: Any) -> str | None:

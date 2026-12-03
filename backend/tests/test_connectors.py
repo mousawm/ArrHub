@@ -1,5 +1,4 @@
 import httpx
-import pytest
 import respx
 
 from app.connectors import REGISTRY, ConnectionConfig, catalog

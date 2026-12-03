@@ -1,8 +1,32 @@
+"""Bazarr (github.com/morpheus65535/bazarr), Flask-RESTx API under /api, X-API-KEY header.
+
+Verified against Bazarr's source (bazarr/api/*). Searches and "search all" are queued by Bazarr as
+background jobs (jobs_queue), so these calls return quickly. /api/system/jobs only exists on
+recent versions and is read softly.
+"""
+import re
 from typing import Any
 
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section
 
 WHERE = "In Bazarr: Settings → General → Security → API Key."
+TASK_RE = re.compile(r"^[A-Za-z0-9_\-]{1,80}$")
+LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+# HistoryAction enum in Bazarr's frontend (components/bazarr/HistoryIcon.tsx)
+HISTORY_ACTIONS = {0: "deleted", 1: "downloaded", 2: "manual", 3: "upgraded", 4: "uploaded", 5: "synced", 6: "translated", 7: "extracted"}
+HISTORY_LABEL = {"deleted": "Deleted", "downloaded": "Downloaded", "manual": "Manual download", "upgraded": "Upgraded",
+                 "uploaded": "Uploaded", "synced": "Synced", "translated": "Translated", "extracted": "Extracted from video"}
+TIMEFRAMES = {"week", "month", "trimester", "year"}
+
+
+def _lang(x: Any) -> dict[str, Any] | None:
+    if not isinstance(x, dict):
+        return None
+    return {"code": x.get("code2") or x.get("code3"), "name": x.get("name") or x.get("code2"), "forced": bool(x.get("forced")), "hi": bool(x.get("hi"))}
+
+
+def _flag(b: bool) -> str:
+    return "true" if b else "false"
 
 
 class BazarrConnector(BaseConnector):
@@ -11,7 +35,7 @@ class BazarrConnector(BaseConnector):
         section="media", default_port=6767, accent="#14b8a6", icon="captions", auth_method="X-API-KEY header",
         api_version="v1", docs_url="https://wiki.bazarr.media/",
         fields=[api_key_field(WHERE)],
-        capabilities=Capabilities(has_health=True, has_subtitles=True, has_logs=True),
+        capabilities=Capabilities(has_health=True, has_subtitles=True, has_history=True, has_tasks=True, has_logs=True),
     )
 
     def default_headers(self) -> dict[str, str]:
@@ -38,7 +62,157 @@ class BazarrConnector(BaseConnector):
             "throttled": [{"name": p.get("name"), "status": p.get("status"), "retry": p.get("retry")} for p in (prov or [])][:5],
         }
 
-    # ---- cross-app (timeline / activity). Field names read defensively; Bazarr tabs arrive in Stage 10.
+    # ---- status ----------------------------------------------------------------------
+    async def app_status(self) -> dict[str, Any]:
+        r = await self.soft(status=self.get("/api/system/status"), health=self.get("/api/system/health"), badges=self.get("/api/badges"))
+        s = (r["status"] or {}).get("data") or {} if isinstance(r["status"], dict) else {}
+        b = r["badges"] if isinstance(r["badges"], dict) else {}
+        health = (r["health"] or {}).get("data") if isinstance(r["health"], dict) else None
+        notices = [{"tone": "warn", "text": f"{h.get('object')}: {h.get('issue')}" if h.get("object") else str(h.get("issue"))} for h in health or [] if isinstance(h, dict)]
+        if b.get("providers"):
+            notices.append({"tone": "warn", "text": f"{b['providers']} subtitle provider{'s are' if b['providers'] != 1 else ' is'} throttled. See Providers below."})
+        if b.get("sonarr_signalr") not in (None, "", "LIVE") and s.get("sonarr_version"):
+            notices.append({"tone": "info", "text": f"Bazarr's live connection to Sonarr is {str(b['sonarr_signalr']).lower()}; changes reach Bazarr on its next sync."})
+        if b.get("radarr_signalr") not in (None, "", "LIVE") and s.get("radarr_version"):
+            notices.append({"tone": "info", "text": f"Bazarr's live connection to Radarr is {str(b['radarr_signalr']).lower()}; changes reach Bazarr on its next sync."})
+        return {"sections": [
+            info_section("Bazarr", [("Version", s.get("bazarr_version")), ("Started", s.get("start_time")), ("Time zone", s.get("timezone")),
+                                    ("Python", s.get("python_version")), ("Database", s.get("database_engine")), ("OS", s.get("operating_system"))]),
+            info_section("Connected apps", [("Sonarr", s.get("sonarr_version")), ("Radarr", s.get("radarr_version")),
+                                            ("Sonarr live sync", b.get("sonarr_signalr")), ("Radarr live sync", b.get("radarr_signalr"))]),
+            info_section("Wanted", [("Episodes missing subtitles", b.get("episodes"), "warn" if b.get("episodes") else "ok"),
+                                    ("Movies missing subtitles", b.get("movies"), "warn" if b.get("movies") else "ok"),
+                                    ("Health issues", b.get("status"), "warn" if b.get("status") else "ok"),
+                                    ("Throttled providers", b.get("providers"), "warn" if b.get("providers") else "ok")]),
+        ], "notices": notices, "_partial": self.partial_errors or None}
+
+    async def providers(self) -> list[dict[str, Any]]:
+        data = await self.get("/api/providers")
+        return [{"name": p.get("name"), "status": p.get("status"), "retry": p.get("retry") if p.get("retry") not in ("-", "") else None,
+                 "throttled": bool(p.get("status")) and str(p.get("status")).lower() not in ("good", "ok", "")}
+                for p in (data or {}).get("data") or []]
+
+    async def providers_reset(self) -> None:
+        await self.request("POST", "/api/providers", params={"action": "reset"}, expect_json=False)
+
+    async def profiles(self) -> list[dict[str, Any]]:
+        r = await self.soft(profiles=self.get("/api/system/languages/profiles"), langs=self.get("/api/system/languages"))
+        names = {x.get("code2"): x.get("name") for x in (r["langs"] or []) if isinstance(x, dict)}
+        out = []
+        for p in r["profiles"] or []:
+            items = [{"code": i.get("language"), "name": names.get(i.get("language")) or i.get("language"),
+                      "forced": str(i.get("forced")).lower() == "true", "hi": str(i.get("hi")).lower() == "true",
+                      "audio_exclude": str(i.get("audio_exclude")).lower() == "true"} for i in p.get("items") or []]
+            cutoff = next((i["name"] for i in p.get("items") or [] if p.get("cutoff") is not None and i.get("id") == p.get("cutoff")), None)
+            out.append({"id": p.get("profileId"), "name": p.get("name"), "languages": items, "cutoff": cutoff or ("Any" if p.get("cutoff") == 65535 else None),
+                        "must_contain": p.get("mustContain") or [], "must_not_contain": p.get("mustNotContain") or [], "tag": p.get("tag")})
+        return out
+
+    # ---- wanted ----------------------------------------------------------------------
+    async def wanted(self, kind: str = "episodes", start: int = 0, length: int = 50) -> dict[str, Any]:
+        if kind not in ("episodes", "movies"):
+            raise ConnectorError("config", "kind must be episodes or movies")
+        r = await self.soft(wanted=self.get(f"/api/{kind}/wanted", params={"start": start, "length": length}),
+                            jobs=self.get("/api/system/jobs"))
+        data = r["wanted"]
+        if data is None:
+            raise ConnectorError("bad_response", self.partial_errors[0] if self.partial_errors else "Bazarr didn't return wanted items")
+        items = []
+        for x in data.get("data") or []:
+            missing = [m for m in (_lang(y) for y in x.get("missing_subtitles") or []) if m]
+            if kind == "movies":
+                items.append({"kind": "movie", "id": x.get("radarrId"), "title": x.get("title"), "missing": missing, "tags": x.get("tags") or [],
+                              "scene": x.get("sceneName")})
+            else:
+                items.append({"kind": "episode", "id": x.get("sonarrEpisodeId"), "series_id": x.get("sonarrSeriesId"), "title": x.get("seriesTitle"),
+                              "episode": x.get("episode_number"), "episode_title": x.get("episodeTitle"), "missing": missing,
+                              "tags": x.get("tags") or [], "scene": x.get("sceneName")})
+        return {"items": items, "total": data.get("total") or len(items), "start": start, "length": length, "jobs": self._jobs(r["jobs"])}
+
+    @staticmethod
+    def _jobs(raw: Any) -> list[dict[str, Any]] | None:
+        if not isinstance(raw, dict):
+            return None
+        out = []
+        for j in raw.get("data") or []:
+            st = str(j.get("status") or "").lower()
+            if st not in ("pending", "running"):
+                continue
+            mx = j.get("progress_max") or 0
+            out.append({"id": j.get("job_id"), "name": j.get("job_name"), "status": st, "message": j.get("progress_message"),
+                        "progress": round(100 * (j.get("progress_value") or 0) / mx) if mx and j.get("is_progress") else None})
+        return out
+
+    async def search_subtitle(self, kind: str, item_id: int, language: str, forced: bool = False, hi: bool = False,
+                              series_id: int | None = None) -> None:
+        """Queue a search for one missing language (what Bazarr's Wanted page does when a language badge is clicked)."""
+        if not LANG_RE.match(language or ""):
+            raise ConnectorError("config", "Invalid language code")
+        flags = {"language": language, "forced": _flag(forced), "hi": _flag(hi)}
+        if kind == "movie":
+            await self.request("PATCH", "/api/movies/subtitles", params={"radarrid": item_id, **flags}, expect_json=False)
+        elif kind == "episode":
+            if not series_id:
+                raise ConnectorError("config", "series_id is required for episodes")
+            await self.request("PATCH", "/api/episodes/subtitles", params={"seriesid": series_id, "episodeid": item_id, **flags}, expect_json=False)
+        else:
+            raise ConnectorError("config", "kind must be movie or episode")
+
+    async def search_all(self, kind: str) -> None:
+        if kind == "movies":
+            await self.request("PATCH", "/api/movies", data={"action": "search-wanted"}, expect_json=False)
+        elif kind == "episodes":
+            await self.request("PATCH", "/api/series", data={"action": "search-wanted"}, expect_json=False)
+        else:
+            raise ConnectorError("config", "kind must be episodes or movies")
+
+    # ---- history ---------------------------------------------------------------------
+    async def subtitle_history(self, kind: str = "episodes", start: int = 0, length: int = 50) -> dict[str, Any]:
+        if kind not in ("episodes", "movies"):
+            raise ConnectorError("config", "kind must be episodes or movies")
+        data = await self.get(f"/api/{kind}/history", params={"start": start, "length": length})
+        items = []
+        for h in (data or {}).get("data") or []:
+            action = HISTORY_ACTIONS.get(h.get("action"), "other")
+            lang = _lang(h.get("language")) if isinstance(h.get("language"), dict) else None
+            items.append({"ts": h.get("parsed_timestamp") or h.get("timestamp"), "action": action, "action_label": HISTORY_LABEL.get(action, "Other"),
+                          "title": h.get("title") or h.get("seriesTitle"), "episode": h.get("episode_number"), "episode_title": h.get("episodeTitle"),
+                          "language": lang, "provider": h.get("provider"), "score": h.get("score"), "description": h.get("description"),
+                          "upgradable": bool(h.get("upgradable")), "blacklisted": bool(h.get("blacklisted")),
+                          "id": h.get("radarrId") or h.get("sonarrEpisodeId"), "series_id": h.get("sonarrSeriesId")})
+        return {"items": items, "total": (data or {}).get("total") or len(items), "start": start, "length": length}
+
+    async def history_stats(self, timeframe: str = "month") -> dict[str, Any]:
+        if timeframe not in TIMEFRAMES:
+            raise ConnectorError("config", "Invalid time frame")
+        data = await self.get("/api/history/stats", params={"timeFrame": timeframe})
+        series = {d.get("date"): d.get("count") or 0 for d in (data or {}).get("series") or []}
+        movies = {d.get("date"): d.get("count") or 0 for d in (data or {}).get("movies") or []}
+        days = sorted(set(series) | set(movies))
+        return {"timeframe": timeframe, "days": [{"date": d, "episodes": series.get(d, 0), "movies": movies.get(d, 0)} for d in days if d],
+                "total_episodes": sum(series.values()), "total_movies": sum(movies.values())}
+
+    # ---- tasks & logs ----------------------------------------------------------------
+    async def tasks(self) -> list[dict[str, Any]]:
+        data = await self.get("/api/system/tasks")
+        return [{"id": t.get("job_id"), "name": t.get("name"), "category": None, "description": f"Runs {t['interval']}" if t.get("interval") else None,
+                 "state": "running" if t.get("job_running") else "idle", "progress": None, "last": None, "runnable": True,
+                 "next_run": t.get("next_run_time"), "next_run_in": t.get("next_run_in")} for t in (data or {}).get("data") or []]
+
+    async def task_run(self, task_id: str) -> None:
+        if not TASK_RE.match(task_id or ""):
+            raise ConnectorError("config", "Invalid task id")
+        await self.request("POST", "/api/system/tasks", params={"taskid": task_id}, expect_json=False)
+
+    async def logs(self, limit: int = 200) -> list[dict[str, Any]]:
+        data = await self.get("/api/system/logs")
+        rows = (data or {}).get("data") or []
+        out = [{"time": x.get("timestamp"), "level": {"warning": "warn", "critical": "fatal"}.get(str(x.get("type") or "").lower(), str(x.get("type") or "").lower()),
+                "logger": "", "message": x.get("message") or "", "exception": (x.get("exception") or "")[:4000]} for x in rows]
+        out.reverse()  # Bazarr returns oldest first
+        return out[:limit]
+
+    # ---- cross-app (timeline / activity) ---------------------------------------------
     async def subtitles_for(self, kind: str, arr_id: int) -> dict[str, Any] | None:
         if kind == "movie":
             data = await self.get("/api/movies", params={"radarrid[]": arr_id})
@@ -58,15 +232,14 @@ class BazarrConnector(BaseConnector):
                 "episodes_missing": sum(1 for e in eps if e.get("missing_subtitles"))}
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
-        r = await self.soft(movies=self.get("/api/history/movies", params={"start": 0, "length": limit}),
-                            series=self.get("/api/history/series", params={"start": 0, "length": limit}))
+        r = await self.soft(movies=self.subtitle_history("movies", 0, limit), series=self.subtitle_history("episodes", 0, limit))
         out = []
         for key in ("movies", "series"):
-            for h in ((r[key] or {}).get("data") or []) if isinstance(r[key], dict) else []:
-                title = h.get("title") or h.get("seriesTitle") or "Unknown"
-                if h.get("episode_number"):
-                    title = f"{h.get('seriesTitle') or title} {h['episode_number']}"
-                lang = (h.get("language") or {}).get("name") if isinstance(h.get("language"), dict) else h.get("language")
-                ts = h.get("parsed_timestamp") or h.get("timestamp")
-                out.append(event(ts, "subtitle", title, " · ".join(str(b) for b in (lang, h.get("provider"), h.get("description")) if b)[:160], path="wanted"))
+            for h in (r[key] or {}).get("items") or []:
+                if h["action"] == "deleted":
+                    continue
+                title = f"{h['title']} {h['episode']}" if h.get("episode") else (h.get("title") or "Unknown")
+                lang = (h.get("language") or {}).get("name")
+                detail = " · ".join(str(b) for b in (h["action_label"], lang, h.get("provider")) if b)[:160]
+                out.append(event(h.get("ts"), "translated" if h["action"] == "translated" else "subtitle", title, detail, path="history"))
         return out

@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–9 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 10 – Bazarr + Lingarr**.
+- Current status: **Stages 1–10 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 11 – Recyclarr / TRaSH**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -129,7 +129,11 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Seerr: `GET /api/v1/search?query&page` (`mediaType` movie/tv/person), `/movie|tv/{tmdb}` → `mediaInfo.requests[]`, `externalIds.imdbId/tvdbId`.
 - Jellyfin: `GET /Items?searchTerm&Recursive&IncludeItemTypes=Movie,Series&Fields=ProviderIds` (`ProviderIds.Tmdb/Tvdb/Imdb`, `UserData.PlayCount` only with a user context), `GET /System/ActivityLog/Entries?limit` (`Type` VideoPlayback / VideoPlaybackStopped).
 - Plex: `GET /hubs/search?query&includeGuids=1` (`Guid[].id` = `tmdb://…`, `tvdb://…`, `imdb://…`), `GET /status/sessions/history/all?sort=viewedAt:desc` + `/accounts`, item link `/web/index.html#!/server/{machineIdentifier}/details?key=/library/metadata/{ratingKey}`.
-- Bazarr (*unverified field names*, parsed defensively): `/api/movies?radarrid[]`, `/api/episodes?seriesid[]` (`subtitles[]`, `missing_subtitles[]`), `/api/history/movies|series?start&length`.
+- Bazarr: `/api/movies?radarrid[]`, `/api/episodes?seriesid[]` (`subtitles[]`, `missing_subtitles[]`). History is `/api/movies/history` and `/api/episodes/history?start&length` (the Stage 8 code used the wrong `/api/history/*` URLs; fixed in Stage 10).
+
+**Stage 10 endpoints (verified from Bazarr and Lingarr source):**
+- **Bazarr:** Wanted `GET /api/episodes/wanted`, `/api/movies/wanted?start&length`. Search one language: `PATCH /api/movies/subtitles?radarrid&language&forced&hi` / `PATCH /api/episodes/subtitles?seriesid&episodeid&language&forced&hi` (queued as a Bazarr job). Search all: `PATCH /api/movies` or `/api/series` with form `action=search-wanted`. Job progress: `GET /api/system/jobs` (newer versions only; absent → no progress card). History action codes: 0 deleted, 1 downloaded, 2 manual, 3 upgraded, 4 uploaded, 5 synced, 6 translated, 7 extracted. `GET /api/history/stats?timeframe`. Providers `GET /api/providers`, reset throttled `POST /api/providers?action=reset`. Profiles `/api/system/languages/profiles` + `/api/system/languages`. Tasks `GET /api/system/tasks`, run `POST /api/system/tasks?taskid=`. Logs `GET /api/system/logs` (oldest first; ArrHub reverses). Health `/api/system/health`.
+- **Lingarr:** JSON is camelCase with string enums (`Pending`, `InProgress`, `Completed`, `Failed`, `Cancelled`, `Interrupted`). `GET /api/TranslationRequest/requests?orderBy=CreatedAt&ascending=true` returns **newest first** (quirk). `POST /api/TranslationRequest/{cancel|remove|retry|resume}` require a **full TranslationRequest body** (model validation) although Lingarr only uses `id`; ArrHub GETs the request first and posts it back. Start: `POST /api/Translate/bulk {mediaIds, targetLanguage, mediaType}` (Movie/Show/Season/Episode). Target languages: `GET /api/Setting/target_languages` returns a JSON *string* `[{name,code}]`. Schedule: `GET /api/Schedule/jobs`, `POST /api/Schedule/job/start {jobName}`. Media: `/api/Media/movies|shows` (radarrId/sonarrId). Stats `/api/Statistics`, `/api/Statistics/daily/{days}`. Logs: `GET /api/Logs/stream` is SSE with PascalCase entries (`LogLevelString`, `Message`, `Timestamp`, `Category`), 100 recent then new ones every 2 s. Episode titles are "Show - S01E01 - Title".
 
 ---
 
@@ -160,6 +164,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D23 | Power actions use a **plain confirmation dialog** (before/after state, no typing). This is an owner-approved exception to the brief's type-to-confirm rule for destructive actions | ✅ **Approved by owner** (Stage 9) |
 | D24 | ArrHub's own LXC (chosen in Settings): Shutdown/Reboot are **allowed with a strong warning** that ArrHub will go offline (and must then be started from Proxmox for Shutdown). Same plain confirm, no typing (owner confirmed after being asked) | ✅ **Approved by owner** (Stage 9) |
 | D25 | When power actions are enabled, apps mapped to an LXC get a **Restart LXC** button in their header; full controls live in the Proxmox "Containers & VMs" tab | ✅ **Approved by owner** (Stage 9) |
+| D26 | Lingarr live logs: the **backend relays Lingarr's SSE log stream** to the browser (ArrHub's first streaming endpoint; same pattern reused for Recyclarr output in Stage 11). Keys stay server-side | ✅ **Approved by owner** (Stage 10) |
+| D27 | Lingarr translations can be started from a **Lingarr Media tab** and from the **Media Timeline's Translated step** ("Translate…"). Uses `POST /api/Translate/bulk`, so Lingarr finds the subtitle and source language itself | ✅ **Approved by owner** (Stage 10) |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4) · ✅ **Approved by owner** |
 
 ---
@@ -177,8 +183,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 7 | Seerr + Jellyfin + Plex | ✅ (git log "Stage 7") |
 | 8 | Media Timeline + deep links + global search + Home activity feed | ✅ (git log "Stage 8") |
 | 9 | Proxmox + LXC mapping (power actions) | ✅ (git log "Stage 9") |
-| 10 | Bazarr + Lingarr | ⏭ next |
-| 11 | Recyclarr / TRaSH | |
+| 10 | Bazarr + Lingarr | ✅ (git log "Stage 10") |
+| 11 | Recyclarr / TRaSH | ⏭ next |
 | 12 | App-settings editing + alert rules + Apprise + settings export/import | |
 
 ### 6.1 Done in detail
@@ -279,6 +285,13 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Integration form: the LXC/VM ID field is now a dropdown of Proxmox guests (falls back to a number field with no Proxmox).
   - **Restart LXC** in mapped app headers when power is enabled (D25).
 
+- **Stage 10 (Bazarr + Lingarr):**
+  - Bazarr connector: `app_status` (health + throttled-provider notices), `providers`/`providers_reset`, `profiles`, `wanted` (+ running jobs with progress), `search_subtitle` (one language, validated), `search_all`, `subtitle_history`/`history_stats`, `tasks`/`task_run`, `logs`. Routes `/wanted`, `/subtitle-history`, `/subtitle-stats`, `/providers`, `/profiles`, `POST /providers/reset`, `/subtitles/search`, `/subtitles/search-all` (all audited as `subtitles.*`).
+  - Lingarr connector: `jobs`/`job_detail`/`job_action` (cancel/retry/resume/remove), `stats`, `media`, `languages`, `translate` (target checked against Lingarr's list), `tasks`/`task_run`, `log_stream`, `translation_for`, `activity`. Routes `/jobs`, `/jobs/{id}`, `POST /jobs/{id}/{action}`, `/translation-stats`, `/media`, `/languages`, `POST /translate` (audited as `translation.*`).
+  - **SSE relay (D26):** `GET /api/apps/{id}/logs/stream`: keepalive ping every 15 s, 30-minute cap, `event: end` / `event: app_error`. The browser never talks to Lingarr. Reuse for Recyclarr output in Stage 11.
+  - Timeline: the Translated step now uses Lingarr per title (done / translating with % / failed / pending) with **Translate…** (D27).
+  - Frontend: Bazarr tabs Status (providers, profiles) / Wanted / History (chart + table) / Tasks / Logs; Lingarr tabs Status / Translations (filters, details, actions; Cancel and Remove use plain confirm) / Library (Translate…) / Stats / Tasks / Logs (live, pause/resume, level filter). Activity feed shows `translated` events.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -316,7 +329,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **LXC/VM ID dropdown** in each integration's form (replaces the text field). Restart button in mapped app headers when power actions are enabled.
 - Document minimal permissions (already in README).
 
-**Stage 10: Bazarr + Lingarr**
+**Stage 10: Bazarr + Lingarr**: ✅ done (kept for reference)
 - **Bazarr:** status/health/system tasks, Wanted (movies/episodes) with Search / Search all, history, provider status, language profiles.
 - **Lingarr:** per verified API (§4). Status, translation jobs/queue (active, history, cancel/retry/resume/remove), statistics, trigger translation, schedule jobs, live logs (SSE). Unsupported features show "Not supported by Lingarr API" + Open Lingarr. Verify DTO field names against a live instance first.
 

@@ -15,6 +15,7 @@ export interface RecentItem { id: string | number | null; title: string; subtitl
 export interface ServerTask {
   id: string; name: string; category: string | null; description: string | null; state: string; progress: number | null;
   last: { status: string | null; started: string | null; ended: string | null; error?: string | null } | null; enabled?: boolean; interval_days?: number; runnable: boolean;
+  next_run?: string | null; next_run_in?: string | null;
 }
 export interface InfoStatus { sections: { title: string; rows: { label: string; value: string; tone: string | null }[] }[]; notices: { tone: string; text: string }[]; _partial?: string[] | null }
 export interface SeerrRequest {

@@ -48,7 +48,9 @@ export function TasksTab({ app }: { app: Integration }) {
                       : st === "completed" ? <Pill tone="ok"><CheckCircle2 className="size-3" />Completed {t.last?.ended ? timeAgo(t.last.ended) : ""}</Pill>
                       : st === "failed" ? <Pill tone="err"><XCircle className="size-3" />Failed {t.last?.ended ? timeAgo(t.last.ended) : ""}</Pill>
                       : t.interval_days ? <span>Every {t.interval_days} day{t.interval_days === 1 ? "" : "s"}</span>
+                      : t.next_run || t.next_run_in ? null
                       : <Pill><CircleDashed className="size-3" />{st ? st : "Not run yet"}</Pill>}
+                    {!running && (t.next_run_in || t.next_run) && <p className="mt-1 text-faint">Next run {t.next_run_in ? `in ${t.next_run_in}` : new Date(t.next_run!).toLocaleString()}</p>}
                     {t.last?.error && <p className="mt-1 truncate text-err" title={t.last.error}>{t.last.error}</p>}
                   </div>
                   {!ro && <Button size="sm" variant="secondary" disabled={running || !t.runnable || (run.isPending && run.variables?.id === t.id)} onClick={() => run.mutate(t)} aria-label={`Run ${t.name}`}><Play /> Run now</Button>}

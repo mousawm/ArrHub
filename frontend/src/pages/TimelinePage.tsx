@@ -2,10 +2,12 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChevronDown, CircleCheck, CircleDashed, CircleHelp, CircleX, ExternalLink, GitCommitHorizontal, ImageOff, LoaderCircle, RefreshCw, Search,
-  TriangleAlert, type LucideIcon } from "lucide-react";
+  TriangleAlert, Wand2, type LucideIcon } from "lucide-react";
 import { parseRef, useTimeline, type StepState, type TimelineStep } from "@/lib/crossapp";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
-import { appErr } from "@/lib/apps";
+import { appErr, isReadOnly } from "@/lib/apps";
+import type { TranslateTarget } from "@/lib/subtitles";
+import { TranslateDialog } from "@/components/TranslateDialog";
 import { AppIcon } from "@/components/AppIcon";
 import { EventIcon, EVENT_KINDS } from "@/components/ActivityFeed";
 import { EmptyState } from "@/components/States";
@@ -32,8 +34,11 @@ export function TimelinePage() {
   const ref = parseRef(params);
   const q = useTimeline(ref);
   const meta = useConnectorMap();
-  const accents = Object.fromEntries((useIntegrations().data ?? []).map((i) => [i.id, i.accent]));
+  const integrations = useIntegrations().data ?? [];
+  const accents = Object.fromEntries(integrations.map((i) => [i.id, i.accent]));
+  const readOnly = new Set(integrations.filter(isReadOnly).map((i) => i.id));
   const [showHistory, setShowHistory] = useState(false);
+  const [translate, setTranslate] = useState<{ step: TimelineStep; target: TranslateTarget } | null>(null);
 
   if (!ref) {
     return <EmptyState icon={GitCommitHorizontal} title="Pick a title to follow">
@@ -87,7 +92,9 @@ export function TimelinePage() {
       ) : (
         <Card className="p-5">
           <ol aria-label="Timeline steps" className="relative">
-            {t.steps.map((s, i) => <Step key={i} s={s} last={i === t.steps.length - 1} index={i} icon={s.app ? icon(s.app.type) : ""} accent={s.app ? accents[s.app.id] ?? "" : ""} />)}
+            {t.steps.map((s, i) => <Step key={i} s={s} last={i === t.steps.length - 1} index={i} icon={s.app ? icon(s.app.type) : ""} accent={s.app ? accents[s.app.id] ?? "" : ""}
+              onTranslate={s.translate && !readOnly.has(s.translate.integration_id) ? () => setTranslate({ step: s, target: {
+                integrationId: s.translate!.integration_id, mediaType: s.translate!.media_type, mediaId: s.translate!.media_id, title: s.translate!.title } }) : undefined} />)}
           </ol>
         </Card>
       )}
@@ -111,11 +118,12 @@ export function TimelinePage() {
           )}
         </Card>
       )}
+      <TranslateDialog target={translate?.target ?? null} done={translate?.step.translate?.done} onClose={() => setTranslate(null)} />
     </div>
   );
 }
 
-function Step({ s, last, index, icon, accent }: { s: TimelineStep; last: boolean; index: number; icon: string; accent: string }) {
+function Step({ s, last, index, icon, accent, onTranslate }: { s: TimelineStep; last: boolean; index: number; icon: string; accent: string; onTranslate?: () => void }) {
   const st = STATE[s.state];
   const Icon = st.icon;
   return (
@@ -132,6 +140,7 @@ function Step({ s, last, index, icon, accent }: { s: TimelineStep; last: boolean
         <p className="mt-0.5 font-medium">{s.title}</p>
         {s.detail && <p className="mt-0.5 break-words text-sm text-muted">{s.detail}</p>}
         {s.progress != null && s.state === "active" && <Bar value={s.progress} accent="#0ea5e9" label={`${s.title} progress`} className="mt-2 max-w-sm" />}
+        {onTranslate && <Button size="sm" className="mt-2" onClick={onTranslate}><Wand2 /> Translate…</Button>}
         {(s.app || s.href || s.external) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
             {s.app && <span className="inline-flex items-center gap-1.5 text-faint"><AppIcon icon={icon} accent={accent} size="xs" />{s.app.name}</span>}
