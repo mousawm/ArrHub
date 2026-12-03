@@ -156,6 +156,10 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D19 | **Media Timeline** is computed live (no ArrHub database of media). Matching order: TMDB → TVDB → IMDb → exact title + year. Steps only appear for configured, enabled apps; an app that's offline or errors shows an **Unknown** step plus a banner instead of failing the page. Download-client state is matched by the *arr's `downloadId` (torrent hash / nzo_id). Lingarr per-title status waits for Stage 10 | Done (Stage 8) · ✅ **Approved by owner** |
 | D20 | **Global search** runs in parallel across apps with a 6 s per-app budget and returns grouped results (max 8 per app); selecting a media result opens its Timeline, a download opens it in the client tab. Debounced 250 ms, ≥ 2 characters | Done (Stage 8) · ✅ **Approved by owner** |
 | D21 | **Activity feed** merges each app's recent history, cached 30 s server-side; max 8 events per app and 3 per download client, so a busy torrent client doesn't drown imports and plays | Done (Stage 8) · ✅ **Approved by owner** |
+| D22 | Proxmox power actions offered: **Start, Shutdown (graceful), Reboot** only. No hard Stop and never node power. All are **off by default** and enabled per Proxmox integration; also enforced server-side (403) and audited | ✅ **Approved by owner** (Stage 9) |
+| D23 | Power actions use a **plain confirmation dialog** (before/after state, no typing). This is an owner-approved exception to the brief's type-to-confirm rule for destructive actions | ✅ **Approved by owner** (Stage 9) |
+| D24 | ArrHub's own LXC (chosen in Settings): Shutdown/Reboot are **allowed with a strong warning** that ArrHub will go offline (and must then be started from Proxmox for Shutdown). Same plain confirm, no typing (owner confirmed after being asked) | ✅ **Approved by owner** (Stage 9) |
+| D25 | When power actions are enabled, apps mapped to an LXC get a **Restart LXC** button in their header; full controls live in the Proxmox "Containers & VMs" tab | ✅ **Approved by owner** (Stage 9) |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4) · ✅ **Approved by owner** |
 
 ---
@@ -300,7 +304,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 **Stage 9: Proxmox**
 - Node overview (CPU, RAM, load, uptime, storage pools).
 - All LXCs/VMs with CPU/RAM/disk/network and **RRD charts**.
-- Start / shutdown / reboot: **disabled by default**, enabled per integration, strong type-to-confirm. Recent tasks/backups.
+- Start / shutdown / reboot (no hard stop, no node power): **disabled by default**, enabled per integration, plain confirm (D22–D24). Recent tasks/backups.
 - **LXC/VM ID dropdown** in each integration's form (replaces the text field). Restart button in mapped app headers when power actions are enabled.
 - Document minimal permissions (already in README).
 
