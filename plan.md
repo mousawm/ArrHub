@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–10 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 11 – Recyclarr / TRaSH**.
+- Current status: **Stages 1–11 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 12 – Settings & alerting**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -135,6 +135,15 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **Bazarr:** Wanted `GET /api/episodes/wanted`, `/api/movies/wanted?start&length`. Search one language: `PATCH /api/movies/subtitles?radarrid&language&forced&hi` / `PATCH /api/episodes/subtitles?seriesid&episodeid&language&forced&hi` (queued as a Bazarr job). Search all: `PATCH /api/movies` or `/api/series` with form `action=search-wanted`. Job progress: `GET /api/system/jobs` (newer versions only; absent → no progress card). History action codes: 0 deleted, 1 downloaded, 2 manual, 3 upgraded, 4 uploaded, 5 synced, 6 translated, 7 extracted. `GET /api/history/stats?timeframe`. Providers `GET /api/providers`, reset throttled `POST /api/providers?action=reset`. Profiles `/api/system/languages/profiles` + `/api/system/languages`. Tasks `GET /api/system/tasks`, run `POST /api/system/tasks?taskid=`. Logs `GET /api/system/logs` (oldest first; ArrHub reverses). Health `/api/system/health`.
 - **Lingarr:** JSON is camelCase with string enums (`Pending`, `InProgress`, `Completed`, `Failed`, `Cancelled`, `Interrupted`). `GET /api/TranslationRequest/requests?orderBy=CreatedAt&ascending=true` returns **newest first** (quirk). `POST /api/TranslationRequest/{cancel|remove|retry|resume}` require a **full TranslationRequest body** (model validation) although Lingarr only uses `id`; ArrHub GETs the request first and posts it back. Start: `POST /api/Translate/bulk {mediaIds, targetLanguage, mediaType}` (Movie/Show/Season/Episode). Target languages: `GET /api/Setting/target_languages` returns a JSON *string* `[{name,code}]`. Schedule: `GET /api/Schedule/jobs`, `POST /api/Schedule/job/start {jobName}`. Media: `/api/Media/movies|shows` (radarrId/sonarrId). Stats `/api/Statistics`, `/api/Statistics/daily/{days}`. Logs: `GET /api/Logs/stream` is SSE with PascalCase entries (`LogLevelString`, `Message`, `Timestamp`, `Category`), 100 recent then new ones every 2 s. Episode titles are "Show - S01E01 - Title".
 
+**Stage 11: Recyclarr v9 (verified from the OpenAPI document in the v9.0.0 source, `src/Recyclarr.Server/Recyclarr.Server.json`):**
+- Recyclarr 9 is an **HTTP server** (Docker image port **7982**; management port 7983 serves anonymous `/livez`). Auth: `Authorization: Bearer <RECYCLARR_API_KEY>` (env var, **32+ characters**), 401 otherwise. No version endpoint and no instance-list endpoint (ADR-012), so ArrHub learns instance names from jobs/results. Connection check = `GET /api/v1/sync/schedule` (404 → "needs Recyclarr 9 or newer").
+- `GET /api/v1/sync/jobs?status&trigger` → `{jobs:[{id,status,trigger,createdAt}]}` oldest first, no preview flag; the last 50 terminal jobs are kept. `GET /sync/jobs/{id}` → status (PascalCase: Pending/Running/Succeeded/Partial/Failed/Interrupted/Skipped), trigger (Manual/Scheduled), `preview`, `instances`, `progress[{name,status}]`, `startedAt`, `finishedAt`, `scheduledFor`, `skippedBecause`. Poll at 1 s (Retry-After).
+- `POST /sync/jobs {service?, instances?, preview}` → 202 `{id,status,createdAt}`; 400 with `unknownInstances`/`availableInstances`; 409 when no instances are configured.
+- `GET /sync/jobs/{id}/results` (409 while active or when skipped) → `instances[]` with discriminator `service`, optional `failure` category (`serviceUnauthenticated` etc.), `planningOutcomes`, and `pipelines` `customFormats` / `qualityProfiles` / `qualitySizes` / `naming` / `mediaManagement`, each with `status` (succeeded/partial/failed/blocked), `outcomes`, `blockedBy`, `items[{action: create|update|unchanged, …planned values {current,desired,changed}}]` and `deletes`.
+- `GET /sync/schedule` → `{enabled,cron,timeZone,previousOccurrence,nextOccurrence}` (set in `settings.yml` → `server.schedule`, read-only via API). `GET /diagnostics` → `{diagnostics:[{id,code,severity,message,data}]}`.
+- `GET /config-templates` → `{items:[{id,service,profileName,profileTrashId,trashUrl}]}`; `GET /config-templates/{id}` → `application/yaml`.
+- `GET /instances/{name}/custom-formats`, `DELETE /instances/{name}/custom-formats/{id}` (204; 502 when Sonarr/Radarr fails). Config itself cannot be written through the API (by design).
+
 ---
 
 ## 5. Decisions log
@@ -166,6 +175,10 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D25 | When power actions are enabled, apps mapped to an LXC get a **Restart LXC** button in their header; full controls live in the Proxmox "Containers & VMs" tab | ✅ **Approved by owner** (Stage 9) |
 | D26 | Lingarr live logs: the **backend relays Lingarr's SSE log stream** to the browser (ArrHub's first streaming endpoint; same pattern reused for Recyclarr output in Stage 11). Keys stay server-side | ✅ **Approved by owner** (Stage 10) |
 | D27 | Lingarr translations can be started from a **Lingarr Media tab** and from the **Media Timeline's Translated step** ("Translate…"). Uses `POST /api/Translate/bulk`, so Lingarr finds the subtitle and source language itself | ✅ **Approved by owner** (Stage 10) |
+| D28 | **Recyclarr runs in its own LXC** (official v9+ image, which is now an HTTP server) and is added in Integrations like any other app (URL + API key, `Authorization: Bearer`). ArrHub only uses Recyclarr's API. This replaces the earlier plan of bundling the Recyclarr binary in the ArrHub image (owner first chose "bundle + import config", then re-decided once v9's API was found) | ✅ **Approved by owner** (Stage 11) |
+| D29 | **Sync = preview, then confirm.** "Sync now" first runs a preview job, shows what would change per instance (custom formats, scores, quality profiles, sizes, naming), and writes nothing until the owner confirms. Recyclarr's own scheduled runs need no confirmation. Preview alone is allowed on read-only integrations (it changes nothing) | ✅ **Approved by owner** (Stage 11) |
+| D30 | **Schedule is owned by Recyclarr** (`settings.yml` → `server.schedule`, default daily `0 0 * * *`, owner wanted daily by default). The API can't change it, so ArrHub shows the schedule, last/next run and alerts on failed or partial runs | ✅ **Approved by owner** (Stage 11) |
+| D31 | **Config stays in Recyclarr's config folder** (the API is read-only for config by design). The guided editor / YAML editor / config import are dropped; ArrHub shows Recyclarr's starter templates (generated from the TRaSH Guides) with Copy, plus config problems from `/diagnostics` | ✅ **Approved by owner** (Stage 11) |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4) · ✅ **Approved by owner** |
 
 ---
@@ -184,8 +197,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 8 | Media Timeline + deep links + global search + Home activity feed | ✅ (git log "Stage 8") |
 | 9 | Proxmox + LXC mapping (power actions) | ✅ (git log "Stage 9") |
 | 10 | Bazarr + Lingarr | ✅ (git log "Stage 10") |
-| 11 | Recyclarr / TRaSH | ⏭ next |
-| 12 | App-settings editing + alert rules + Apprise + settings export/import | |
+| 11 | Recyclarr / TRaSH | ✅ |
+| 12 | App-settings editing + alert rules + Apprise + settings export/import | ⏭ next |
 
 ### 6.1 Done in detail
 
@@ -292,6 +305,13 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Timeline: the Translated step now uses Lingarr per title (done / translating with % / failed / pending) with **Translate…** (D27).
   - Frontend: Bazarr tabs Status (providers, profiles) / Wanted / History (chart + table) / Tasks / Logs; Lingarr tabs Status / Translations (filters, details, actions; Cancel and Remove use plain confirm) / Library (Translate…) / Stats / Tasks / Logs (live, pause/resume, level filter). Activity feed shows `translated` events.
 
+- **Stage 11 (Recyclarr / TRaSH, D28–D31):**
+  - Connector `recyclarr` (nav "tools", no native web UI, port 7982, Bearer key): `jobs` (newest first, details fetched concurrently, terminal jobs memoized), `job`, `job_results` → normalized per instance and section with `changes[{action create|update|delete, name, details[{field, from, to}]}]`, outcomes, blocked steps and plain-language failures; `start_sync`, `schedule`, `diagnostics`, `instances` (learned), `templates` / `template`, `custom_formats` / `delete_custom_format`, `fetch_summary`, `app_status`, `activity` (`sync` events).
+  - Routes: `GET /api/apps/{id}/sync-jobs?limit`, `/sync-jobs/{job}`, `/sync-jobs/{job}/results`, `POST /sync {preview, service?, instances?, preview_job?, changes?}` (read-only only blocks real syncs; audited `trash.preview` / `trash.sync`, the sync linked to its preview and change count), `/schedule`, `/diagnostics`, `/instances`, `/templates`, `/templates/{id}`, `/custom-formats?instance`, `POST /custom-formats/delete` (audited `trash.custom_format_delete`).
+  - Alerts: the latest non-preview run that failed / was partly applied / was interrupted raises `trash-sync:{job}` (error or warning) linking to that run in History.
+  - Frontend: Tools → **TRaSH Profiles** opens the Recyclarr app (or a setup guide with a compose example and **Add Recyclarr**, which opens the form via `?add=recyclarr`). Tabs **Status** (scope All/Sonarr/Radarr + instance, Preview changes, Sync now → preview → confirm dialog listing every change with before → after, live progress per instance, result; schedule card in words; config problems), **History** (All/Syncs/Previews/Problems, expandable results, skipped runs explained; failed/partial instances open by default), **Templates** (per service, YAML with Copy/Download), **Custom formats** (per instance, delete requires typing the name). Home widget (last sync, next run, problems, Sync now), command palette "Sync TRaSH now", activity feed `sync` events.
+  - Fixes found in testing: `AnimatePresence mode="wait"` in `AppShell` remounted the current page whenever app statuses refreshed, wiping in-page state (it could reset any page); removed, keyed `motion.div` kept. Home widget cards navigated to the app on **any** inner click, so inner links/buttons (e.g. Sync now, Retry) were hijacked; the card now ignores clicks on links/buttons.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -333,11 +353,10 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **Bazarr:** status/health/system tasks, Wanted (movies/episodes) with Search / Search all, history, provider status, language profiles.
 - **Lingarr:** per verified API (§4). Status, translation jobs/queue (active, history, cancel/retry/resume/remove), statistics, trigger translation, schedule jobs, live logs (SSE). Unsupported features show "Not supported by Lingarr API" + Open Lingarr. Verify DTO field names against a live instance first.
 
-**Stage 11: Recyclarr / TRaSH**
-- Recyclarr binary in the image (version pinned via build ARG). Config `/config/recyclarr.yml`. Instance URLs and keys are **injected automatically** from Integrations (never stored in YAML by the user).
-- Preview (`recyclarr sync --preview`), Sync All, Sync per instance. Live output in a terminal panel via **SSE**, run history, next scheduled run.
-- Home widget: last sync, result, next run, Sync now. Failed runs become alerts.
-- Settings → TRaSH: YAML editor (CodeMirror/Monaco with validation), schedule, instance selection.
+**Stage 11: Recyclarr / TRaSH**: ✅ done (scope revised by D28–D31)
+- Recyclarr 9 in its own LXC, used through its API (not bundled). Config stays in Recyclarr's config folder; no YAML editor or config import (the API can't write config). Starter templates with Copy instead.
+- Preview, Sync all / per service / per instance, with preview → confirm. Live per-instance progress from job polling (Recyclarr has no output stream, so no SSE terminal), run history with full results, schedule and next run (owned by Recyclarr).
+- Home widget: last sync, result, next run, Sync now. Failed or partial runs become alerts. Custom formats per instance with delete.
 
 **Stage 12: Settings & alerting**
 - App-settings editing for Sonarr/Radarr: Media Management, Download Clients, Indexers, Root Folders, Naming (forms from API field schemas); Profiles & Custom Formats (quality profiles + custom format scores table).
@@ -357,6 +376,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Docker Hub rate limits (429) hit the sandbox build intermittently. Stage 4 image was built with the prebuilt-frontend fallback; the lockfile is unchanged since Stage 3, whose full build succeeded.
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
+- Recyclarr: DTO field names come from the v9.0.0 OpenAPI document; re-verify against a live instance. Instances only appear after their first job (no instance-list endpoint).
+- Recyclarr results: an instance with problems but no changes shows "No changes" in its header; the problem is visible once expanded (it opens by default). Consider a problem count in the header.
 
 ---
 

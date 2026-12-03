@@ -5,8 +5,8 @@ export interface NavSection { id: SectionId | "tools"; label: string; items: Nav
 
 /**
  * Build the sidebar purely from saved integrations + the connector catalog.
- * Disabled integrations and empty sections are omitted. TRaSH appears only when a
- * Sonarr or Radarr instance is configured and enabled.
+ * Disabled integrations and empty sections are omitted. TRaSH appears when Recyclarr (and then
+ * links to it) or a Sonarr/Radarr instance is configured and enabled (then it explains the setup).
  */
 export function buildNav(catalog: Catalog | undefined, integrations: Integration[] | undefined): NavSection[] {
   if (!catalog) return [];
@@ -17,14 +17,16 @@ export function buildNav(catalog: Catalog | undefined, integrations: Integration
       id: s.id,
       label: s.label,
       items: enabled
-        .filter((i) => meta[i.type].section === s.id)
+        .filter((i) => meta[i.type].section === s.id && meta[i.type].nav !== "tools")
         .map((i) => ({ id: i.id, name: i.name, type: i.type, icon: meta[i.type].icon, accent: i.accent, href: `/app/${i.id}`, state: i.status.state })),
     }))
     .filter((s) => s.items.length > 0);
 
   const tools: NonNullable<NavSection["tools"]> = [];
   if (enabled.some((i) => i.type === "jellyfin" || i.type === "plex")) tools.push({ id: "now-playing", label: "Now Playing", href: "/tools/now-playing" });
-  if (enabled.some((i) => i.type === "sonarr" || i.type === "radarr")) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
+  const recyclarr = enabled.find((i) => i.type === "recyclarr");
+  if (recyclarr) tools.push({ id: "trash", label: "TRaSH Profiles", href: `/app/${recyclarr.id}` });
+  else if (enabled.some((i) => i.type === "sonarr" || i.type === "radarr")) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
   tools.push({ id: "notifications", label: "Notifications", href: "/notifications" });
   sections.push({ id: "tools", label: "Tools", items: [], tools });
   return sections;

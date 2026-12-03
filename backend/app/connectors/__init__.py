@@ -10,6 +10,7 @@ from .prowlarr import ProwlarrConnector
 from .proxmox import ProxmoxConnector
 from .qbittorrent import QBittorrentConnector
 from .radarr import RadarrConnector
+from .recyclarr import RecyclarrConnector
 from .sabnzbd import SABnzbdConnector
 from .seerr import SeerrConnector
 from .sonarr import SonarrConnector
@@ -18,7 +19,7 @@ REGISTRY: dict[str, type[BaseConnector]] = {
     c.meta.type: c
     for c in (SonarrConnector, RadarrConnector, BazarrConnector, LingarrConnector,
               ProwlarrConnector, QBittorrentConnector, SABnzbdConnector,
-              SeerrConnector, JellyfinConnector, PlexConnector, ProxmoxConnector)
+              SeerrConnector, JellyfinConnector, PlexConnector, ProxmoxConnector, RecyclarrConnector)
 }
 
 SECTIONS = [

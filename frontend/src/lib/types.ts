@@ -32,6 +32,8 @@ export interface Capabilities {
   has_linked_apps: boolean;
   has_users: boolean;
   has_tasks: boolean;
+  has_templates: boolean;
+  has_custom_formats: boolean;
   home_widget: boolean;
 }
 
@@ -42,6 +44,10 @@ export interface ConnectorMeta {
   name: string;
   description: string;
   section: SectionId;
+  /** "tools": listed under Tools in the sidebar (Recyclarr → TRaSH Profiles), not in its section. */
+  nav?: "section" | "tools";
+  /** False for API-only apps: no "Open native UI" button. */
+  has_web_ui?: boolean;
   default_port: number;
   default_url_base: string;
   default_https: boolean;

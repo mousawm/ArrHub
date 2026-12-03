@@ -1,5 +1,7 @@
 import { Area, AreaChart, ResponsiveContainer, Tooltip as RTooltip, YAxis } from "recharts";
-import { AlertTriangle, ArrowDown, ArrowUp, Cpu, Gauge, MemoryStick, MonitorPlay, Pause, Wifi } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, CircleDashed, Cpu, Gauge, Loader2, MemoryStick, MonitorPlay, Pause, RefreshCw, Wifi, XCircle } from "lucide-react";
+import { Link } from "react-router-dom";
+import { isReadOnly } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import type { LayoutItem, WidgetData } from "@/lib/home";
 import { formatBytes, formatEta, formatNumber, formatSpeed, shortDate } from "@/lib/utils";
@@ -83,6 +85,33 @@ export function BazarrBody({ data, size }: BodyProps) {
         <Section title="Provider status">
           <ul className="divide-y divide-border">{s.throttled.map((p: { name: string; status: string; retry: string }) => <Row key={p.name} title={p.name} subtitle={p.status} right={p.retry ? `retry ${p.retry}` : undefined} />)}</ul>
         </Section>
+      )}
+    </>
+  );
+}
+
+const SYNC_LABEL: Record<string, [string, "ok" | "warn" | "err" | "muted"]> = {
+  succeeded: ["Succeeded", "ok"], partial: ["Partly applied", "warn"], failed: ["Failed", "err"], interrupted: ["Interrupted", "err"],
+};
+
+export function RecyclarrBody({ app, data }: BodyProps) {
+  const s = data.summary ?? {};
+  const last = s.last_sync as { status: string; trigger: string; finished: string | null; created: string | null; instances: string[] } | null;
+  const [label, tone] = last ? SYNC_LABEL[last.status] ?? [last.status, "muted"] : ["None yet", "muted"];
+  const Icon = tone === "ok" ? CheckCircle2 : tone === "warn" ? AlertTriangle : tone === "err" ? XCircle : CircleDashed;
+  return (
+    <>
+      <StatGrid cols={3}>
+        <Stat label="Last sync" value={<span className="inline-flex items-center gap-1.5"><Icon className={`size-4 ${tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : tone === "err" ? "text-err" : "text-faint"}`} aria-hidden />{label}</span>}
+          sub={last ? shortDate(last.finished ?? last.created) : undefined} />
+        <Stat label="Next run" value={s.schedule_enabled ? (s.next_run ? shortDate(s.next_run) : "–") : "Off"} sub={s.schedule_enabled ? undefined : "Schedule off in Recyclarr"} />
+        <Stat label="Config problems" value={formatNumber(s.problems ?? 0)} tone={s.problems ? "warn" : undefined} />
+      </StatGrid>
+      {s.active && <p className="mt-3 flex items-center gap-2 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" aria-hidden /> {s.active.preview ? "A preview" : "A sync"} is running</p>}
+      {!isReadOnly(app) && (
+        <Link to={`/app/${app.id}/status?sync=1`} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:bg-fg/[0.05]">
+          <RefreshCw className="size-3.5" aria-hidden /> Sync now (preview first)
+        </Link>
       )}
     </>
   );
@@ -292,6 +321,6 @@ export function ProxmoxBody({ app, data, size }: BodyProps) {
 }
 
 export const BODIES: Record<string, (p: BodyProps) => React.ReactNode> = {
-  sonarr: ArrBody, radarr: ArrBody, prowlarr: ProwlarrBody, bazarr: BazarrBody, lingarr: LingarrBody, seerr: SeerrBody,
+  sonarr: ArrBody, radarr: ArrBody, prowlarr: ProwlarrBody, bazarr: BazarrBody, lingarr: LingarrBody, recyclarr: RecyclarrBody, seerr: SeerrBody,
   jellyfin: MediaServerBody, plex: MediaServerBody, qbittorrent: DownloadBody, sabnzbd: DownloadBody, proxmox: ProxmoxBody,
 };

@@ -24,7 +24,12 @@ export function WidgetFrame({ app, meta, data, item, editing, onSize, onToggleHi
   const s = app.status;
   const bad = s.state === "error" || s.state === "offline";
   const Body = BODIES[app.type];
-  const open = () => { if (!editing) navigate(`/app/${app.id}`); };
+  // Clicks on a link or button inside the card (e.g. "Sync now", "Retry") go to that control,
+  // not to the app page.
+  const open = (e: React.SyntheticEvent) => {
+    const hit = (e.target as HTMLElement).closest("a,button,[role=button],input,select");
+    if (!editing && (!hit || hit === e.currentTarget)) navigate(`/app/${app.id}`);
+  };
   const lxc = data?.lxc;
 
   return (
@@ -33,7 +38,7 @@ export function WidgetFrame({ app, meta, data, item, editing, onSize, onToggleHi
       tabIndex={editing ? -1 : 0}
       aria-label={editing ? undefined : `Open ${app.name} (${s.state})`}
       onClick={open}
-      onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}
+      onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(e); }}
       className={cn("@container group relative flex h-full flex-col overflow-hidden p-5 transition-all duration-200",
         !editing && "cursor-pointer hover:-translate-y-0.5 hover:border-border-strong",
         editing && "ring-1 ring-dashed ring-border-strong", item.hidden && "opacity-50")}

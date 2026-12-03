@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 10 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, **Proxmox** (node and guest monitoring, charts, opt-in power actions), and **Bazarr / Lingarr** (wanted subtitles, history, providers, translation jobs, on-demand translation, live logs). Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 11 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, **Proxmox** (node and guest monitoring, charts, opt-in power actions), and **Bazarr / Lingarr** (wanted subtitles, history, providers, translation jobs, on-demand translation, live logs), and **TRaSH Guides sync through Recyclarr** (preview, then confirm; run history; schedule; failure alerts). Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -203,8 +203,34 @@ Every credential field in ArrHub has a **"Where do I find this?"** tooltip. In s
 | qBittorrent | 8080 | Username / password | Tools → Options → Web UI → Authentication |
 | SABnzbd | 8080 | API key | Config → General → Security → **API Key** (not the NZB key) |
 | Proxmox VE | 8006 | API token | See §5 |
+| Recyclarr 9+ | 7982 | API key | The `RECYCLARR_API_KEY` environment variable you set on the Recyclarr container (32+ characters). See [TRaSH Guides sync](#trash-guides-sync-recyclarr) |
 
 If an app runs under a sub-path (e.g. behind a reverse proxy at `/sonarr`), put that in **URL base**.
+
+### TRaSH Guides sync (Recyclarr)
+
+ArrHub applies TRaSH Guides through **Recyclarr 9 or newer**, which runs as a small server in **its own LXC** like your other apps. ArrHub only uses Recyclarr's API.
+
+```yaml
+services:
+  recyclarr:
+    image: ghcr.io/recyclarr/recyclarr:9
+    container_name: recyclarr
+    restart: unless-stopped
+    ports:
+      - "7982:7982"
+    environment:
+      - TZ=Asia/Amman
+      - RECYCLARR_API_KEY=<a random key, 32+ characters>   # e.g. openssl rand -hex 24
+    volumes:
+      - ./config:/config
+```
+
+1. Put your Recyclarr config in its `configs` folder, with each Sonarr/Radarr `base_url` and `api_key`. ArrHub's **Templates** tab offers Recyclarr's starter configs to copy. ArrHub can't edit the config: Recyclarr's API doesn't allow it.
+2. The automatic schedule is set in Recyclarr's `settings.yml` (`server.schedule`, a cron expression; daily is a good default). ArrHub shows it, the next run and the last result, and raises an alert when a run fails or is only partly applied.
+3. Add Recyclarr in **Settings → Integrations** with its LAN IP, port 7982 and the same key.
+
+**Sync now** always previews first and shows every change (custom formats, scores, quality profiles, sizes, naming) before anything is written.
 
 ## 5. Proxmox API token with minimal permissions
 
@@ -276,6 +302,7 @@ To restore, extract the archive into `/opt/arrhub` on a fresh install and run `d
 - The **backend is the only component that talks to your apps.** API keys and tokens are encrypted at rest (Fernet, key derived from `ARRHUB_SECRET_KEY`) and are **never sent to the browser**. The UI only learns whether a secret is set.
 - Secrets are never logged. Every write action is recorded in the **audit log** (Settings → Account & Security) with secrets redacted.
 - Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration. Destructive actions that delete data require typing to confirm; Proxmox power actions use a plain confirmation dialog with the before/after state (owner's choice), with an extra warning when the target is ArrHub's own container.
+- TRaSH sync: **Sync now** runs a preview and writes nothing until you confirm the listed changes. A read-only Recyclarr integration can still preview (it changes nothing) but can't sync. Deleting a custom format requires typing its name.
 - The container runs as a **non-root** user (`PUID`/`PGID`).
 
 ## 9. Development
@@ -321,7 +348,7 @@ cd frontend && npm test && npm run build
 | 8 | Media Timeline, deep links, global search, activity feed | ✅ |
 | 9 | Proxmox and LXC mapping | ✅ |
 | 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | ✅ |
-| 11 | Recyclarr / TRaSH sync | |
+| 11 | Recyclarr / TRaSH sync (preview → confirm, history, schedule, templates, custom formats, alerts) | ✅ |
 | 12 | App-settings editing, alert rules, Apprise, settings export/import | |
 
 ## License

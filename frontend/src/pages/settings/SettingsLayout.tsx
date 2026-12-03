@@ -9,7 +9,6 @@ import { AppearanceSettings } from "./Appearance";
 import { HomeSettings } from "./HomeSettings";
 
 const LATER: Record<string, { stage: number; text: string }> = {
-  trash: { stage: 11, text: "Recyclarr YAML editor, schedule, and which Sonarr/Radarr instances to sync." },
   notifications: { stage: 12, text: "Alert rules (disk, RAM, failing indexers, stuck imports) and Apprise targets." },
   backup: { stage: 12, text: "Export and import all ArrHub settings as an encrypted file." },
 };

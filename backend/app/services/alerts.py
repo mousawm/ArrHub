@@ -90,6 +90,14 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict) -> list[
                                      f"{s.get('missing_movies') or 0} movies, {s.get('missing_episodes') or 0} episodes", f"{link}/wanted", r.id))
             if s.get("providers_throttled"):
                 out.append(Candidate(f"subsprov:{r.id}", "warning", "subtitles", f"{r.name}: {_n(s['providers_throttled'], 'subtitle provider')} throttled", "", link, r.id))
+        if r.type == "recyclarr":
+            last = s.get("last_sync") or {}
+            if last.get("status") in ("failed", "partial", "interrupted"):
+                what = {"failed": "failed", "partial": "was only partly applied", "interrupted": "was interrupted"}[last["status"]]
+                who = "Scheduled" if last.get("trigger") == "scheduled" else "Manual"
+                out.append(Candidate(f"trash-sync:{r.id}", "error" if last["status"] == "failed" else "warning", "trash",
+                                     f"TRaSH sync {what}", f"{who} run · {', '.join(last.get('instances') or []) or 'all instances'}",
+                                     f"{link}/history?id={last.get('id')}", r.id))
         if r.type == "seerr" and s.get("pending"):
             out.append(Candidate(f"requests:{r.id}", "info", "requests", f"{_n(s['pending'], 'request')} awaiting approval", "", f"{link}/requests", r.id))
         if r.type == "qbittorrent" and s.get("errored"):

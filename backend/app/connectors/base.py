@@ -67,6 +67,8 @@ class Capabilities(BaseModel):
     has_linked_apps: bool = False
     has_users: bool = False
     has_tasks: bool = False
+    has_templates: bool = False
+    has_custom_formats: bool = False
     home_widget: bool = True
 
 
@@ -83,6 +85,8 @@ class ConnectorMeta(BaseModel):
     name: str
     description: str
     section: Section
+    nav: Literal["section", "tools"] = "section"  # "tools": shown under Tools in the sidebar, not in its section
+    has_web_ui: bool = True  # False: no 'Open native UI' button (API-only apps)
     default_port: int
     default_url_base: str = ""
     default_https: bool = False

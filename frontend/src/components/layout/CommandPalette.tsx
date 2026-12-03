@@ -12,7 +12,6 @@ import { useTheme } from "@/lib/theme";
 export const SETTINGS_SECTIONS = [
   { id: "integrations", label: "Integrations" },
   { id: "home", label: "Home" },
-  { id: "trash", label: "TRaSH / Recyclarr" },
   { id: "notifications", label: "Notifications" },
   { id: "appearance", label: "Appearance" },
   { id: "account", label: "Account & Security" },
@@ -78,6 +77,9 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
             </Command.Group>
             <Command.Group heading="Actions" className={groupCls}>
               <Row value="Add integration" onSelect={() => run(() => navigate("/settings/integrations?add=1"))}><Plus /> Add integration</Row>
+              {tools.filter((t) => t.id === "trash" && t.href.startsWith("/app/")).map((t) => (
+                <Row key="sync-trash" value="Sync TRaSH Recyclarr sync now" onSelect={() => run(() => navigate(`${t.href}/status?sync=1`))}><RefreshCw /> Sync TRaSH now (preview first)</Row>
+              ))}
               <Row value="Refresh all data" onSelect={() => run(onRefresh)}><RefreshCw /> Refresh all data</Row>
               <Row value="Toggle theme dark light" onSelect={() => run(toggle)}>{theme === "dark" ? <Sun /> : <Moon />} Switch to {theme === "dark" ? "light" : "dark"} theme</Row>
               <Row value="Log out sign out" onSelect={() => run(onLogout)}><LogOut /> Log out</Row>

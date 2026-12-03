@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { CommandPalette } from "./CommandPalette";
@@ -59,11 +59,11 @@ export function AppShell({ username }: { username: string }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar username={username} onOpenPalette={() => setPaletteOpen(true)} onRefresh={refresh} onLogout={logout} onOpenMenu={() => setMobileOpen(true)} alertCount={alertCount} />
         <main id="main" className="flex-1 px-4 py-6 md:px-8 md:py-8">
-          <AnimatePresence mode="wait" initial={false}>
+            {/* Keyed per page so a new page fades in. No AnimatePresence: its "wait" mode remounted the
+                current page when unrelated data (app statuses) refreshed, wiping in-progress state. */}
             <motion.div key={location.pathname.split("/").slice(0, 3).join("/")} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} className="mx-auto max-w-7xl">
               <Outlet />
             </motion.div>
-          </AnimatePresence>
         </main>
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} sections={sections} onRefresh={refresh} onLogout={logout} />

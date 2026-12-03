@@ -664,3 +664,91 @@ async def logs_stream(iid: int, request: Request, db: Session = Depends(get_db))
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---- Recyclarr / TRaSH (Stage 11, D28–D31) ---------------------------------------------
+class SyncIn(BaseModel):
+    preview: bool = True
+    service: Literal["sonarr", "radarr"] | None = None
+    instances: list[str] | None = Field(default=None, max_length=20)
+    preview_job: str | None = None  # the preview this sync was confirmed from (audit only)
+    changes: int | None = None
+
+
+class CustomFormatDeleteIn(BaseModel):
+    instance: str = Field(min_length=1, max_length=80)
+    id: int
+    name: str = Field(default="", max_length=200)
+
+
+@router.get("/{iid}/sync-jobs")
+async def recyclarr_jobs(iid: int, limit: int = Query(50, ge=1, le=60), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "jobs", limit)
+
+
+@router.get("/{iid}/sync-jobs/{job_id}")
+async def recyclarr_job(iid: int, job_id: str, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "job", job_id)
+
+
+@router.get("/{iid}/sync-jobs/{job_id}/results")
+async def recyclarr_results(iid: int, job_id: str, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "job_results", job_id)
+
+
+@router.post("/{iid}/sync")
+async def recyclarr_sync(iid: int, body: SyncIn, request: Request, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    """Preview (writes nothing to Sonarr/Radarr, allowed on read-only integrations) or real sync (D29)."""
+    row = _row(db, iid)
+    if not body.preview:
+        _writable(row)
+    res = await _call(row, "start_sync", body.preview, body.service, body.instances)
+    scope = ", ".join(body.instances or []) or body.service or "all instances"
+    audit(db, request, user, "trash.preview" if body.preview else "trash.sync", row.name,
+          {"scope": scope, "job": res.get("id"), "preview_job": body.preview_job, "changes": body.changes})
+    if not body.preview:
+        _after_write(row)
+        from ..services.crossapp import clear_activity_cache
+        clear_activity_cache()
+    return res
+
+
+@router.get("/{iid}/schedule")
+async def recyclarr_schedule(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "schedule")
+
+
+@router.get("/{iid}/diagnostics")
+async def recyclarr_diagnostics(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "diagnostics")
+
+
+@router.get("/{iid}/instances")
+async def recyclarr_instances(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "instances")
+
+
+@router.get("/{iid}/templates")
+async def recyclarr_templates(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "templates")
+
+
+@router.get("/{iid}/templates/{template_id}")
+async def recyclarr_template(iid: int, template_id: str, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "template", template_id)
+
+
+@router.get("/{iid}/custom-formats")
+async def recyclarr_custom_formats(iid: int, instance: str = Query(..., max_length=80), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "custom_formats", instance)
+
+
+@router.post("/{iid}/custom-formats/delete")
+async def recyclarr_cf_delete(iid: int, body: CustomFormatDeleteIn, request: Request, db: Session = Depends(get_db),
+                              user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "delete_custom_format", body.instance, body.id)
+    audit(db, request, user, "trash.custom_format_delete", row.name, {"instance": body.instance, "id": body.id, "name": body.name})
+    return {"ok": True}

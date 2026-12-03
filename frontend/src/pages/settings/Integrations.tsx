@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -34,6 +34,14 @@ export function IntegrationsSettings() {
   const editing = integrations?.find((i) => String(i.id) === editId);
   const showCatalog = params.get("add") === "1" || !integrations?.length;
   const names = (integrations ?? []).map((i) => i.name);
+  // ?add=<type> (e.g. from the TRaSH setup page) opens that app's form directly.
+  const addType = params.get("add");
+  useEffect(() => {
+    if (addType && addType !== "1" && metaMap[addType]) {
+      setAdding(metaMap[addType]);
+      setParams((p) => { p.delete("add"); return p; }, { replace: true });
+    }
+  }, [addType, metaMap, setParams]);
 
   const reorder = useMutation({
     mutationFn: (ids: number[]) => api("/api/integrations/reorder", { method: "POST", json: { ids } }),

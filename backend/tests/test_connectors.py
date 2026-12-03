@@ -23,7 +23,7 @@ def cfg(port, **kw):
 def test_registry_metadata_complete():
     types = {m.type for m in catalog()}
     assert types == {"sonarr", "radarr", "bazarr", "lingarr", "prowlarr", "qbittorrent", "sabnzbd",
-                     "seerr", "jellyfin", "plex", "proxmox"}
+                     "seerr", "jellyfin", "plex", "proxmox", "recyclarr"}
     for m in catalog():
         assert m.default_port > 0 and m.accent.startswith("#") and m.section
         for f in m.fields:
