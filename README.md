@@ -6,7 +6,7 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 7 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page. Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: Stage 9 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, and **Proxmox** (node and guest monitoring, charts, opt-in power actions). Later stages are listed in the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
@@ -33,7 +33,7 @@ All configuration happens in the web UI (**Settings**). There are no config file
   - Start from a stuck queue item (**Import manually**) or browse folders as Sonarr/Radarr see them. Download folders and root folders are offered as shortcuts.
   - Each file shows why it was rejected. Match it to a series and episodes (or a movie), quality and languages, singly or in bulk, then choose Auto, Move or Copy.
   - ArrHub only submits files that came from a recent scan.
-- **LXC mapping:** if the integration has a Proxmox LXC ID, the tab header shows that container's live CPU and RAM.
+- **LXC mapping:** pick the app's Proxmox container from a dropdown in its integration settings. The tab header then shows that container's live CPU and RAM, plus a **Restart LXC** button if power actions are enabled for Proxmox.
 
 ### qBittorrent & SABnzbd tabs
 - **Live view:** a speed chart, client limits, and status filters with counts (downloading, seeding, stalled, paused, errored…), plus category filter, search, and a sortable table that stays fast with thousands of torrents.
@@ -65,6 +65,17 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Libraries:** item and episode counts, folders, and recently added. **Scan** a library (or all of them) or refresh its metadata.
 - **Tasks:** run Jellyfin scheduled tasks (with live progress and the last result) or Plex maintenance tasks on demand.
 - **Status:** versions, available updates, Plex remote access and Plex Pass, plus Jellyfin log files with a filter.
+
+### Media Timeline, search & activity
+- **Media Timeline:** follow one movie or episode across the whole stack: requested (Seerr) → added → grabbed (indexer) → downloading (qBittorrent/SABnzbd) → imported → subtitles (Bazarr) → translated (Lingarr) → available (Jellyfin/Plex). Each step has an icon and a text label, and links into ArrHub or the app. If an app is offline, the step shows as unknown with a banner instead of breaking the page.
+- **Global search:** the command palette (`Ctrl K`) searches titles across every configured app, grouped by app.
+- **Recent activity** on Home: grabs, imports, subtitles, approved requests, playback starts and LXC power events, newest first.
+
+### Proxmox
+- **Status:** node CPU, memory, root disk, uptime and load, storage pools (inactive and shared pools flagged), and CPU / memory / network charts for the last hour, day, week or month.
+- **Containers & VMs:** every LXC and VM with status, CPU, RAM, disk and the ArrHub apps mapped to it. Filter, search, and expand any guest to see its own charts. Tell ArrHub which container it runs in, so it can warn you before an action takes ArrHub itself offline.
+- **Power actions (off by default):** Start, Shutdown (graceful) and Reboot only. No hard stop and no node power. Turn on *Allow LXC/VM power actions* in the Proxmox integration first; the server refuses power calls until you do. Each action asks for confirmation, shows the before/after state and the affected apps, follows the Proxmox task to completion, and is recorded in the audit log.
+- **Tasks:** recent Proxmox tasks, filterable by power, backups, or problems.
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
@@ -205,7 +216,7 @@ The last command prints the token **secret once**. In ArrHub, enter:
 - **Token secret:** the UUID it printed
 - **Node name:** optional (e.g. `pve`)
 
-**Power actions** (start/shutdown/reboot LXCs) are off by default. To allow them, create a small role and assign it, then turn on *Allow LXC/VM power actions* for the integration in ArrHub:
+**Power actions** (start, shutdown, reboot) are off by default. To allow them, create a small role and assign it, then turn on *Allow LXC/VM power actions* for the integration in ArrHub. Without this privilege ArrHub shows a clear "token lacks VM.PowerMgmt" error instead of failing silently:
 ```bash
 pveum role add ArrHubPower --privs "VM.PowerMgmt"
 ```
@@ -255,7 +266,7 @@ To restore, extract the archive into `/opt/arrhub` on a fresh install and run `d
 - Sessions use an **httpOnly, SameSite=Strict** cookie. Mutating API calls also require an `X-Requested-With` header, so another site can't forge them.
 - The **backend is the only component that talks to your apps.** API keys and tokens are encrypted at rest (Fernet, key derived from `ARRHUB_SECRET_KEY`) and are **never sent to the browser**. The UI only learns whether a secret is set.
 - Secrets are never logged. Every write action is recorded in the **audit log** (Settings → Account & Security) with secrets redacted.
-- Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration, and every destructive action requires typing the item's name to confirm.
+- Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration. Destructive actions that delete data require typing to confirm; Proxmox power actions use a plain confirmation dialog with the before/after state (owner's choice), with an extra warning when the target is ArrHub's own container.
 - The container runs as a **non-root** user (`PUID`/`PGID`).
 
 ## 9. Development
@@ -299,7 +310,7 @@ cd frontend && npm test && npm run build
 | 6 | Prowlarr | ✅ |
 | 7 | Seerr, Jellyfin, Plex | ✅ |
 | 8 | Media Timeline, deep links, global search, activity feed | ✅ |
-| 9 | Proxmox and LXC mapping | |
+| 9 | Proxmox and LXC mapping | ✅ |
 | 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | |
 | 11 | Recyclarr / TRaSH sync | |
 | 12 | App-settings editing, alert rules, Apprise, settings export/import | |

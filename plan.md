@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–8 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 9 – Proxmox + LXC mapping (power actions)**.
+- Current status: **Stages 1–9 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 10 – Bazarr + Lingarr**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -122,7 +122,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | Plex | `X-Plex-Token` + `Accept: application/json` | `GET /` → `MediaContainer.version` | `/status/sessions` (Session.id, TranscodeSession video/audio decision + codecs, `transcodeHwRequested/Encoding`, `throttled`, Session bandwidth + location lan/wan, Player.state), terminate = **GET** `/status/sessions/terminate?sessionId&reason` (Plex Pass; off by default), `/library/sections` + `/all?X-Plex-Container-Size=0` → `totalSize` (`type=4` for episodes), `/library/sections/{key}/recentlyAdded`, refresh = **GET** `/library/sections/{key\|all}/refresh[?force=1]`, `/butler` + `POST /butler/{name}`, `/myplex/account` (`mappingState`: remote access), `/updater/status`, thumbs via `/photo/:/transcode`. |
 | qBittorrent (Web API v2) | form login `POST /api/v2/auth/login` → `Ok.` / `Fails.` (cookie SID); username optional (subnet bypass) | `/api/v2/app/version`, `/app/webapiVersion` | `/transfer/info` (`dl_rate_limit`, `up_rate_limit`), `/torrents/info`, `/torrents/categories`, `/transfer/speedLimitsMode`, `POST /transfer/toggleSpeedLimitsMode`. Writes are form-encoded `hashes=h1\|h2` (or `all`): `/torrents/{stop,start}` on **Web API ≥ 2.11 (qBittorrent 5)**, `/torrents/{pause,resume}` before; `/torrents/recheck`, `/torrents/reannounce`, `/torrents/delete` (`deleteFiles=true\|false`). v5 states `stoppedDL/UP` replace `pausedDL/UP`. |
 | SABnzbd | `apikey` query param | `mode=version` + `mode=queue` (validates key) | Errors come back as `{status:false,error}`. Numbers are strings (`kbpersec`, `mb`, `mbleft`, `percentage`, `speedlimit` in %, `speedlimit_abs` bytes). **Everything is GET, including writes**, so ArrHub never retries SAB writes. Ops: `queue&name=pause\|resume\|delete&value=id1,id2&del_files=0\|1`, `pause`/`resume` (global), `config&name=speedlimit&value=<pct>`, `history&limit=`, `history&name=delete`, `retry&value=<nzo_id>`, `get_cats`. |
-| Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`, `/cluster/tasks` (activity: `vzstart`/`qmstart`/`vzshutdown`/`vzstop`/`vzreboot`/`vzdump`, `status` OK or error text). Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. |
+| Proxmox VE | `Authorization: PVEAPIToken=user@realm!tokenid=secret` | `/api2/json/version`, `/nodes` | Port 8006, HTTPS, self-signed (Verify TLS defaults off). `/nodes/{n}/status`, `/nodes/{n}/storage`, `/cluster/resources?type=vm`, `/cluster/tasks` (activity: `vzstart`/`qmstart`/`vzshutdown`/`vzstop`/`vzreboot`/`vzdump`, `status` OK or error text). Minimal role **PVEAuditor**; power needs **VM.PowerMgmt**. Stage 9: `/nodes/{n}/rrddata?timeframe=hour|day|week|month&cf=AVERAGE` (`cpu` is a 0–1 fraction, `memused`/`memtotal`, `netin`/`netout` bytes/s, `loadavg`, `iowait`); guest RRD `/nodes/{n}/{lxc|qemu}/{vmid}/rrddata`; power `POST /nodes/{n}/{lxc|qemu}/{vmid}/status/{start|shutdown|reboot}` returns a UPID (`UPID:node:pid:pstart:starttime:type:id:user:`), polled with `GET /nodes/{n}/tasks/{upid}/status` (`status` running/stopped, `exitstatus` `OK` or error). Power is sent to the guest's own node (from `/cluster/resources`), never retried; a 403 means the token lacks VM.PowerMgmt. |
 
 **Stage 8 cross-app endpoints** (all via each app's API):
 - Sonarr/Radarr: `GET /api/v3/history?page&pageSize&sortKey=date&sortDirection=descending&includeSeries&includeEpisode|includeMovie` (records: `eventType` grabbed / downloadFolderImported / downloadFailed / *FileDeleted / downloadIgnored, `downloadId`, `data.indexer`, `data.downloadClientName`, `data.importedPath`); per item `GET /history/series?seriesId&includeEpisode` or `/history/movie?movieId` (plain array).
@@ -176,8 +176,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 6 | Prowlarr | ✅ (git log "Stage 6") |
 | 7 | Seerr + Jellyfin + Plex | ✅ (git log "Stage 7") |
 | 8 | Media Timeline + deep links + global search + Home activity feed | ✅ (git log "Stage 8") |
-| 9 | Proxmox + LXC mapping (power actions) | ⏭ next |
-| 10 | Bazarr + Lingarr | |
+| 9 | Proxmox + LXC mapping (power actions) | ✅ (git log "Stage 9") |
+| 10 | Bazarr + Lingarr | ⏭ next |
 | 11 | Recyclarr / TRaSH | |
 | 12 | App-settings editing + alert rules + Apprise + settings export/import | |
 
@@ -195,7 +195,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Home: summary strip (health, download speed, now playing, pending requests, lowest free storage), per-type widgets (S/M/L, container-responsive), customize mode (drag, resize, hide, reset + undo), Issues section, auto-refresh (configurable) + manual refresh.
 - Alerts engine: connection, health, blocked imports, disk, failing indexers, missing subtitles, throttled providers, pending requests, errored torrents, Proxmox RAM/storage/guest RAM, dependency alerts ("X can't search: Prowlarr offline", "X can't download: no download client reachable"). Persistent with ack/snooze/history (14 days). Bell shows active warning+error count.
 - Notifications page with filters. Settings → Home. Poster image proxy (allow-listed paths only).
-- LXC mapping in widgets via `proxmox_vmid` (text field for now; picker in Stage 9).
+- LXC mapping in widgets via `proxmox_vmid` (dropdown since Stage 9).
 
 **Stage 3**
 - Generic app API (§2.2).
@@ -271,6 +271,14 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Connector ops: `find_by_ids`, `history_events`, `queue_for`, `activity`, `search` (Sonarr/Radarr via `TimelineMixin`); Seerr `media_detail`/`search`/`activity`; Jellyfin/Plex `find`/`search`/`activity`; qBittorrent/SABnzbd `find_download`/`search`/`activity`; Bazarr `subtitles_for`/`activity`; Proxmox `activity` (`/cluster/tasks`).
   - Frontend: `/timeline` page (vertical stepper, state icon + text label per step, progress bars, ArrHub/app links, full history, partial-data banner), links from the library drawer, Seerr request cards and activity rows; async grouped media search in the command palette; Home "Recent activity" card next to Issues.
 
+- **Stage 9 (Proxmox):**
+  - Connector ops: `app_status` (node, PVE version, kernel, CPU model/threads, load, uptime, memory/swap/root disk, storage pools), `guests`, `node_rrd`/`guest_rrd`, `tasks`, `guest_power`, `task_status`. Capabilities `has_power_actions` + `has_tasks`.
+  - Routes: `GET /api/apps/{id}/guests` (adds mapped ArrHub apps and `is_arrhub`), `/rrd?timeframe`, `/guests/{vmid}/rrd`, `/power-task?upid`, `POST /guests/{vmid}/power {action}`. Power is 403 unless the integration's `allow_power_actions` is on (and never on a read-only integration); every call is audited as `power.{action}`.
+  - ArrHub's own container: a global setting `system:arrhub_guest` (`GET/PUT /api/settings/arrhub-guest`), chosen in the Containers & VMs tab; cleared when that Proxmox integration is deleted. Drives the D24 warning.
+  - Frontend tabs: **Status** (node card, CPU/memory/network charts with Hour/Day/Week/Month, storage), **Containers & VMs** (filters, search, mapped-app links, CPU/RAM/disk, expandable per-guest charts, Start/Shutdown/Reboot with plain confirm, before/after state and affected apps, task followed to completion in a toast), **Tasks** (All/Power/Backups/Problems).
+  - Integration form: the LXC/VM ID field is now a dropdown of Proxmox guests (falls back to a number field with no Proxmox).
+  - **Restart LXC** in mapped app headers when power is enabled (D25).
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -301,7 +309,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **Global search** across configured apps with grouped results, in the command palette.
 - **Home activity feed:** merged, time-ordered events (grabbed, imported, subtitle downloaded, request approved, started playing, LXC restarted).
 
-**Stage 9: Proxmox**
+**Stage 9: Proxmox**: ✅ done (kept for reference)
 - Node overview (CPU, RAM, load, uptime, storage pools).
 - All LXCs/VMs with CPU/RAM/disk/network and **RRD charts**.
 - Start / shutdown / reboot (no hard stop, no node power): **disabled by default**, enabled per integration, plain confirm (D22–D24). Recent tasks/backups.
@@ -329,12 +337,11 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 ---
 
 ## 7. Open items / follow-ups
-- D1–D4 and D13–D21 approved by the owner (D13, D14, D16, D17, D19, D20, D21 confirmed after Stage 8: keep current behavior).
+- D1–D4 and D13–D25 approved by the owner (D13, D14, D16, D17, D19, D20, D21 confirmed after Stage 8: keep current behavior).
 - Add **Alembic migrations** before the first schema change to an existing table.
 - Queue "time left" shows `0m` for completed items. Consider "–".
 - Manual Import: no interactive "reprocess" of a single file and no episode auto-suggest by filename when Sonarr can't parse it. Revisit if needed.
 - Docker Hub rate limits (429) hit the sandbox build intermittently. Stage 4 image was built with the prebuilt-frontend fallback; the lockfile is unchanged since Stage 3, whose full build succeeded.
-- Integration form "Proxmox LXC/VM ID" is a free text field until Stage 9.
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
 

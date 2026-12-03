@@ -31,6 +31,10 @@ import { ServerLogsTab } from "./apps/media/ServerLogsTab";
 import { RequestsTab } from "./apps/seerr/RequestsTab";
 import { UsersTab } from "./apps/seerr/UsersTab";
 import { SeerrRecentTab } from "./apps/seerr/RecentTab";
+import { NodeTab } from "./apps/proxmox/NodeTab";
+import { GuestsTab } from "./apps/proxmox/GuestsTab";
+import { PveTasksTab } from "./apps/proxmox/TasksTab";
+import { RestartLxcButton } from "./apps/proxmox/RestartLxcButton";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
@@ -45,10 +49,10 @@ const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
   { cap: "has_stats", path: "stats", label: "Stats" },
   { cap: "has_linked_apps", path: "apps", label: "Apps" },
   { cap: "has_users", path: "users", label: "Users" },
+  { cap: "has_power_actions", path: "guests", label: "Containers & VMs" },
   { cap: "has_tasks", path: "tasks", label: "Tasks" },
   { cap: "has_subtitles", path: "wanted", label: "Wanted" },
   { cap: "has_translations", path: "jobs", label: "Jobs" },
-  { cap: "has_power_actions", path: "guests", label: "Containers & VMs" },
   { cap: "has_settings", path: "settings", label: "Settings" },
   { cap: "has_logs", path: "logs", label: "Logs" },
 ];
@@ -70,6 +74,7 @@ const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | und
   plex: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab },
   prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, logs: ArrLogsTab },
   sabnzbd: { queue: DownloadsTab, history: HistoryTab },
+  proxmox: { status: NodeTab, guests: GuestsTab, tasks: PveTasksTab },
 };
 const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu, prowlarr: ArrActionsMenu };
 
@@ -93,7 +98,7 @@ export function AppTabPage() {
   const tabs = tabsFor(meta?.capabilities);
   return (
     <div className="space-y-6">
-      <Header app={app} icon={meta?.icon ?? ""} typeName={meta?.name ?? app.type} />
+      <Header app={app} icon={meta?.icon ?? ""} typeName={meta?.name ?? app.type} all={data ?? []} />
       <RouteTabs layoutId={`tabs-${app.id}`} tabs={tabs.map((t) => ({ to: `/app/${app.id}/${t.path}`, label: t.label }))} />
       <Routes>
         <Route index element={<Navigate to={`/app/${app.id}/status`} replace />} />
@@ -116,7 +121,7 @@ export function AppTabPage() {
   );
 }
 
-function Header({ app, icon, typeName }: { app: Integration; icon: string; typeName: string }) {
+function Header({ app, icon, typeName, all }: { app: Integration; icon: string; typeName: string; all: Integration[] }) {
   const recheck = useRecheck();
   const home = useHome(30);
   const lxc = home.data?.widgets[String(app.id)]?.lxc;
@@ -150,6 +155,7 @@ function Header({ app, icon, typeName }: { app: Integration; icon: string; typeN
           <RefreshCw className={cn(recheck.isPending && "animate-spin")} /> Re-check
         </Button>
         <Button variant="ghost" size="sm" asChild><Link to={`/settings/integrations?edit=${app.id}`}><Settings2 /> Edit</Link></Button>
+        {lxc?.proxmox_id != null && <RestartLxcButton app={app} lxc={lxc} proxmox={all.find((i) => i.id === lxc.proxmox_id)} />}
         {Actions && healthy && !isReadOnly(app) && <Actions app={app} />}
         <Button variant="secondary" size="sm" asChild><a href={app.native_url} target="_blank" rel="noreferrer"><ExternalLink /> Open native UI</a></Button>
       </div>

@@ -44,10 +44,10 @@ def _aware(dt: datetime) -> datetime:
 def lxc_for(vmid: str | None) -> dict | None:
     if not vmid:
         return None
-    for s in poller.summaries.values():
+    for iid, s in poller.summaries.items():
         g = (s.get("guests") or {}).get(str(vmid)) if isinstance(s, dict) else None
         if g:
-            return {k: g.get(k) for k in ("vmid", "name", "type", "status", "cpu", "mem", "maxmem", "mem_pct")}
+            return {k: g.get(k) for k in ("vmid", "name", "type", "status", "cpu", "mem", "maxmem", "mem_pct")} | {"proxmox_id": iid}
     return None
 
 

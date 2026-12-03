@@ -3,12 +3,13 @@ import { useState, type ReactNode } from "react";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function Stat({ label, value, tone, hint }: { label: string; value: ReactNode; tone?: "ok" | "warn" | "err" | "muted"; hint?: string }) {
+export function Stat({ label, value, tone, hint, sub }: { label: string; value: ReactNode; tone?: "ok" | "warn" | "err" | "muted"; hint?: string; sub?: string }) {
   return (
     <div className="min-w-0" title={hint}>
       <dt className="truncate text-[11px] font-medium text-faint">{label}</dt>
       <dd className={cn("mt-0.5 truncate text-lg font-semibold tracking-tight tabular",
         tone === "ok" && "text-ok", tone === "warn" && "text-warn", tone === "err" && "text-err", tone === "muted" && "text-muted")}>{value ?? "–"}</dd>
+      {sub && <dd className="truncate text-xs text-faint">{sub}</dd>}
     </div>
   );
 }

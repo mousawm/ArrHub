@@ -256,5 +256,8 @@ def delete_integration(iid: int, request: Request, db: Session = Depends(get_db)
     db.delete(row)
     db.commit()
     poller.forget(iid)
+    from ..services.settings import arrhub_guest, set_arrhub_guest
+    if (arrhub_guest(db) or {}).get("integration_id") == iid:
+        set_arrhub_guest(db, None)
     audit(db, request, user, "integration.delete", label)
     return {"ok": True}

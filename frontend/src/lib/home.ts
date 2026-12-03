@@ -20,7 +20,7 @@ export interface HomeStrip {
   storage?: { label: string; app: string; integration_id: number; free: number; total: number; pct_free: number; low: boolean; pools: number };
 }
 
-export interface LxcInfo { vmid: number; name: string; type: string; status: string; cpu: number; mem: number; maxmem: number; mem_pct: number | null }
+export interface LxcInfo { vmid: number; name: string; type: string; status: string; cpu: number; mem: number; maxmem: number; mem_pct: number | null; proxmox_id?: number }
 
 // Summaries are app-specific; widgets narrow them by type.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

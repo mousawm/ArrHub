@@ -15,6 +15,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { Combobox } from "@/components/ui/combobox";
+import { useHome } from "@/lib/home";
 
 interface FormState {
   name: string; host: string; port: string; url_base: string; use_https: boolean; verify_tls: boolean;
@@ -226,8 +228,8 @@ export function IntegrationForm({ meta, existing, open, onOpenChange, takenNames
                 <ToggleRow key={t.key} id={t.key} label={t.label} help={t.help} danger={t.danger} checked={!!f.options[t.key]} onChange={(v) => set("options", { ...f.options, [t.key]: v })} />
               ))}
               {meta.type !== "proxmox" && (
-                <Field id="vmid" label="Proxmox LXC/VM ID" optional hint="Links this app to its container so its CPU/RAM shows here. A picker arrives with the Proxmox integration (Stage 9).">
-                  <Input id="vmid" inputMode="numeric" placeholder="e.g. 105" value={f.proxmox_vmid} onChange={(e) => set("proxmox_vmid", e.target.value.replace(/\D/g, ""))} className="w-32 tabular" />
+                <Field id="vmid" label="Proxmox LXC/VM" optional hint="Links this app to its container so its CPU/RAM shows here, and enables Restart LXC when power actions are on.">
+                  <GuestPicker value={f.proxmox_vmid} onChange={(v) => set("proxmox_vmid", v)} />
                 </Field>
               )}
             </Group>
@@ -302,4 +304,16 @@ function ToggleRow({ id, label, help, checked, onChange, disabled, danger }: { i
       <Switch id={`t-${id}`} checked={checked} onCheckedChange={onChange} disabled={disabled} />
     </div>
   );
+}
+
+/** Pick from the guests Proxmox reports; falls back to typing an ID when no Proxmox integration is set up. */
+function GuestPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const home = useHome(60);
+  const guests = Object.values(home.data?.widgets ?? {}).flatMap((w) => Object.values((w.summary?.guests ?? {}) as Record<string, { vmid: number; name: string; type: string; status: string }>));
+  if (!guests.length) {
+    return <Input id="vmid" inputMode="numeric" placeholder="e.g. 105" value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))} className="w-32 tabular" />;
+  }
+  const opts = [{ value: "", label: "None" }, ...guests.sort((a, b) => a.vmid - b.vmid).map((g) => ({ value: String(g.vmid), label: `${g.vmid} · ${g.name ?? "(unnamed)"}`, hint: `${g.type === "lxc" ? "LXC" : "VM"} · ${g.status}` }))];
+  if (value && !opts.some((o) => o.value === value)) opts.push({ value, label: `${value} · not found in Proxmox`, hint: "" });
+  return <Combobox label="Proxmox LXC/VM" options={opts} value={[value]} onChange={(v) => onChange(v[0] ?? "")} placeholder="Choose a container…" className="w-72" />;
 }

@@ -421,3 +421,56 @@ async def set_monitored(iid: int, body: MonitorIn, request: Request, db: Session
     audit(db, request, user, "library.monitor", row.name, body.model_dump())
     _after_write(row)
     return {"ok": True}
+
+
+# ---- Proxmox (Stage 9) -------------------------------------------------------------
+TIMEFRAME = Query("hour", pattern=r"^(hour|day|week|month|year)$")
+
+
+@router.get("/{iid}/guests")
+async def guests(iid: int, db: Session = Depends(get_db)):
+    from ..services.settings import arrhub_guest
+    row = _row(db, iid)
+    items = await _call(row, "guests")
+    mapped = db.query(Integration).filter(Integration.proxmox_vmid.isnot(None)).all()
+    own = arrhub_guest(db)
+    for g in items:
+        g["apps"] = [{"id": m.id, "name": m.name, "type": m.type} for m in mapped if m.proxmox_vmid == str(g["vmid"])]
+        g["is_arrhub"] = bool(own and own.get("integration_id") == iid and str(own.get("vmid")) == str(g["vmid"]))
+    return {"items": items, "power_enabled": bool((row.options or {}).get("allow_power_actions")) and not (row.options or {}).get("read_only"),
+            "arrhub_vmid": own.get("vmid") if own and own.get("integration_id") == iid else None}
+
+
+@router.get("/{iid}/rrd")
+async def node_rrd(iid: int, timeframe: str = TIMEFRAME, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "node_rrd", timeframe)
+
+
+@router.get("/{iid}/guests/{vmid}/rrd")
+async def guest_rrd(iid: int, vmid: int, timeframe: str = TIMEFRAME, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "guest_rrd", vmid, timeframe)
+
+
+@router.get("/{iid}/power-task")
+async def power_task(iid: int, upid: str = Query(max_length=200), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "task_status", upid)
+
+
+class PowerIn(BaseModel):
+    action: str = Field(pattern=r"^(start|shutdown|reboot)$")
+
+
+@router.post("/{iid}/guests/{vmid}/power")
+async def guest_power(iid: int, vmid: int, body: PowerIn, request: Request, db: Session = Depends(get_db),
+                      user: User = Depends(get_current_user)):
+    """D22: start / shutdown / reboot only, off by default (per-integration toggle), audited."""
+    row = _row(db, iid)
+    _writable(row)
+    if not (row.options or {}).get("allow_power_actions"):
+        raise HTTPException(403, f"Power actions are turned off for {row.name} (Settings → Integrations → Allow LXC/VM power actions)")
+    res = await _call(row, "guest_power", vmid, body.action)
+    audit(db, request, user, f"power.{body.action}", row.name, {"vmid": vmid, "guest": res.get("name"), "type": res.get("type"), "task": res.get("upid")})
+    _after_write(row)
+    from ..services.crossapp import clear_activity_cache
+    clear_activity_cache()
+    return res
