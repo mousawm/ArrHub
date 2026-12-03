@@ -90,3 +90,21 @@ def test_download_writes_read_only(authed):
     qbit = add(authed, type="qbittorrent", name="qBit", port=8080, credentials={}, options={"read_only": True})
     assert authed.post(f"/api/apps/{qbit}/downloads/action", json={"action": "pause", "ids": ["a" * 40]}).status_code == 403
     assert authed.post(f"/api/apps/{qbit}/client", json={"action": "toggle_alt_speed"}).status_code == 403
+
+
+@respx.mock
+def test_prowlarr_apps_linked_to_integrations_and_guards(authed):
+    son = add(authed)  # Sonarr at 10.0.0.5:8989
+    pr = add(authed, type="prowlarr", name="Prowlarr", host="10.0.0.7", port=9696, options={"read_only": True})
+    P = "http://10.0.0.7:9696/api/v1"
+    respx.get(f"{P}/applications").mock(return_value=httpx.Response(200, json=[
+        {"id": 1, "name": "Sonarr", "fields": [{"name": "baseUrl", "value": "http://10.0.0.5:8989"}]},
+        {"id": 2, "name": "Lidarr", "fields": [{"name": "baseUrl", "value": "http://10.0.0.9:8686"}]}]))
+    respx.get(f"{P}/health").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{P}/command").mock(return_value=httpx.Response(200, json=[]))
+    items = authed.get(f"/api/apps/{pr}/applications").json()["items"]
+    assert items[0]["integration"] == {"id": son, "name": "Sonarr", "type": "sonarr"} and items[1]["integration"] is None
+    # read-only: enabling is blocked, testing (diagnostic) is allowed
+    assert authed.post(f"/api/apps/{pr}/indexers/enable", json={"ids": [1], "enabled": False}).status_code == 403
+    respx.post(f"{P}/indexer/testall").mock(return_value=httpx.Response(200, json=[]))
+    assert authed.post(f"/api/apps/{pr}/indexers/test", json={}).status_code == 200

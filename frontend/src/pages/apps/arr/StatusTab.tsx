@@ -84,7 +84,7 @@ export function ArrStatusTab({ app }: { app: Integration }) {
             ))}
           </dl>
         </Card>
-        <Card className="p-5">
+        {d.disks && d.disks.length > 0 && <Card className="p-5">
           <h2 className="flex items-center gap-2 text-sm font-semibold"><HardDrive className="size-4 text-faint" /> Disk space</h2>
           <ul className="mt-3 space-y-3">
             {(d.disks ?? []).filter((x) => x.total).map((x) => {
@@ -98,7 +98,7 @@ export function ArrStatusTab({ app }: { app: Integration }) {
               );
             })}
           </ul>
-        </Card>
+        </Card>}
       </div>
     </div>
   );

@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–5 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 6 – Prowlarr**.
+- Current status: **Stages 1–6 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 7 – Seerr + Jellyfin + Plex**.
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -48,7 +48,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - `crypto.py` (Fernet), `security.py` (bcrypt, sessions, rate limiter), `audit.py` (secret-scrubbing audit log).
 - `connectors/`
   - `base.py`: `BaseConnector`, `ConnectorMeta`, `FieldSpec`, `Capabilities`, `FeatureToggle`, `ConnectionConfig`, `TestResult`, `ConnectorError`. Also: typed error classification (`unreachable | timeout | tls | auth | not_found | bad_response | config | unknown`) with user hints, retries on GET, `fetch_version()`, `fetch_summary()`, `poll()`, `memoized()` (cross-poll cache for heavy calls), and `soft()` (parallel calls where one failure doesn't blank the widget; recorded in `_partial`).
-  - `arr.py`: Servarr base (X-Api-Key) plus summary helpers. `media_arr.py`: Sonarr/Radarr ops (status, logs, queue, queue remove/grab, commands, library, item, monitor).
+  - `arr.py`: Servarr base (X-Api-Key) shared by Sonarr/Radarr/Prowlarr: `app_status` (storage optional via `STATUS_STORAGE`), `logs`, allow-listed `run_action` / `command_status` (`COMMANDS`, `ITEM_COMMANDS`), plus summary helpers. `media_arr.py`: Sonarr/Radarr ops (status, logs, queue, queue remove/grab, commands, library, item, monitor).
   - One file per app: `sonarr, radarr, prowlarr, bazarr, lingarr, seerr, jellyfin, plex, qbittorrent, sabnzbd, proxmox`. Registry and `SECTIONS` live in `connectors/__init__.py`.
 - `services/poller.py` (status + summary cache, speed history, `poke()`, `invalidate()`, `forget()`, `refresh_all()`, `on_cycle` hooks), `services/alerts.py` (alert engine), `services/integrations.py`.
 - `routers/`
@@ -61,8 +61,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 
 ### 2.2 Generic app API (pattern for every future app)
 `/api/apps/{integration_id}/{operation}`. A route works for any connector that implements the method, and returns **404 "not supported"** otherwise.
-- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `downloads` (enriched with the owning *arr instance), `history`, `commands/{cid}`.
-- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`), `downloads/action` (`{action, ids, delete_files}`), `client` (`{action, value}`, e.g. toggle alt speed, pause/resume all, SAB speed limit).
+- Read ops so far: `status`, `logs`, `queue`, `library`, `library/{item_id}`, `library/{item_id}/episodes`, `filesystem?path=`, `manual-import?folder=|download_id=`, `manual-import/options`, `downloads` (enriched with the owning *arr instance), `history`, `indexers`, `indexer-stats?days=`, `applications` (linked to ArrHub integrations by host:port), `commands/{cid}`.
+- Write ops so far: `POST queue/remove`, `queue/grab`, `actions` (`{action, ids?}`), `library/monitor`, `manual-import` (`{files, import_mode}`), `downloads/action` (`{action, ids, delete_files}`), `client` (`{action, value}`, e.g. toggle alt speed, pause/resume all, SAB speed limit), `indexers/enable`. Diagnostic tests (`indexers/test`, `applications/{id}/test`) change nothing, so they are allowed in read-only mode and not audited (D16).
 - **Every write:** an allow-listed op/command only, **403 if the integration is read-only**, **409 if disabled**, audit-logged, then `poller.poke()` so the cache refreshes soon.
 - Upstream errors become **502** with `{message, kind}`. Config/unsupported action becomes **400**.
 
@@ -101,6 +101,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Intended for LAN or behind an auth proxy.
 - **Routing:** fallback redirects inside nested `<Routes>` must use **absolute paths** (`/app/{id}/status`), and app tabs wait for the catalog before generating sub-routes. Relative redirects from a splat route loop in React Router v7 (`/queue/status/status…`). See the Stage 5 bug fix and `test/routing.test.tsx`.
 - **Virtualized tables in tests:** `@tanstack/virtual-core` measures with `clientWidth/clientHeight`; stub those in jsdom tests or rows won't render (and "absence" assertions pass vacuously).
+- **Charts:** follow the `dataviz` skill: one measure per chart (no dual axes); colors from the validated roles `--viz-1..3` / `--viz-fail` in `index.css` (light and dark steps validated against ArrHub's card surfaces); status red only for failure states, with a legend and icon; thin bars with 4px rounded data ends and a 2px surface gap between stacked segments; hover tooltips; and a **table view** wherever a hue is below 3:1 contrast (light-mode slots 2–3).
 - **Testing:** backend `pytest` + `respx` (mocked HTTP) for every connector op and guard; frontend `vitest` + Testing Library (sidebar/Home visibility, layout merge, queue logic); Playwright E2E against mock apps before each commit.
 
 ---
@@ -111,7 +112,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | App | Auth | Connection check | Notes |
 |---|---|---|---|
 | Sonarr v4 / Radarr v5+ (API v3) | `X-Api-Key` (download clients: `GET /downloadclient` → `implementation`, fields `host`, `port`, `tvCategory`/`movieCategory`/`*ImportedCategory`, used to map a download's category to its owning instance) | `GET /api/v3/system/status` (`appName` used to detect the wrong app) | queue `?includeSeries&includeEpisode` / `includeMovie`; bulk `DELETE /api/v3/queue/bulk?removeFromClient&blocklist&skipRedownload` body `{ids}`; `POST /queue/grab/bulk`; `POST /command {name,...}` + `GET /command/{id}`; editor `PUT /series/editor {seriesIds, monitored}` / `/movie/editor {movieIds,...}`; posters `/MediaCover/{id}/poster-250.jpg` (proxied). Manual import: `GET /filesystem?path=&includeFiles=false&allowFoldersWithoutTrailingSlashes=true`, `GET /manualimport?folder=|downloadId=&filterExistingFiles=true` (items carry `rejections[{reason,type: permanent|temporary}]`), `GET /qualitydefinition`, `GET /language`, submit `POST /command {name:"ManualImport", importMode: auto|move|copy, files:[{path, folderName, seriesId+episodeIds | movieId, quality, languages, releaseGroup, downloadId, indexerFlags, releaseType}]}`. |
-| Prowlarr (API v1) | `X-Api-Key` | `GET /api/v1/system/status` | `/indexer`, `/indexerstatus` (`disabledTill`), `/indexerstats?startDate&endDate`, `/health`. |
+| Prowlarr (API v1) | `X-Api-Key` | `GET /api/v1/system/status` | `/indexer`, `/indexer/{id}` (GET then PUT the full resource to change `enable`), `/indexerstatus` (`disabledTill`, `initialFailure`), `/indexerstats?startDate&endDate` (per-indexer counts, `userAgents`; daily series = one call per day), `POST /indexer/test` (full resource; **400 + `[{errorMessage}]`** on failure, possibly plain text), `POST /indexer/testall` → `[{id,isValid,validationFailures}]`, `/applications` (+ `/applications/{id}`, `POST /applications/test`), `syncLevel` fullSync / addOnly / disabled, fields `baseUrl` / `prowlarrUrl`, `/health` (app failures come from sources `ApplicationStatusCheck` / `ApplicationLongTermStatusCheck`), commands `ApplicationIndexerSync`, `CheckHealth`; no diskspace/rootfolder. |
 | Bazarr | `X-API-KEY` | `GET /api/system/status` → `data.bazarr_version` | `/api/badges` (episodes, movies, providers, status), `/api/providers`. |
 | **Lingarr** (github.com/lingarr-translate/lingarr) | optional `X-Api-Key` (only enforced when Lingarr user auth is on; 403 `onboardingRequired` before onboarding) | `GET /api/Version` (anonymous) + `GET /api/Statistics` (auth probe) | Port 9876. Controllers: `TranslationRequest` (`/active`, `/requests?pageSize&pageNumber`, `/{id}`, `/cancel`, `/remove`, `/retry`, `/resume`), `Translate` (`/file`, `/bulk`, `/languages`), `Statistics` (`""`, `/daily/{days}`), `Media` (`/movies`, `/shows`, `/include`), `Schedule` (`/jobs`, `/job/start {JobName}`, `/job/automation`), `Setting`, `Logs/stream` (SSE). SignalR hubs `TranslationRequestsHub`, `JobProgressHub` (routes *unverified*). DTO field names *unverified* (parsed defensively). No URL-base support found. lingarr.com docs were unreachable. |
 | Seerr (ex Jellyseerr/Overseerr) | `X-Api-Key` | `GET /api/v1/status` (public) + `GET /api/v1/request/count` (validates key) | Port 5055. Request status: 1 pending, 2 approved, 3 declined, 4 failed, 5 completed. Media status: 1 unknown … 5 available. Titles/posters need extra lookups (planned Stage 7). |
@@ -140,6 +141,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D12 | Manual Import only submits **paths returned by a scan in the last hour** (per-integration memo), so ArrHub can't be used to import arbitrary paths | Done (Stage 4) |
 | D14 | Download clients: removing **without** files is a plain confirm; removing **with** files requires typing `remove N` (even for one item), because torrent/NZB names are long release names (D3 spirit). Pause/resume, alt speed, global pause and the SAB speed limit apply instantly with **Undo** (D2) | Done (Stage 5). Owner may adjust |
 | D15 | A download's owning *arr instance comes from that app's own download-client settings (matching implementation + host/port + category). A name-based guess (`sonarr`/`tv`, `radarr`/`movie`) is used only with exactly one instance of that type and is marked with `?` | Done (Stage 5) |
+| D16 | Prowlarr **indexer and app tests are diagnostics**: allowed in read-only mode, not audited. Enabling/disabling an indexer is a write (instant + Undo per D2, blocked in read-only, audited). "Sync now" asks for confirmation because Full-sync apps get edits and removals | Done (Stage 6). Owner may adjust |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4). Owner may adjust |
 
 ---
@@ -153,8 +155,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 3 | Sonarr/Radarr status, queue, library (+ logs, actions) | ✅ `d7ed6e6` |
 | 4 | Manual Import | ✅ (see git log, "Stage 4") |
 | 5 | Download clients (qBittorrent, SABnzbd) | ✅ (git log "Stage 5") |
-| 6 | Prowlarr | ⏭ next |
-| 7 | Seerr + Jellyfin + Plex | |
+| 6 | Prowlarr | ✅ (git log "Stage 6") |
+| 7 | Seerr + Jellyfin + Plex | ⏭ next |
 | 8 | Media Timeline + deep links + global search + Home activity feed | |
 | 9 | Proxmox + LXC mapping (power actions) | |
 | 10 | Bazarr + Lingarr | |
@@ -211,6 +213,22 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **Backend safety:** allow-listed actions, hash/nzo-id validation, qBittorrent v4/v5 verb detection, **no retries on SAB writes**, read-only guard, audit (`download.*`, `client.*`).
 - **Bug fix:** app tabs could render blank on a full page load (deep link rendered before the catalog loaded, then the relative catch-all redirect looped). Tabs now wait for the catalog and all fallback redirects are absolute. Regression test added.
 
+**Stage 6**
+- **Prowlarr tabs** (from new capabilities `has_stats`, `has_linked_apps`): Status (reuses the Servarr status: health with wiki links, update badge, warnings/errors; no disk card), **Indexers**, **Stats**, **Apps**, Logs.
+- **Indexers:**
+  - Summary (enabled/total, failing, today's queries and grabs).
+  - Filters (All/Enabled/Failing/Disabled with counts, protocol), sort, search.
+  - Card grid: health pill, protocol and privacy, today's queries/grabs/avg response, and an explanation for failing ones ("paused after failures since…, retries at…").
+  - Per-card **Test** and **Test all** with Prowlarr's own failure reasons; enable/disable switch (instant + Undo).
+- **Stats:** 7/14/30-day range; 4 charts (queries per day split into successful/failed, grabs per day, average response time, busiest indexers); **Charts/Table** toggle; per-indexer table with success rate; "Who's searching" (user agents).
+- **Apps:** last sync status, **Sync now** (confirm + progress toast), app health warnings, and per-app sync level, health (from Prowlarr health), a link to the matching ArrHub integration, and **Test connection** with the reason on failure.
+- **Header Actions** for Prowlarr: Sync apps, Run health check.
+- **Refactor:** status, logs and commands moved to the shared Servarr base class (Prowlarr reuses them).
+- **Fixes found in testing:**
+  - The validation-failure parser could crash (500) on a non-list payload; it now handles list, object or plain text.
+  - `StatGrid` didn't adapt outside Home widgets (it now provides its own container).
+  - Chart y-axis labels were skipped or wrapped.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -226,7 +244,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - **SABnzbd:** queue, history, speed, pause/resume (global and per item), speed limit, delete.
 - Show the owning *arr app via category with a deep link. Accept `?id=<hash|nzo_id>` from Sonarr/Radarr queue links (already emitted) to highlight the item.
 
-**Stage 6: Prowlarr**
+**Stage 6: Prowlarr**: ✅ done (kept for reference)
 - Indexers grid (status, enable/disable, Test / Test all), stats charts (queries, grabs, failures, response times), linked apps sync status + trigger sync, health and log errors.
 
 **Stage 7: Seerr + Jellyfin + Plex**

@@ -63,6 +63,8 @@ class Capabilities(BaseModel):
     has_translations: bool = False
     has_downloads: bool = False
     has_history: bool = False
+    has_stats: bool = False
+    has_linked_apps: bool = False
     home_widget: bool = True
 
 

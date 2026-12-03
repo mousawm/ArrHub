@@ -69,7 +69,8 @@ describe("Home", () => {
 describe("App sub-tabs", () => {
   it("are generated from connector capabilities", () => {
     expect(tabsFor(catalog.connectors[0].capabilities).map((t) => t.label)).toEqual(["Status", "Queue", "Library"]);
-    expect(tabsFor(catalog.connectors[3].capabilities).map((t) => t.label)).toEqual(["Status", "Now Playing"]);
+    expect(tabsFor(catalog.connectors.find((c) => c.type === "plex")!.capabilities).map((t) => t.label)).toEqual(["Status", "Now Playing"]);
+    expect(tabsFor(catalog.connectors.find((c) => c.type === "prowlarr")!.capabilities).map((t) => t.label)).toEqual(["Status", "Indexers", "Stats", "Apps", "Logs"]);
   });
 });
 

@@ -26,6 +26,10 @@ export function useApp<T>(iid: number, op: string, opts: { refetchMs?: number; e
 export interface CommandState { id: number; name: string; status: string; result: string | null; message: string | null }
 
 export const ARR_ACTIONS: Record<string, { id: string; label: string; help: string }[]> = {
+  prowlarr: [
+    { id: "sync_apps", label: "Sync apps", help: "Push indexer changes to every linked app (Sonarr, Radarr, …) now." },
+    { id: "check_health", label: "Run health check", help: "Re-run Prowlarr's health checks so warnings refresh immediately." },
+  ],
   sonarr: [
     { id: "rss_sync", label: "RSS Sync", help: "Check indexers for new releases now." },
     { id: "search_missing", label: "Search missing episodes", help: "Search for every monitored episode without a file. Can hit indexers hard." },

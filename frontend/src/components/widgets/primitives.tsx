@@ -14,7 +14,12 @@ export function Stat({ label, value, tone, hint }: { label: string; value: React
 }
 
 export function StatGrid({ children, cols = 4 }: { children: ReactNode; cols?: 2 | 3 | 4 }) {
-  return <dl className={cn("grid gap-3", cols === 2 && "grid-cols-2", cols === 3 && "grid-cols-2 @xs:grid-cols-3", cols === 4 && "grid-cols-2 @sm:grid-cols-4")}>{children}</dl>;
+  // Own container so columns respond to the space the grid actually has (widgets, tabs, cards alike).
+  return (
+    <div className="@container">
+      <dl className={cn("grid gap-3", cols === 2 && "grid-cols-2", cols === 3 && "grid-cols-2 @xs:grid-cols-3", cols === 4 && "grid-cols-2 @sm:grid-cols-4")}>{children}</dl>
+    </div>
+  );
 }
 
 /** Animated progress / usage bar. `tone` auto-escalates by thresholds when `auto` is set. */

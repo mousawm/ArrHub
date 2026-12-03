@@ -9,10 +9,9 @@ import re
 import time
 from typing import Any, ClassVar
 
-from .arr import ServarrConnector, summarize_storage
+from .arr import ServarrConnector
 from .base import ConnectorError
 
-LOG_LEVELS = {"warn", "error", "fatal"}
 POSTER_RE = re.compile(r"/MediaCover/(\d+)/poster(?:-\d+)?\.jpg")
 
 
@@ -36,42 +35,6 @@ class MediaArrConnector(ServarrConnector):
     # semantic action -> (command name, how to pass ids: None | "seriesId" | "movieIds" ...)
     COMMANDS: ClassVar[dict[str, tuple[str, str | None]]]
     ITEM_COMMANDS: ClassVar[dict[str, tuple[str, str]]]
-
-    # ---- status ------------------------------------------------------------
-    async def app_status(self) -> dict[str, Any]:
-        r = await self.soft(
-            status=self.get(f"{self.api_prefix}/system/status"),
-            health=self.get(f"{self.api_prefix}/health"),
-            disks=self.get(f"{self.api_prefix}/diskspace"),
-            roots=self.get(f"{self.api_prefix}/rootfolder"),
-            logs=self.get(f"{self.api_prefix}/log", params={"page": 1, "pageSize": 100, "sortKey": "time", "sortDirection": "descending"}),
-            updates=self.get(f"{self.api_prefix}/update"),
-        )
-        st = r["status"] or {}
-        logs = (r["logs"] or {}).get("records") or [] if isinstance(r["logs"], dict) else []
-        updates = r["updates"] if isinstance(r["updates"], list) else []
-        available = next((u for u in updates if u.get("installable") and not u.get("installed")), None)
-        installed = next((u for u in updates if u.get("installed")), None)
-        return {
-            "system": {k: st.get(k) for k in ("version", "branch", "osName", "osVersion", "isDocker", "runtimeVersion",
-                                               "databaseType", "startTime", "appData", "urlBase", "authentication", "instanceName")},
-            "health": [{"type": h.get("type"), "source": h.get("source"), "message": h.get("message"), "wiki_url": h.get("wikiUrl")}
-                       for h in (r["health"] or [])] if isinstance(r["health"], list) else None,
-            "disks": [{"path": d.get("path"), "label": d.get("label"), "free": d.get("freeSpace"), "total": d.get("totalSpace")}
-                      for d in (r["disks"] or [])] if isinstance(r["disks"], list) else None,
-            "root_folders": summarize_storage(r["roots"], r["disks"]),
-            "logs": [{"time": x.get("time"), "level": (x.get("level") or "").lower(), "logger": x.get("logger"),
-                      "message": x.get("message"), "exception": (x.get("exception") or "")[:2000]}
-                     for x in logs if (x.get("level") or "").lower() in LOG_LEVELS][:30],
-            "update": {"available": available.get("version") if available else None,
-                       "installed": installed.get("version") if installed else st.get("version")},
-            "_partial": self.partial_errors or None,
-        }
-
-    async def logs(self, page_size: int = 200) -> list[dict[str, Any]]:
-        data = await self.get(f"{self.api_prefix}/log", params={"page": 1, "pageSize": min(page_size, 500), "sortKey": "time", "sortDirection": "descending"})
-        return [{"time": x.get("time"), "level": (x.get("level") or "").lower(), "logger": x.get("logger"),
-                 "message": x.get("message"), "exception": (x.get("exception") or "")[:4000]} for x in (data or {}).get("records") or []]
 
     async def download_clients(self) -> list[dict[str, Any]]:
         """Download clients configured in this *arr app, with host/port and category fields."""
@@ -121,29 +84,6 @@ class MediaArrConnector(ServarrConnector):
 
     async def queue_grab(self, ids: list[int]) -> None:
         await self.request("POST", f"{self.api_prefix}/queue/grab/bulk", expect_json=False, json={"ids": ids})
-
-    # ---- commands ------------------------------------------------------------
-    async def run_action(self, action: str, ids: list[int] | None = None) -> dict[str, Any]:
-        if ids:
-            if action not in self.ITEM_COMMANDS:
-                raise ConnectorError("config", f"Unsupported item action '{action}'")
-            name, key = self.ITEM_COMMANDS[action]
-            body: dict[str, Any] = {"name": name, key: ids if key.endswith("Ids") else ids[0]}
-        else:
-            if action not in self.COMMANDS:
-                raise ConnectorError("config", f"Unsupported action '{action}'")
-            body = {"name": self.COMMANDS[action][0]}
-        cmd = await self.request("POST", f"{self.api_prefix}/command", json=body)
-        return self._command(cmd)
-
-    async def command_status(self, cid: int) -> dict[str, Any]:
-        return self._command(await self.get(f"{self.api_prefix}/command/{cid}"))
-
-    @staticmethod
-    def _command(c: dict) -> dict[str, Any]:
-        return {"id": c.get("id"), "name": c.get("name"), "status": c.get("status"), "result": c.get("result"),
-                "message": c.get("message") or (c.get("body") or {}).get("completionMessage"),
-                "queued": c.get("queued"), "started": c.get("started"), "ended": c.get("ended")}
 
     # ---- library -------------------------------------------------------------
     def poster(self, images: list[dict] | None) -> str | None:

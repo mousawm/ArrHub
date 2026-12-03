@@ -20,6 +20,9 @@ import { ArrActionsMenu } from "./apps/arr/ActionsMenu";
 import { ArrManualImportTab } from "./apps/arr/ManualImportTab";
 import { DownloadsTab } from "./apps/downloads/DownloadsTab";
 import { HistoryTab } from "./apps/downloads/HistoryTab";
+import { IndexersTab } from "./apps/prowlarr/IndexersTab";
+import { StatsTab } from "./apps/prowlarr/StatsTab";
+import { LinkedAppsTab } from "./apps/prowlarr/LinkedAppsTab";
 
 /** Sub-tabs are derived from connector capabilities, never hardcoded per app. */
 const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
@@ -31,6 +34,8 @@ const TAB_DEFS: { cap: keyof Capabilities; path: string; label: string }[] = [
   { cap: "has_manual_import", path: "manual-import", label: "Manual Import" },
   { cap: "has_library", path: "library", label: "Library" },
   { cap: "has_indexers", path: "indexers", label: "Indexers" },
+  { cap: "has_stats", path: "stats", label: "Stats" },
+  { cap: "has_linked_apps", path: "apps", label: "Apps" },
   { cap: "has_subtitles", path: "wanted", label: "Wanted" },
   { cap: "has_translations", path: "jobs", label: "Jobs" },
   { cap: "has_power_actions", path: "guests", label: "Containers & VMs" },
@@ -50,9 +55,10 @@ const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | und
   sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
   radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
   qbittorrent: { queue: DownloadsTab },
+  prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, logs: ArrLogsTab },
   sabnzbd: { queue: DownloadsTab, history: HistoryTab },
 };
-const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu };
+const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu, prowlarr: ArrActionsMenu };
 
 export function tabsFor(caps: Capabilities | undefined) {
   return caps ? TAB_DEFS.filter((t) => caps[t.cap]) : TAB_DEFS.slice(0, 1);

@@ -119,6 +119,30 @@ async def history(iid: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "history")
 
 
+@router.get("/{iid}/indexers")
+async def indexers(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "indexers")
+
+
+@router.get("/{iid}/indexer-stats")
+async def indexer_stats(iid: int, days: int = Query(7, ge=1, le=30), db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "indexer_stats", days)
+
+
+@router.get("/{iid}/applications")
+async def applications(iid: int, db: Session = Depends(get_db)):
+    data = await _call(_row(db, iid), "applications")
+    # Link each Prowlarr application to the ArrHub integration at the same host:port.
+    from urllib.parse import urlparse
+    rows = db.query(Integration).filter(Integration.enabled.is_(True)).all()
+    for a in data.get("items", []):
+        u = urlparse(a.get("base_url") or "")
+        port = u.port or (443 if u.scheme == "https" else 80) if u.hostname else None
+        match = next((r for r in rows if u.hostname and r.host.lower() == u.hostname.lower() and r.port == port), None)
+        a["integration"] = {"id": match.id, "name": match.name, "type": match.type} if match else None
+    return data
+
+
 @router.get("/{iid}/commands/{cid}")
 async def command_status(iid: int, cid: int, db: Session = Depends(get_db)):
     return await _call(_row(db, iid), "command_status", cid)
@@ -245,6 +269,38 @@ async def client_action(iid: int, body: ClientActionIn, request: Request, db: Se
     audit(db, request, user, f"client.{body.action}", row.name, {"value": body.value})
     _after_write(row)
     return result
+
+
+class TestIn(BaseModel):
+    ids: list[int] | None = Field(default=None, max_length=500)  # None/empty = test all
+
+
+class EnableIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    enabled: bool
+    labels: list[str] = []
+
+
+@router.post("/{iid}/indexers/test")
+async def indexer_test(iid: int, body: TestIn, db: Session = Depends(get_db)):
+    """Diagnostic only (changes nothing), so it is allowed in read-only mode and not audited."""
+    return await _call(_row(db, iid), "indexer_test", body.ids or None)
+
+
+@router.post("/{iid}/indexers/enable")
+async def indexer_enable(iid: int, body: EnableIn, request: Request, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    await _call(row, "set_indexer_enabled", body.ids, body.enabled)
+    audit(db, request, user, "indexer.enable" if body.enabled else "indexer.disable", row.name, {"ids": body.ids, "names": body.labels[:50]})
+    _after_write(row)
+    return {"ok": True}
+
+
+@router.post("/{iid}/applications/{app_id}/test")
+async def application_test(iid: int, app_id: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "application_test", app_id)
 
 
 @router.post("/{iid}/library/monitor")

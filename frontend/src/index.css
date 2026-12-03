@@ -42,6 +42,11 @@
   --primary-fg: #fafafa;
   --ring: #0ea5e9;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.02);
+  /* Data-viz roles (validated: dataviz validate_palette.js vs #ffffff). Slots 2–3 are <3:1 → table view ships. */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-fail: #ec4647;
 }
 .dark {
   --bg: #09090b;
@@ -58,6 +63,11 @@
   --primary-fg: #09090b;
   --ring: #38bdf8;
   --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
+  /* Dark steps of the same hues, validated vs #111115. */
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-fail: #eb6263;
 }
 
 html, body, #root { height: 100%; }

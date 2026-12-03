@@ -18,7 +18,7 @@ export function ArrActionsMenu({ app }: { app: Integration }) {
         <DropdownMenuContent className="w-60">
           {actions.map((a, i) => (
             <div key={a.id}>
-              {i === 3 && <DropdownMenuSeparator />}
+              {i === 3 && actions.length > 3 && <DropdownMenuSeparator />}
               <DropdownMenuItem onSelect={() => setPending(a)}><Play /> {a.label}</DropdownMenuItem>
             </div>
           ))}

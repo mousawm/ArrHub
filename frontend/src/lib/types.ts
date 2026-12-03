@@ -28,6 +28,8 @@ export interface Capabilities {
   has_translations: boolean;
   has_downloads: boolean;
   has_history: boolean;
+  has_stats: boolean;
+  has_linked_apps: boolean;
   home_widget: boolean;
 }
 
