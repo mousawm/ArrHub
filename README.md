@@ -102,6 +102,7 @@ All configuration happens in the web UI (**Settings**). There are no config file
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
 ## Contents
+0. [Quick install (Proxmox)](#quick-install-proxmox)
 1. [Create the ArrHub LXC on Proxmox](#1-create-the-arrhub-lxc-on-proxmox)
 2. [Install and start ArrHub](#2-install-and-start-arrhub)
 3. [Network: static IPs and reachability](#3-network-static-ips-and-reachability)
@@ -114,6 +115,20 @@ All configuration happens in the web UI (**Settings**). There are no config file
 10. [Roadmap](#roadmap)
 
 ---
+
+## Quick install (Proxmox)
+
+On the **Proxmox host shell** (Datacenter → your node → **Shell**), run:
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/mousawm/ArrHub/main/scripts/proxmox-install.sh)"
+```
+It asks a few questions (press Enter for the defaults: next free ID, 2 cores, 1 GB RAM, 8 GB disk, DHCP or a static IP, a root password or a generated one). It then creates an unprivileged Debian 12 container with Docker, installs ArrHub with a freshly generated secret key, and prints the address and root login. Open the address and create your admin account.
+
+Already have a Debian/Ubuntu LXC or VM? Run this **inside** it instead:
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/mousawm/ArrHub/main/scripts/install.sh)"
+```
+Both scripts are safe to read first, and re-running `install.sh` keeps your `.env`. Prefer to do it by hand? Follow §1 and §2 below.
 
 ## 1. Create the ArrHub LXC on Proxmox
 
@@ -132,9 +147,9 @@ pct create 150 local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst \
   --hostname arrhub --cores 2 --memory 1024 --swap 512 \
   --rootfs local-lvm:8 --unprivileged 1 --features nesting=1,keyctl=1 \
   --net0 name=eth0,bridge=vmbr0,ip=192.168.1.50/24,gw=192.168.1.1 \
-  --onboot 1 --start 1
+  --onboot 1 --start 1 --password
 ```
-(Adjust the template file name to what `pveam list local` shows, and the ID/IP to your network.)
+(`--password` asks for the container's root password. Without it root has no password and you can only get in with `pct enter 150`.) (Adjust the template file name to what `pveam list local` shows, and the ID/IP to your network.)
 
 ## 2. Install and start ArrHub
 

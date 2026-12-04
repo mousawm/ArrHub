@@ -40,3 +40,10 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck scripts/*.sh
+      - run: for f in scripts/*.sh; do bash -n "$f"; done
