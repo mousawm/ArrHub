@@ -63,6 +63,17 @@ def test_power_permission_hint(authed):
 
 
 @respx.mock
+def test_read_permission_hint(authed):
+    iid = add(authed)
+    mock_base()
+    respx.get(f"{B}/nodes/pve/rrddata").mock(return_value=httpx.Response(
+        403, json={"data": None}, extensions={"reason_phrase": b"Permission check failed (/nodes/pve, Sys.Audit)"}))
+    r = authed.get(f"/api/apps/{iid}/rrd", params={"timeframe": "hour"})
+    msg = r.json()["detail"]["message"]
+    assert "credentials rejected" not in msg and "Sys.Audit on /nodes/pve" in msg and "Privilege Separation" in msg
+
+
+@respx.mock
 def test_guests_map_apps_and_arrhub_guest(authed):
     iid = add(authed)
     authed.post("/api/integrations", json={"type": "sonarr", "name": "Sonarr", "host": "10.0.0.5", "port": 8989, "credentials": {"api_key": "k"}, "proxmox_vmid": "105"})
