@@ -213,23 +213,42 @@ class BazarrConnector(BaseConnector):
         return out[:limit]
 
     # ---- cross-app (timeline / activity) ---------------------------------------------
-    async def subtitles_for(self, kind: str, arr_id: int) -> dict[str, Any] | None:
+    async def searching_for(self, kind: str, title: str) -> dict[str, Any] | None:
+        """What Bazarr is doing for this title right now: a queued/running job that names it, or the
+        scheduled "search wanted subtitles" task while it runs. None when Bazarr is idle for it."""
+        r = await self.soft(jobs=self.get("/api/system/jobs"), tasks=self.get("/api/system/tasks"))
+        t = (title or "").strip().lower()
+        for j in self._jobs(r["jobs"]) or []:
+            text = f"{j.get('name') or ''} {j.get('message') or ''}".lower()
+            if t and t in text:
+                return {"status": j["status"], "message": j.get("message") or j.get("name"), "progress": j.get("progress")}
+        task_id = "wanted_search_missing_subtitles_" + ("movies" if kind == "movie" else "series")
+        for x in (r["tasks"] or {}).get("data") or [] if isinstance(r["tasks"], dict) else []:
+            if x.get("job_id") == task_id and x.get("job_running"):
+                return {"status": "running", "message": x.get("name") or "Searching wanted subtitles", "progress": None}
+        return None
+
+    async def subtitles_for(self, kind: str, arr_id: int, title: str = "") -> dict[str, Any] | None:
         if kind == "movie":
             data = await self.get("/api/movies", params={"radarrid[]": arr_id})
             rows = (data or {}).get("data") or []
             if not rows:
                 return None
             m = rows[0]
+            missing = sorted({s.get("name") or s.get("code2") for s in m.get("missing_subtitles") or []})
             return {"have": sorted({s.get("name") or s.get("code2") for s in m.get("subtitles") or [] if s.get("path") or s.get("name")}),
-                    "missing": sorted({s.get("name") or s.get("code2") for s in m.get("missing_subtitles") or []}), "episodes_missing": None}
+                    "missing": missing, "episodes_missing": None,
+                    "searching": await self.searching_for(kind, title) if missing else None}
         data = await self.get("/api/episodes", params={"seriesid[]": arr_id})
         eps = (data or {}).get("data") or []
         if not eps:
             return None
         have = {s.get("name") or s.get("code2") for e in eps for s in e.get("subtitles") or [] if s.get("path") or s.get("name")}
         missing = {s.get("name") or s.get("code2") for e in eps for s in e.get("missing_subtitles") or []}
-        return {"have": sorted(x for x in have if x), "missing": sorted(x for x in missing if x),
-                "episodes_missing": sum(1 for e in eps if e.get("missing_subtitles"))}
+        missing = {x for x in missing if x}
+        return {"have": sorted(x for x in have if x), "missing": sorted(missing),
+                "episodes_missing": sum(1 for e in eps if e.get("missing_subtitles")),
+                "searching": await self.searching_for(kind, title) if missing else None}
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
         r = await self.soft(movies=self.subtitle_history("movies", 0, limit), series=self.subtitle_history("episodes", 0, limit))

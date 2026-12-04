@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ChevronDown, CircleCheck, CircleDashed, CircleHelp, CircleX, ExternalLink, GitCommitHorizontal, ImageOff, LoaderCircle, RefreshCw, Search,
+import { ChevronDown, CircleCheck, CircleDashed, CirclePause, CircleHelp, CircleX, ExternalLink, GitCommitHorizontal, ImageOff, LoaderCircle, RefreshCw, Search,
   TriangleAlert, Wand2, type LucideIcon } from "lucide-react";
 import { parseRef, useTimeline, type StepState, type TimelineStep } from "@/lib/crossapp";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
@@ -20,6 +20,7 @@ import { cn, timeAgo } from "@/lib/utils";
 const STATE: Record<StepState, { icon: LucideIcon; label: string; cls: string }> = {
   done: { icon: CircleCheck, label: "Done", cls: "text-ok" },
   active: { icon: LoaderCircle, label: "In progress", cls: "text-sky-500" },
+  waiting: { icon: CirclePause, label: "Waiting", cls: "text-amber-500" },
   failed: { icon: CircleX, label: "Problem", cls: "text-err" },
   pending: { icon: CircleDashed, label: "Not yet", cls: "text-faint" },
   unknown: { icon: CircleHelp, label: "Unknown", cls: "text-warn" },

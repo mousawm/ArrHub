@@ -5,7 +5,7 @@ export interface MediaRef { type: "movie" | "series"; title?: string | null; tmd
 export interface AppRef { id: number; name: string; type: string }
 export interface AppError extends AppRef { message: string }
 
-export type StepState = "done" | "active" | "failed" | "pending" | "unknown";
+export type StepState = "done" | "active" | "waiting" | "failed" | "pending" | "unknown";
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
