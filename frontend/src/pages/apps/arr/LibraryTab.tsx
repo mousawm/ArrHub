@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { AlertOctagon, Bookmark, BookmarkX, Check, Clapperboard, ImageOff, LayoutGrid, List, Search, Tv } from "lucide-react";
@@ -23,14 +23,17 @@ export interface LibraryItem {
 type Filter = "all" | "monitored" | "unmonitored" | "missing" | "complete" | "continuing" | "ended";
 type Sort = "title" | "year" | "added" | "size" | "missing";
 
-function usePosterCols(ref: React.RefObject<HTMLDivElement | null>) {
+// Takes the element itself (not a ref): the grid only mounts after the library loads, and a
+// ref change doesn't re-run the effect, so the width was never measured on first visit.
+function usePosterCols(el: HTMLDivElement | null) {
   const [w, setW] = useState(1000);
   useEffect(() => {
-    if (!ref.current) return;
+    if (!el) return;
+    setW(el.clientWidth);
     const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
-    ro.observe(ref.current);
+    ro.observe(el);
     return () => ro.disconnect();
-  }, [ref]);
+  }, [el]);
   const cols = Math.max(2, Math.floor((w + 16) / (w < 640 ? 128 : 164)));
   const colW = (w - (cols - 1) * 16) / cols;
   return { cols, rowH: Math.round(colW * 1.5 + 62) };
@@ -44,8 +47,10 @@ export function ArrLibraryTab({ app }: { app: Integration }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("title");
   const [search, setSearch] = useState("");
-  const gridRef = useRef<HTMLDivElement>(null);
-  const { cols, rowH } = usePosterCols(gridRef);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+  const setGrid = useCallback((el: HTMLDivElement | null) => { gridRef.current = el; setGridEl(el); }, []);
+  const { cols, rowH } = usePosterCols(gridEl);
   useEffect(() => localStorage.setItem("arrhub-lib-view", view), [view]);
 
   const items = useMemo(() => {
@@ -106,10 +111,10 @@ export function ArrLibraryTab({ app }: { app: Integration }) {
       {items.length === 0 ? (
         <EmptyState icon={isSeries ? Tv : Clapperboard} title="Nothing here">{q.data?.length ? "No items match these filters." : `${app.name} has no ${isSeries ? "series" : "movies"} yet.`}</EmptyState>
       ) : (
-        <div ref={gridRef} role={view === "grid" ? "list" : "table"} aria-label="Library" style={{ height: virt.getTotalSize(), position: "relative" }}>
+        <div ref={setGrid} role={view === "grid" ? "list" : "table"} aria-label="Library" style={{ height: virt.getTotalSize(), position: "relative" }}>
           {view === "list" && <div role="row" className="sr-only"><span role="columnheader">Title</span></div>}
           {virt.getVirtualItems().map((row) => (
-            <div key={row.key} style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virt.options.scrollMargin}px)` }}>
+            <div key={row.key} ref={virt.measureElement} data-index={row.index} className={view === "grid" ? "pb-4" : "pb-2"} style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${row.start - virt.options.scrollMargin}px)` }}>
               {view === "grid" ? (
                 <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
                   {items.slice(row.index * cols, row.index * cols + cols).map((i) => <PosterCard key={i.id} app={app} item={i} isSeries={isSeries} onOpen={() => open(i.id)} />)}
