@@ -271,6 +271,29 @@ class TimelineMixin:
             out.append(ev)
         return sorted(out, key=lambda e: e["ts"] or "")
 
+    async def searching_for(self: Any, item_id: int, wanted: bool) -> dict | None:
+        """A search command Sonarr/Radarr is running (or has queued) right now that covers this item.
+
+        Matches item searches by id (SeriesSearch/SeasonSearch/MoviesSearch/EpisodeSearch) and, when the item
+        still wants files, the app-wide Missing/Cutoff-unmet searches. RSS sync is not counted: it is passive."""
+        cmds = await self.get(f"{self.api_prefix}/command")
+        live = [c for c in cmds or [] if str(c.get("status") or "").lower() in ("queued", "started")]
+        episode_cmds = [c for c in live if c.get("name") == "EpisodeSearch"]
+        episode_ids: set[int] = set()
+        if episode_cmds and self.kind == "series":
+            eps = await self.get(f"{self.api_prefix}/episode", params={"seriesId": item_id})
+            episode_ids = {e.get("id") for e in eps or []}
+        for c in live:
+            name, body = c.get("name") or "", c.get("body") or {}
+            ids = set(body.get("movieIds") or []) | ({body["seriesId"]} if body.get("seriesId") is not None else set())
+            hit = (name in ("SeriesSearch", "SeasonSearch", "MoviesSearch") and item_id in ids) or \
+                  (name == "EpisodeSearch" and episode_ids & set(body.get("episodeIds") or [])) or \
+                  (wanted and name in ("MissingEpisodeSearch", "CutoffUnmetEpisodeSearch", "MissingMoviesSearch", "CutoffUnmetMoviesSearch"))
+            if hit:
+                return {"name": name, "status": str(c.get("status")).lower(), "started": c.get("started") or c.get("queued"),
+                        "message": c.get("message")}
+        return None
+
     async def queue_for(self: Any, item_id: int) -> list[dict]:
         q = await self.queue()
         return [i for i in q["items"] if i.get("media_id") == item_id]

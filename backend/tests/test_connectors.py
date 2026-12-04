@@ -196,3 +196,22 @@ async def test_proxmox_activity_names_guests():
     a = await c.activity()
     assert [(e["kind"], e["title"]) for e in a] == [("failed", "LXC 106 backed up"), ("power", "LXC 105 (sonarr) started")]
     assert "disk full" in a[0]["detail"]
+
+
+@respx.mock
+async def test_qbittorrent_login_explains_failures():
+    base = "http://192.168.1.10:8080/api/v2"
+    creds = {"username": "admin", "password": "x"}
+    login = respx.post(f"{base}/auth/login").mock(return_value=httpx.Response(200, text="Fails."))
+    res = await QBittorrentConnector(cfg(8080, creds=creds)).test_connection()
+    assert res.error_kind == "auth" and "username or password is wrong" in res.message
+    assert login.calls[0].request.headers["Referer"] == "http://192.168.1.10:8080"
+    login.mock(return_value=httpx.Response(403, text="Your IP address has been banned"))
+    res = await QBittorrentConnector(cfg(8080, creds=creds)).test_connection()
+    assert "banned" in res.message
+    # success via cookie with an empty body
+    login.mock(return_value=httpx.Response(204, headers={"set-cookie": "QBT_SID_8080=abc; path=/"}))
+    respx.get(f"{base}/app/version").mock(return_value=httpx.Response(200, text="v5.1.0"))
+    respx.get(f"{base}/app/webapiVersion").mock(return_value=httpx.Response(200, text="2.11.4"))
+    res = await QBittorrentConnector(cfg(8080, creds=creds)).test_connection()
+    assert res.ok and res.version == "5.1.0"

@@ -43,11 +43,28 @@ class QBittorrentConnector(BaseConnector):
     async def _login(self) -> None:
         if not self.creds.get("username"):
             return
-        resp = await self.request("POST", "/api/v2/auth/login", expect_json=False,
-                                  data={"username": self.creds.get("username", ""), "password": self.creds.get("password", "")},
-                                  headers={"Referer": self.cfg.base_url})
-        if resp.text.strip() != "Ok.":
-            raise ConnectorError("auth", "qBittorrent rejected the username/password")
+        try:
+            resp = await self.request("POST", "/api/v2/auth/login", expect_json=False,
+                                      data={"username": self.creds.get("username", ""), "password": self.creds.get("password", "")},
+                                      headers={"Referer": self.cfg.base_url, "Origin": self.cfg.base_url})
+        except ConnectorError as e:
+            if e.status_code == 403:
+                raise ConnectorError("auth", "qBittorrent has temporarily banned ArrHub's IP after too many failed logins. "
+                                     "Wait for the ban to expire (Options → Web UI → ban duration) or restart qBittorrent, "
+                                     "then test again with the right password", 403) from e
+            if e.status_code == 401:
+                raise ConnectorError("auth", "qBittorrent refused the login request itself (HTTP 401). If it sits behind a reverse proxy "
+                                     "or uses Host header validation, add ArrHub's address under Options → Web UI → Security", 401) from e
+            raise
+        body = resp.text.strip()
+        # "Ok." on success. Some builds answer 204/empty and just set the session cookie.
+        if body == "Ok." or (not body and any("SID" in c.upper() for c in resp.cookies.keys())):
+            return
+        if body == "Fails.":
+            raise ConnectorError("auth", "qBittorrent says the username or password is wrong. Retype the password here: "
+                                 "a password manager may have filled in a different one, and recent qBittorrent "
+                                 "versions use a random temporary password (shown in its log) until you set your own")
+        raise ConnectorError("auth", f"qBittorrent didn't accept the login (HTTP {resp.status_code}: {body[:120] or 'empty reply'})")
 
     async def _session(self) -> None:
         if not self._logged_in:

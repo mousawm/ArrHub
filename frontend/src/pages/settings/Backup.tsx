@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SecretInput } from "@/components/ui/secret-input";
 import { ConfirmDialog, type DiffRow } from "@/components/ui/confirm-dialog";
 
 const MIN_PASSPHRASE = 12;
@@ -71,10 +72,10 @@ function ExportCard() {
       <h2 className="text-base font-semibold">Export settings</h2>
       <form className="mt-4 grid max-w-md gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (ok) setConfirm(true); }}>
         <label><span className="font-medium">Passphrase for the file</span>
-          <Input className="mt-1" type="password" autoComplete="new-password" value={pp} onChange={(e) => setPp(e.target.value)} invalid={short} aria-describedby="pp-help" />
+          <SecretInput className="mt-1" value={pp} onChange={(e) => setPp(e.target.value)} invalid={short} aria-describedby="pp-help" />
           <span id="pp-help" className="mt-1 block text-xs text-faint">At least {MIN_PASSPHRASE} characters. A few random words work well.</span></label>
         <label><span className="font-medium">Repeat the passphrase</span>
-          <Input className="mt-1" type="password" autoComplete="new-password" value={pp2} onChange={(e) => setPp2(e.target.value)} invalid={mismatch} />
+          <SecretInput className="mt-1" value={pp2} onChange={(e) => setPp2(e.target.value)} invalid={mismatch} />
           {mismatch && <span className="mt-1 block text-xs text-err">The passphrases don't match.</span>}</label>
         <label><span className="font-medium">Your ArrHub password</span>
           <Input className="mt-1" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -134,7 +135,7 @@ function ImportCard() {
           <input type="file" accept=".arrhub,application/json,application/octet-stream" className="mt-1 block w-full text-sm file:me-3 file:rounded-lg file:border file:border-border file:bg-card file:px-3 file:py-1.5 file:text-sm"
             onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null); check.reset(); }} /></label>
         <label><span className="font-medium">Passphrase</span>
-          <Input className="mt-1" type="password" autoComplete="off" value={pp} onChange={(e) => { setPp(e.target.value); setPreview(null); }} /></label>
+          <SecretInput className="mt-1" value={pp} onChange={(e) => { setPp(e.target.value); setPreview(null); }} /></label>
         <div><Button type="submit" disabled={!file || !pp || check.isPending}>{check.isPending ? <Loader2 className="animate-spin" /> : <Upload />} Check file</Button></div>
         {check.isError && <p role="alert" className="flex items-start gap-2 text-err"><XCircle className="mt-0.5 size-4 shrink-0" />{errText(check.error)}</p>}
       </form>

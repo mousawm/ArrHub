@@ -68,9 +68,36 @@ def test_timeline_links_every_app(authed):
     dl = [s for s in t["steps"] if s["key"] == "downloading"]
     assert any(s["href"] == f"/app/{ids['qbit']}/queue?id=abc" for s in dl) and any(s["href"] == f"/app/{ids['radarr']}/queue?id=77" for s in dl)
     assert byk["available"]["detail"] == "Played 2×" and byk["available"]["external"].startswith("http://10.0.0.8:8096/web/")
-    assert byk["subtitles"]["state"] == "active" and "Arabic" in byk["subtitles"]["detail"]
+    # Arabic is missing but Bazarr isn't searching: outstanding, not "in progress"
+    assert byk["subtitles"]["state"] == "waiting" and "Arabic" in byk["subtitles"]["detail"]
     assert t["meta"]["poster"] == f"/api/integrations/{ids['seerr']}/image?path=/t/p/w342/abc.jpg" or t["meta"]["poster"].startswith(f"/api/integrations/{ids['seerr']}/image")
     assert t["errors"] == []
+
+
+@respx.mock
+def test_timeline_in_progress_only_while_apps_are_working(authed):
+    setup_apps(authed)
+    mock_radarr()
+    respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={"title": "Dune", "mediaInfo": {"requests": [
+        {"id": 1, "status": 1, "requestedBy": {"displayName": "Mona"}, "createdAt": "2024-01-01T09:00:00Z"}]}}))
+    respx.get(f"{R}/command").mock(return_value=httpx.Response(200, json=[
+        {"id": 9, "name": "MoviesSearch", "status": "started", "body": {"movieIds": [4]}, "started": "2024-01-03T00:00:00Z"},
+        {"id": 8, "name": "MoviesSearch", "status": "started", "body": {"movieIds": [5]}}]))
+    respx.get(f"{B}/movies").mock(return_value=httpx.Response(200, json={"data": [{"subtitles": [], "missing_subtitles": [{"name": "Arabic"}]}]}))
+    respx.get(f"{B}/system/jobs").mock(return_value=httpx.Response(200, json={"data": [
+        {"job_id": 3, "job_name": "Searching subtitles", "status": "running", "progress_message": "Dune (2021)",
+         "progress_value": 1, "progress_max": 4, "is_progress": True}]}))
+    respx.get(f"{B}/system/tasks").mock(return_value=httpx.Response(200, json={"data": []}))
+    t = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()
+    byk = {s["key"]: s for s in t["steps"]}
+    assert byk["requested"]["state"] == "waiting"  # awaiting approval is not work in progress
+    searching = [s for s in t["steps"] if s["key"] == "grabbed" and s["state"] == "active"]
+    assert searching and searching[0]["title"] == "Searching indexers"
+    assert byk["subtitles"]["state"] == "active" and byk["subtitles"]["progress"] == 25 and "Searching now" in byk["subtitles"]["detail"]
+    # Bazarr finishes: the step drops back to waiting
+    respx.get(f"{B}/system/jobs").mock(return_value=httpx.Response(200, json={"data": []}))
+    t = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()
+    assert {s["key"]: s for s in t["steps"]}["subtitles"]["state"] == "waiting"
 
 
 @respx.mock

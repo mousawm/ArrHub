@@ -124,7 +124,9 @@ def _step(key: str, state: str, title: str, detail: str = "", ts: str | None = N
 async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]:
     """Build the life of one movie/series across every configured app.
 
-    Step states: done | active | failed | pending | unknown (app offline/error).
+    Step states: done | active | waiting | failed | pending | unknown (app offline/error).
+    "active" means the app is working on this title right now (searching, downloading, importing,
+    translating). "waiting" means something is still outstanding but nothing is running for it.
     Apps that are not configured contribute no step at all.
     """
     kind = r["type"]
@@ -157,7 +159,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 r["tvdb"] = d.get("tvdb")
             meta["links"].append({"app": app_ref(row), **link(row, "requests", d["external"])})
             for q in d["requests"]:
-                state = {"declined": "failed", "pending": "active"}.get(q["status"], "done")
+                state = {"declined": "failed", "failed": "failed", "pending": "waiting"}.get(q["status"], "done")
                 steps.append(_step("requested", state, f"Requested{' (4K)' if q['is4k'] else ''}",
                                    f"by {q['requested_by'] or 'someone'} · {q['status']}" + (f" by {q['modified_by']}" if q.get("modified_by") and q["status"] in ("approved", "declined") else ""),
                                    q["created_at"], app_ref(row), f"/app/{row.id}/requests", f"{web_base(row)}{d['external']}"))
@@ -188,15 +190,15 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                                 "missing": it.get("missing"), "size": it.get("size"), "have": it.get("have"), "want": it.get("want")})
         r["tmdb"] = r.get("tmdb") or it.get("tmdb_id")
         r["imdb"] = r.get("imdb") or it.get("imdb_id")
-        hist_q = await gather([row], lambda c, i=it["id"]: _hist_and_queue(c, i))
+        hist_q = await gather([row], lambda c, i=it: _hist_and_queue(c, i))
         (res, errs2) = hist_q
         errors += errs2
         if not res:
             continue
-        hist, queue = res[0][1]
+        hist, queue, searching = res[0][1]
         for ev in hist:
             events.append({**ev, "app": app_ref(row)})
-        steps += _arr_steps(row, hist, queue, it)
+        steps += _arr_steps(row, hist, queue, it, searching)
         downloads += [(row, q) for q in queue]
         steps.append(_step("added", "done", f"In {row.name}", "monitored" if it.get("monitored") else "not monitored",
                            it.get("added"), app_ref(row), f"/app/{row.id}/library?item={it['id']}"))
@@ -212,7 +214,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
         errors += errs
         for crow, d in ok:
             if d:
-                st = "failed" if d.get("group") == "error" else ("done" if d.get("group") in ("completed", "seeding") else "active")
+                st = DOWNLOAD_STATE.get(d.get("group") or "", "waiting")
                 steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
                                    f"{d.get('progress', 0):.0f}%" + (f" · {d['name']}" if d.get("name") else ""), None, app_ref(crow),
                                    f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress")}))
@@ -223,7 +225,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
         baz_rows = [x for x in by_type.get("bazarr", []) if _usable(x, "subtitles_for")]
         row0, it0 = item_hits[0]
         if baz_rows:
-            ok, errs = await gather(baz_rows, lambda c: c.subtitles_for(kind, it0["id"]))
+            ok, errs = await gather(baz_rows, lambda c: c.subtitles_for(kind, it0["id"], it0.get("title") or meta["title"] or ""))
             errors += errs
             for brow, s in ok:
                 if s is None:
@@ -233,8 +235,17 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 detail = (f"Have {', '.join(s['have'])}" if s["have"] else "No subtitles yet") + (f" · missing {', '.join(miss)}" if miss else "")
                 if s.get("episodes_missing"):
                     detail += f" · {s['episodes_missing']} episode(s) missing"
-                steps.append(_step("subtitles", "active" if miss else ("done" if s["have"] else "pending"), "Subtitles", detail,
-                                   app=app_ref(brow), href=f"/app/{brow.id}"))
+                srch = s.get("searching")
+                if srch:
+                    state = "active"
+                    detail = f"Searching now · {srch.get('message') or 'looking for subtitles'} · " + detail
+                elif miss:
+                    state = "waiting"
+                    detail += " · Bazarr isn't searching right now (it retries on its schedule)"
+                else:
+                    state = "done" if s["have"] else "pending"
+                steps.append(_step("subtitles", state, "Searching for subtitles" if srch else "Subtitles", detail,
+                                   app=app_ref(brow), href=f"/app/{brow.id}", extra={"progress": (srch or {}).get("progress")}))
             for e in errs:
                 steps.append(_step("subtitles", "unknown", "Subtitles unavailable", e["message"], app=e))
 
@@ -284,7 +295,8 @@ def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, An
     latest: dict[str, dict] = {}
     for j in jobs:  # newest first: keep the latest job per target language
         latest.setdefault(j.get("target") or "?", j)
-    active = [j for j in latest.values() if j["status"] in ("pending", "in_progress")]
+    active = [j for j in latest.values() if j["status"] == "in_progress"]
+    queued = [j for j in latest.values() if j["status"] == "pending"]
     failed = [j for j in latest.values() if j["status"] in ("failed", "interrupted")]
     done = [j for j in latest.values() if j["status"] == "completed"]
     names = {x["code"]: x.get("name") or x["code"] for x in t.get("targets") or []}
@@ -295,9 +307,11 @@ def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, An
     if active:
         prog = next((j.get("progress") for j in active if j.get("progress") is not None), None)
         parts.append(f"Translating to {lang(active)}" + (f" ({prog}%)" if prog is not None else ""))
+    if queued:
+        parts.append(f"Queued for {lang(queued)}")
     if failed:
         parts.append(f"Failed for {lang(failed)}" + (f": {failed[0]['error'][:120]}" if failed[0].get("error") else ""))
-    state = "active" if active else "failed" if failed else "done" if done else "pending"
+    state = "active" if active else "waiting" if queued else "failed" if failed else "done" if done else "pending"
     if not parts:
         parts.append("No translations yet")
     ts = max((j.get("completed") or j.get("updated") or "" for j in latest.values()), default="") or None
@@ -317,12 +331,22 @@ def _ts(v: Any) -> str | None:
     return iso_ts(v)
 
 
-async def _hist_and_queue(c: Any, item_id: int) -> tuple[list[dict], list[dict]]:
-    hist, queue = await asyncio.gather(c.history_events(item_id), c.queue_for(item_id), return_exceptions=True)
-    return (hist if isinstance(hist, list) else []), (queue if isinstance(queue, list) else [])
+async def _hist_and_queue(c: Any, item: dict) -> tuple[list[dict], list[dict], dict | None]:
+    wanted = bool(item.get("missing")) or not (item.get("has_file") or (item.get("have") or 0) > 0)
+    hist, queue, srch = await asyncio.gather(c.history_events(item["id"]), c.queue_for(item["id"]), c.searching_for(item["id"], wanted),
+                                             return_exceptions=True)
+    return (hist if isinstance(hist, list) else []), (queue if isinstance(queue, list) else []), (srch if isinstance(srch, dict) else None)
 
 
-def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict) -> list[dict]:
+# Download-client group -> step state. Only groups where the client is moving data count as in progress.
+DOWNLOAD_STATE = {"downloading": "active", "checking": "active", "processing": "active", "completed": "done", "seeding": "done",
+                  "error": "failed", "stalled": "waiting", "queued": "waiting", "paused": "waiting"}
+# Sonarr/Radarr queue status -> (state, label) when not flagged for attention
+QUEUE_STATE = {"queued": ("waiting", "Queued in download client"), "paused": ("waiting", "Paused in download client"),
+               "delay": ("waiting", "Delayed (delay profile)"), "downloadclientunavailable": ("waiting", "Download client unavailable")}
+
+
+def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict, searching: dict | None = None) -> list[dict]:
     """Collapse Sonarr/Radarr history to the latest grab and import (series: counts)."""
     out = []
     ref_ = app_ref(row)
@@ -339,9 +363,25 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
     if fails and (not imports or fails[-1]["ts"] > imports[-1]["ts"]):
         f = fails[-1]
         out.append(_step("downloading", "failed", "Download failed", f["detail"], f["ts"], ref_, href))
+    if searching:
+        what = {"MissingEpisodeSearch": "missing episodes", "MissingMoviesSearch": "missing movies",
+                "CutoffUnmetEpisodeSearch": "upgrades", "CutoffUnmetMoviesSearch": "upgrades"}.get(searching["name"])
+        out.append(_step("grabbed", "active", f"Searching indexers{' (queued)' if searching['status'] == 'queued' else ''}",
+                         (f"{row.name} is searching all {what}" if what else f"{row.name} is searching for this title")
+                         + (f" · {searching['message']}" if searching.get("message") else ""), searching.get("started"), ref_, href))
     for q in queue:
-        state = "failed" if q.get("attention") else "active"
-        out.append(_step("downloading", state, f"In queue · {q.get('status') or 'downloading'}",
+        st = (q.get("status") or "").lower()
+        if q.get("attention"):
+            state, label = "failed", f"In queue · {st or 'needs attention'}"
+        elif st in QUEUE_STATE:
+            state, label = QUEUE_STATE[st]
+        elif q.get("tracked_state") == "importPending":
+            state, label = "waiting", "Downloaded · waiting to import"
+        elif q.get("tracked_state") == "importing":
+            state, label = "active", "Importing"
+        else:
+            state, label = "active", f"In queue · {st or 'downloading'}"
+        out.append(_step("downloading", state, label,
                          f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}" + (f" · {'; '.join(q['messages'])}" if q.get("messages") else ""),
                          None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client")}))
     if imports:
@@ -350,6 +390,8 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
         out.append(_step("imported", "done", "Imported", (last["detail"] or "") + extra, last["ts"], ref_, href))
     elif (item.get("has_file") or (item.get("have") or 0) > 0) and not queue:
         out.append(_step("imported", "done", "On disk", "Imported before history was kept", None, ref_, href))
-    elif not queue and not grabs:
-        out.append(_step("grabbed", "pending", "Waiting for a release", "monitored — searching on RSS" if item.get("monitored") else "not monitored", None, ref_, href))
+    elif not queue and not grabs and not searching:
+        out.append(_step("grabbed", "waiting" if item.get("monitored") else "pending", "Waiting for a release",
+                         "monitored — will grab when a release shows up on RSS or on the next search" if item.get("monitored") else "not monitored",
+                         None, ref_, href))
     return out
