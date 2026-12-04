@@ -114,9 +114,49 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
         return out
 
     async def episodes(self, series_id: int) -> list[dict[str, Any]]:
+        """Every episode of a series: what's on disk (quality, size), what's downloading, and what's still missing."""
         eps = await self.get("/api/v3/episode", params={"seriesId": series_id})
-        return [{"id": e.get("id"), "season": e.get("seasonNumber"), "episode": e.get("episodeNumber"), "title": e.get("title"),
-                 "has_file": e.get("hasFile"), "air_date": e.get("airDateUtc")} for e in eps or []]
+        r = await self.soft(files=self.get("/api/v3/episodefile", params={"seriesId": series_id}), queue=self.queue())
+        files = {f.get("id"): f for f in r["files"] or [] if isinstance(f, dict)}
+        queue = {q["episode_id"]: q for q in (r["queue"] or {}).get("items") or [] if q.get("episode_id") is not None and q.get("media_id") == series_id}
+        now = iso(datetime.now(timezone.utc))
+        out = []
+        for e in eps or []:
+            f = files.get(e.get("episodeFileId")) if e.get("hasFile") else None
+            q = queue.get(e.get("id"))
+            out.append({
+                "id": e.get("id"), "season": e.get("seasonNumber"), "episode": e.get("episodeNumber"), "title": e.get("title"),
+                "has_file": e.get("hasFile"), "air_date": e.get("airDateUtc"), "monitored": bool(e.get("monitored")),
+                "aired": bool(e.get("airDateUtc") and e["airDateUtc"] <= now),
+                "quality": ((f.get("quality") or {}).get("quality") or {}).get("name") if f else None,
+                "size": f.get("size") if f else None, "file": f.get("relativePath") if f else None,
+                "download": {"progress": q.get("progress"), "status": q.get("status"), "state": q.get("tracked_state"),
+                             "attention": q.get("attention"), "messages": q.get("messages")} if q else None,
+            })
+        return out
+
+    async def fetch_missing(self, series_id: int, episode_ids: list[int] | None = None, season: int | None = None) -> dict[str, Any]:
+        """Get the episodes a series is missing: monitor them (and the series) so Sonarr keeps looking, and search now for
+        the ones that have aired. Without episode ids, takes every missing episode (of one season, or of all regular seasons)."""
+        eps = await self.get("/api/v3/episode", params={"seriesId": series_id})
+        wanted = set(episode_ids or [])
+        pick = [e for e in eps or [] if not e.get("hasFile") and (
+            e.get("id") in wanted if episode_ids else (e.get("seasonNumber") == season if season is not None else (e.get("seasonNumber") or 0) > 0))]
+        if not pick:
+            raise ConnectorError("config", "Nothing is missing there")
+        now = iso(datetime.now(timezone.utc))
+        aired = [e["id"] for e in pick if e.get("airDateUtc") and e["airDateUtc"] <= now]
+        unmonitored = [e["id"] for e in pick if not e.get("monitored")]
+        series = await self.get(f"/api/v3/series/{series_id}")
+        series_monitored_now = not series.get("monitored")
+        if series_monitored_now:
+            await self.request("PUT", "/api/v3/series/editor", json={"seriesIds": [series_id], "monitored": True})
+        if unmonitored:
+            await self.request("PUT", "/api/v3/episode/monitor", json={"episodeIds": unmonitored, "monitored": True})
+        cmd = await self.request("POST", "/api/v3/command", json={"name": "EpisodeSearch", "episodeIds": aired}) if aired else None
+        self.memo.pop("library", None)
+        return {"episodes": len(pick), "searching": len(aired), "upcoming": len(pick) - len(aired), "monitored": len(unmonitored),
+                "series_monitored": series_monitored_now, "command": self._command(cmd) if cmd else None}
 
     def _history_label(self, h: dict) -> str:
         s, e = h.get("series") or {}, h.get("episode") or {}

@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import {
-  ArrowLeft, Captions, CircleCheck, CircleDashed, CircleHelp, CirclePause, CircleX, Clapperboard, Download, ExternalLink, Eye, FolderInput, GitCommitHorizontal,
-  ImageOff, Inbox, Languages, Library, LoaderCircle, Plus, RefreshCw, Route, Search, TriangleAlert, Tv, type LucideIcon,
-} from "lucide-react";
-import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef, type StepState } from "@/lib/crossapp";
-import { STAGES, currentStage, journeyHref, journeyStages, stageHint, useJourneys, type AppNames, type JourneyItem, type StageKey } from "@/lib/journey";
+import { ArrowLeft, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
+import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef } from "@/lib/crossapp";
+import { STAGES, currentStage, journeyHref, journeyStages, stageHint, useJourneyLibrary, useJourneys, type AppNames, type JourneyItem } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import { appErr } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
@@ -18,35 +15,63 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, timeAgo } from "@/lib/utils";
+import { LibraryView } from "./journey/Library";
+import { LibraryContents } from "./journey/Contents";
+import { STAGE_ICON, STATE, TABS, tabOf, type JourneyTab } from "./journey/shared";
 
-const STATE: Record<StepState, { icon: LucideIcon; label: string; text: string; ring: string; line: string }> = {
-  done: { icon: CircleCheck, label: "Done", text: "text-ok", ring: "border-ok/50 bg-ok/10", line: "bg-ok/50" },
-  active: { icon: LoaderCircle, label: "In progress", text: "text-sky-500", ring: "border-sky-500/50 bg-sky-500/10", line: "bg-border" },
-  waiting: { icon: CirclePause, label: "Waiting", text: "text-amber-500", ring: "border-amber-500/50 bg-amber-500/10", line: "bg-border" },
-  failed: { icon: CircleX, label: "Problem", text: "text-err", ring: "border-err/50 bg-err/10", line: "bg-border" },
-  pending: { icon: CircleDashed, label: "Not yet", text: "text-faint", ring: "border-border bg-card", line: "bg-border" },
-  unknown: { icon: CircleHelp, label: "Unknown", text: "text-warn", ring: "border-warn/50 bg-warn/10", line: "bg-border" },
-};
-const STAGE_ICON: Record<StageKey | string, LucideIcon> = {
-  requested: Inbox, approved: CircleCheck, added: Library, search: Search, grabbed: Search, download: Download, downloading: Download,
-  import: FolderInput, imported: FolderInput, subtitles: Captions, translate: Languages, translated: Languages, available: Tv, watched: Eye,
-};
-
-/** Home → Media journey: follow titles from request to playback, and see how the stack moves them along. */
+/** Home → Media journey: every movie and show, what each has and misses, and where titles are on their way. */
 export function JourneyPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const ref = parseRef(params);
+  const tab = tabOf(params.get("tab"));
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-end gap-4">
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-faint"><Route className="size-3.5" /> Home</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Media journey</h1>
-          <p className="mt-1 text-sm text-muted">Follow a movie or show from the moment it's requested until someone watches it.</p>
+          <p className="mt-1 text-sm text-muted">Every movie and show you have: what's on disk, what's missing, and where each title is on its way to your media server.</p>
         </div>
         <TitleSearch />
       </header>
-      {ref ? <TitleJourney r={ref} /> : <Overview />}
+      {ref ? <TitleJourney r={ref} from={params.get("from")} /> : (
+        <>
+          <JourneyTabs tab={tab} onChange={(t) => setParams(t === "way" ? {} : { tab: t }, { replace: true })} />
+          <div role="tabpanel" id={`journey-${tab}`} aria-labelledby={`journey-tab-${tab}`}>
+            {tab === "way" ? <Overview /> : <LibraryView key={tab} kind={tab === "movies" ? "movie" : "series"} />}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function JourneyTabs({ tab, onChange }: { tab: JourneyTab; onChange: (t: JourneyTab) => void }) {
+  // counts appear once a tab's data has been loaded (cached by React Query)
+  const movies = useJourneyLibrary("movie", tab === "movies").data;
+  const shows = useJourneyLibrary("series", tab === "shows").data;
+  const count: Partial<Record<JourneyTab, number>> = { movies: movies?.items.length, shows: shows?.items.length };
+  const move = (e: React.KeyboardEvent, i: number) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    const next = TABS[(i + d + TABS.length) % TABS.length].key;
+    onChange(next);
+    requestAnimationFrame(() => document.getElementById(`journey-tab-${next}`)?.focus());
+  };
+  return (
+    <div role="tablist" aria-label="Media journey" className="flex gap-1 overflow-x-auto border-b border-border scrollbar-thin">
+      {TABS.map((t, i) => {
+        const Icon = t.key === "movies" ? Clapperboard : t.key === "shows" ? Tv : Route;
+        const on = t.key === tab;
+        return (
+          <button key={t.key} id={`journey-tab-${t.key}`} type="button" role="tab" aria-selected={on} aria-controls={`journey-${t.key}`} tabIndex={on ? 0 : -1}
+            onClick={() => onChange(t.key)} onKeyDown={(e) => move(e, i)}
+            className={cn("relative flex items-center gap-1.5 whitespace-nowrap px-3 pb-2.5 pt-1 text-sm transition-colors", on ? "text-fg" : "text-muted hover:text-fg")}>
+            <Icon className="size-4" />{t.label}{count[t.key] != null && <span className="tabular text-xs text-faint">{count[t.key]}</span>}
+            {on && <motion.span layoutId="journey-tab" className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-fg" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -104,7 +129,7 @@ function Overview() {
         <h2 className="text-sm font-semibold">How a title travels through your stack</h2>
         <p className="mt-1 text-sm text-muted">Each step is handled by one of your apps. Steps without an app are skipped.</p>
         <ol className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5" aria-label="Journey steps">
-          {STAGES.filter((s) => s.key !== "watched").map((s, n) => {
+          {STAGES.map((s, n) => {
             const apps = enabled.filter((i) => s.apps.includes(i.type));
             const Icon = STAGE_ICON[s.key];
             const missing = apps.length === 0;
@@ -151,7 +176,7 @@ function Overview() {
           <EmptyState icon={TriangleAlert} title="Couldn't load journeys" action={<Button onClick={() => q.refetch()}><RefreshCw /> Retry</Button>}>{appErr(q.error)}</EmptyState>
         ) : shown.length === 0 ? (
           <EmptyState icon={Route} title="Nothing on its way right now">
-            Titles show up here when they're requested, grabbed, downloaded, imported or watched. Search above to follow any title in your library.
+            Titles show up here when they're requested, grabbed, downloaded or imported. Browse Movies or Shows to see everything in your library.
           </EmptyState>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Titles on their way">
@@ -211,7 +236,7 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
 }
 
 // ---- one title -------------------------------------------------------------------------------------------
-function TitleJourney({ r }: { r: MediaRef }) {
+function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const q = useTimeline(r);
   const meta = useConnectorMap();
   const integrations = useIntegrations().data ?? [];
@@ -230,7 +255,9 @@ function TitleJourney({ r }: { r: MediaRef }) {
   const done = stages.filter((x) => x.state === "done").length;
   return (
     <div className="space-y-5">
-      <Link to="/journey" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg"><ArrowLeft className="size-4 rtl:rotate-180" /> All journeys</Link>
+      <Link to={from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
+        <ArrowLeft className="size-4 rtl:rotate-180" /> {from === "movies" ? "All movies" : from === "shows" ? "All shows" : "All journeys"}
+      </Link>
       <Card className="flex gap-4 p-4 sm:gap-5 sm:p-5">
         <div className="aspect-[2/3] w-16 shrink-0 self-start overflow-hidden rounded-xl border border-border bg-bg-subtle sm:w-24">
           {t.meta.poster ? <img src={t.meta.poster} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full place-items-center text-faint"><ImageOff className="size-5" /></div>}
@@ -324,6 +351,8 @@ function TitleJourney({ r }: { r: MediaRef }) {
           )}
         </>
       )}
+
+      <LibraryContents t={t} kind={r.type} />
     </div>
   );
 }

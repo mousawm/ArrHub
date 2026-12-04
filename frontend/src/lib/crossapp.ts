@@ -9,8 +9,6 @@ export type StepState = "done" | "active" | "waiting" | "failed" | "pending" | "
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
-  /** Media server step: how often it was played. */
-  plays?: number; watched?: boolean;
   /** Lingarr step: lets the Timeline start a translation for this title (D27). */
   translate?: { integration_id: number; media_type: "Movie" | "Show"; media_id: number; title: string; targets: { code: string; name: string }[]; done: string[] };
 }
@@ -18,9 +16,12 @@ export interface TimelineEvent { ts: string | null; kind: string; title: string;
 export interface Timeline {
   ref: MediaRef;
   meta: { title: string | null; year: number | null; type: string; poster: string | null; overview?: string | null;
-    links: { app: AppRef; href: string | null; external: string | null }[] };
+    links: { app: AppRef; href: string | null; external: string | null }[];
+    /** Every Sonarr/Radarr copy of the title (e.g. a regular and a 4K instance). */
+    arr_items?: ArrCopy[] };
   steps: TimelineStep[]; events: TimelineEvent[]; errors: AppError[]; apps_considered: string[];
 }
+export interface ArrCopy extends AppRef { item_id: number; monitored: boolean | null; has_file: boolean; missing: number | null; size: number | null; have?: number | null; want?: number | null }
 export interface SearchItem { title: string; subtitle?: string | null; image: string | null; timeline: MediaRef | null; href: string | null; external: string | null }
 export interface SearchResult { q: string; groups: { app: AppRef; items: SearchItem[] }[]; errors: AppError[] }
 export interface ActivityEvent { ts: string; kind: string; title: string; detail: string; timeline: MediaRef | null; app: AppRef; href: string | null; external: string | null }

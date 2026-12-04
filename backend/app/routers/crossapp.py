@@ -33,6 +33,11 @@ async def journeys(db: Session = Depends(get_db)):
     return await crossapp.journeys(_rows(db))
 
 
+@router.get("/journeys/library")
+async def journey_library(type: Literal["movie", "series"], db: Session = Depends(get_db)):
+    return await crossapp.library(_rows(db), type)
+
+
 @router.get("/timeline")
 async def timeline(type: Literal["movie", "series"], tmdb: int | None = Query(None, ge=1), tvdb: int | None = Query(None, ge=1),
                    imdb: str | None = Query(None, pattern=r"^tt\d{5,10}$"), title: str | None = Query(None, max_length=200),

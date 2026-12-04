@@ -12,7 +12,7 @@ from urllib.parse import quote
 from typing import Any, Awaitable, Callable
 
 from ..connectors import BaseConnector, get_connector_class
-from ..connectors.base import ConnectorError
+from ..connectors.base import ConnectorError, ref
 from ..db import Integration
 from .integrations import connection_config
 from .poller import poller
@@ -187,8 +187,10 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
         if not meta["poster"] and it.get("poster"):
             meta["poster"] = image_url(row, it["poster"])
         meta["links"].append({"app": app_ref(row), **link(row, f"library?item={it['id']}")})
-        meta.setdefault("arr", {**app_ref(row), "item_id": it["id"], "monitored": it.get("monitored"), "has_file": bool(it.get("has_file") or (it.get("have") or 0) > 0),
-                                "missing": it.get("missing"), "size": it.get("size"), "have": it.get("have"), "want": it.get("want")})
+        arr = {**app_ref(row), "item_id": it["id"], "monitored": it.get("monitored"), "has_file": bool(it.get("has_file") or (it.get("have") or 0) > 0),
+               "missing": it.get("missing"), "size": it.get("size"), "have": it.get("have"), "want": it.get("want")}
+        meta.setdefault("arr", arr)
+        meta.setdefault("arr_items", []).append(arr)
         r["tmdb"] = r.get("tmdb") or it.get("tmdb_id")
         r["imdb"] = r.get("imdb") or it.get("imdb_id")
         hist_q = await gather([row], lambda c, i=it: _hist_and_queue(c, i))
@@ -263,7 +265,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             for e in errs:
                 steps.append(_step("translated", "unknown", "Translation unavailable", e["message"], app=e))
 
-    # 6) Media servers: availability + plays
+    # 6) Media servers: availability (watch history is per user, so it isn't part of the journey)
     ms_rows = [x for x in rows if x.type in ("jellyfin", "plex") and _usable(x, "find")]
     if ms_rows and (meta["title"] or r.get("title")):
         look = {**r, "title": meta["title"] or r.get("title"), "year": meta["year"] or r.get("year")}
@@ -273,11 +275,8 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             if not f:
                 steps.append(_step("available", "pending", f"Not in {mrow.name} yet", "", app=app_ref(mrow)))
                 continue
-            plays = f.get("play_count") or 0
-            detail = f"Played {plays}×" if plays else ("Watched" if f.get("played") else "Not watched yet")
-            steps.append(_step("available", "done", f"Available in {mrow.name}", detail, _ts(f.get("added")), app_ref(mrow),
-                               None, f"{web_base(mrow)}{f['external']}" if f.get("external") else None,
-                               extra={"plays": plays, "watched": bool(plays or f.get("played"))}))
+            steps.append(_step("available", "done", f"Available in {mrow.name}", "Ready to play", _ts(f.get("added")), app_ref(mrow),
+                               None, f"{web_base(mrow)}{f['external']}" if f.get("external") else None))
             if f.get("external"):
                 meta["links"].append({"app": app_ref(mrow), "href": None, "external": f"{web_base(mrow)}{f['external']}"})
         for e in errs:
@@ -401,13 +400,13 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
 
 # ---- media journeys: every title currently on its way from request to playback ----------------------------
 JOURNEY_STAGES = [("requested", "Requested"), ("approved", "Approved"), ("grabbed", "Grabbed"), ("downloading", "Downloading"),
-                  ("imported", "In library"), ("subtitles", "Subtitles"), ("translated", "Translated"), ("watched", "Watched")]
+                  ("imported", "In library"), ("subtitles", "Subtitles"), ("translated", "Translated")]
 _STAGE_INDEX = {k: n for n, (k, _) in enumerate(JOURNEY_STAGES)}
 # activity kind -> (stage, state)
 KIND_STAGE = {"requested": ("requested", "waiting"), "approved": ("approved", "done"), "declined": ("approved", "failed"),
               "grabbed": ("grabbed", "done"), "failed": ("downloading", "failed"), "finished": ("downloading", "done"),
-              "imported": ("imported", "done"), "subtitle": ("subtitles", "done"), "translated": ("translated", "done"),
-              "watched": ("watched", "done"), "playing": ("watched", "active"), "stopped": ("watched", "done")}
+              "imported": ("imported", "done"), "subtitle": ("subtitles", "done"), "translated": ("translated", "done")}
+NO_JOURNEY_EVENTS = ("jellyfin", "plex")  # their activity is playback, which is per user and not part of a title's journey
 JOURNEY_DAYS = 21
 JOURNEY_LIMIT = 80
 _journey_cache: dict[str, tuple[float, Any]] = {}
@@ -436,7 +435,7 @@ async def _journey_sources(c: BaseConnector) -> dict[str, Any]:
 async def journeys(rows: list[Integration]) -> dict[str, Any]:
     """Group recent activity and live queues by title, and place each title at the furthest stage it has reached."""
     from datetime import datetime, timedelta, timezone
-    rows = [r for r in rows if _usable(r, "activity")]
+    rows = [r for r in rows if r.type not in NO_JOURNEY_EVENTS and _usable(r, "activity")]
     key = ",".join(str(r.id) for r in rows)
     hit = _journey_cache.get(key)
     if hit and time.monotonic() - hit[0] < ACTIVITY_TTL_S:
@@ -461,7 +460,6 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
         return root
 
     entries: list[tuple[str, dict]] = []  # (first key, entry)
-    loose: list[tuple[Integration, dict]] = []  # media-server events without ids, matched by title later
     for row, src in ok:
         for e in src.get("events") or []:
             if (e.get("ts") or "") < since or e.get("kind") not in KIND_STAGE:
@@ -478,8 +476,6 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
                 keys = _ref_keys(tl)
                 union(keys)
                 entries.append((keys[0], {**entry, "ref": tl}))
-            elif row.type in ("jellyfin", "plex"):
-                loose.append((row, entry))
         for q in src.get("queue") or []:
             tl = q.get("timeline")
             if not tl:
@@ -505,14 +501,6 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
     groups: dict[str, list[dict]] = {}
     for k, entry in entries:
         groups.setdefault(find(k), []).append(entry)
-    # watch events from media servers: attach by title to titles we already follow
-    titles = {g: _norm(next((e["ref"].get("title") for e in es if e["ref"].get("title")), "")) for g, es in groups.items()}
-    for row, entry in loose:
-        t = _norm(entry["title"])
-        g = next((g for g, n in titles.items() if len(n) >= 4 and f" {n} " in f" {t} "), None)
-        if g:
-            groups[g].append({**entry, "ref": groups[g][0]["ref"]})
-
     items = []
     for g, es in groups.items():
         es.sort(key=lambda e: (e["ts"] or "", e.get("live", False)))
@@ -548,3 +536,41 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
 
 def clear_journey_cache() -> None:
     _journey_cache.clear()
+
+
+# ---- the whole library: every movie or show in Radarr/Sonarr, with its journey stage when on its way --------
+LIBRARY_KEYS = ("id", "title", "sort_title", "year", "monitored", "status", "have", "want", "missing", "percent", "has_file",
+                "available", "seasons", "added", "size", "file_quality", "next_airing", "network", "studio")
+
+
+async def library(rows: list[Integration], kind: str) -> dict[str, Any]:
+    """Every title in every Radarr (movies) or Sonarr (series), one entry per title across instances."""
+    arr_type = "radarr" if kind == "movie" else "sonarr"
+    arr_rows = [r for r in rows if r.type == arr_type and _usable(r, "library")]
+    (ok, errors), flight = await asyncio.gather(gather(arr_rows, lambda c: c.library()), journeys(rows))
+    on_way: dict[str, dict] = {}
+    for j in flight["items"]:
+        if j["type"] == kind:
+            for k in _ref_keys(j["ref"]):
+                on_way.setdefault(k, j)
+    items: dict[str, dict] = {}
+    for row, lib in ok:
+        for x in lib or []:
+            r = ref(kind, x.get("title"), x.get("tmdb_id"), x.get("tvdb_id"), x.get("imdb_id"), x.get("year"))
+            if not r:
+                continue
+            keys = _ref_keys(r)
+            copy = {**{k: x.get(k) for k in LIBRARY_KEYS}, "app": app_ref(row)}
+            hit = next((items[k] for k in keys if k in items), None)
+            if hit:
+                hit["copies"].append(copy)
+                continue
+            j = next((on_way[k] for k in keys if k in on_way), None)
+            entry = {"key": keys[0], "ref": r, "title": x.get("title"), "sort_title": x.get("sort_title") or "", "year": x.get("year"),
+                     "image": image_url(row, x.get("poster")), "copies": [copy],
+                     "journey": {k: j[k] for k in ("stage", "state", "detail", "progress", "ts")} if j else None}
+            for k in keys:
+                items[k] = entry
+    out = sorted({id(e): e for e in items.values()}.values(), key=lambda e: e["sort_title"])
+    return {"type": kind, "items": out, "errors": errors + [e for e in flight["errors"] if e["type"] == arr_type],
+            "stages": flight["stages"], "apps": [app_ref(r) for r in arr_rows]}

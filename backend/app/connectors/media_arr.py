@@ -74,7 +74,7 @@ class MediaArrConnector(ArrSettingsMixin, ServarrConnector):
                 "attention": tds in ("warning", "error") or state in ("importBlocked", "failedPending"),
                 "messages": messages(r), "protocol": r.get("protocol"), "client": r.get("downloadClient"),
                 "download_id": r.get("downloadId"), "indexer": r.get("indexer"), "output_path": r.get("outputPath"),
-                "added": r.get("added"),
+                "added": r.get("added"), "episode_id": r.get("episodeId"),
                 "timeline": self._history_ref(r) if hasattr(self, "_history_ref") else None,
                 "image": self.poster(((r.get("series") or r.get("movie") or {}).get("images"))),
             })
