@@ -8,6 +8,7 @@ NODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
 UPID_RE = re.compile(r"^UPID:[A-Za-z0-9.-]+:[0-9A-Fa-f]{8}:[0-9A-Fa-f]{8}:[0-9A-Fa-f]{8}:[a-z]+:[^:/]*:[^:/]+:$")
 TIMEFRAMES = {"hour", "day", "week", "month", "year"}
 POWER_ACTIONS = {"start", "shutdown", "reboot"}  # D22: graceful only, no hard stop, never node power
+PERM_RE = re.compile(r"Permission check failed \(([^,()]+),\s*([^()]+)\)")
 
 
 def _data(x: Any) -> Any:
@@ -39,6 +40,18 @@ class ProxmoxConnector(BaseConnector):
     def default_headers(self) -> dict[str, str]:
         tid, sec = str(self.creds.get("token_id", "")).strip(), str(self.creds.get("token_secret", "")).strip()
         return {**super().default_headers(), "Authorization": f"PVEAPIToken={tid}={sec}"}
+
+    def _handle(self, resp: Any, expect_json: bool) -> Any:
+        # Proxmox answers 403 when the token is valid but lacks a privilege (most often because the token was
+        # created with Privilege Separation and has no roles of its own). Say that, not "credentials rejected".
+        if resp.status_code == 403:
+            m = PERM_RE.search(f"{resp.reason_phrase} {resp.text[:500]}")
+            need = f" ({m.group(2).strip()} on {m.group(1).strip()})" if m else ""
+            raise ConnectorError(
+                "auth",
+                f"HTTP 403: the API token is valid but lacks permission{need}. In Proxmox, untick Privilege Separation "
+                "on the token, or grant it the PVEAuditor role on '/' (Datacenter → Permissions).", 403)
+        return super()._handle(resp, expect_json)
 
     async def fetch_version(self) -> tuple[str | None, dict[str, Any]]:
         if "!" not in str(self.creds.get("token_id", "")):
