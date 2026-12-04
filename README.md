@@ -122,13 +122,19 @@ On the **Proxmox host shell** (Datacenter → your node → **Shell**), run:
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/mousawm/ArrHub/main/scripts/proxmox-install.sh)"
 ```
-It asks a few questions (press Enter for the defaults: next free ID, 2 cores, 1 GB RAM, 8 GB disk, DHCP or a static IP, a root password or a generated one). It then creates an unprivileged Debian 12 container with Docker, installs ArrHub with a freshly generated secret key, and prints the address and root login. Open the address and create your admin account.
+A menu opens (arrow keys, Space and Enter):
+- **Default Settings**: 2 cores, 1 GB RAM, 512 MB swap, 8 GB disk, DHCP, a generated root password.
+- **Advanced Settings**: choose the container ID, hostname, root password, CPU/RAM/swap/disk, storage (with free space shown), bridge, VLAN, DHCP or a static IP and gateway, the ArrHub port, the optional **Update now** helper, and whether to copy the host's SSH keys.
 
-Already have a Debian/Ubuntu LXC or VM? Run this **inside** it instead:
+You see a summary and confirm before anything is created. The script then downloads the newest Debian 12 template, creates an unprivileged container (with *nesting* and *keyctl*, starts on boot, tagged `arrhub`), installs Docker and ArrHub with a fresh secret key, and prints the address and root login. Open the address and create your admin account.
+
+- **Update later:** run `arrhub-update` inside the container, or run the same command inside it (it detects the existing install). Or use *Settings → Updates* in ArrHub.
+- **Unattended:** set variables such as `CTID=150 IP=192.168.1.50/24 GATEWAY=192.168.1.1` and add `--yes` (the full list is at the top of the script).
+- **Existing Debian/Ubuntu LXC or VM:** run this **inside** it instead:
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/mousawm/ArrHub/main/scripts/install.sh)"
 ```
-Both scripts are safe to read first, and re-running `install.sh` keeps your `.env`. Prefer to do it by hand? Follow §1 and §2 below.
+Both scripts are short enough to read before running, and re-running `install.sh` keeps your `.env`. Prefer to do it by hand? Follow §1 and §2 below.
 
 ## 1. Create the ArrHub LXC on Proxmox
 
