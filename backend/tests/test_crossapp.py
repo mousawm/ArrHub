@@ -67,7 +67,7 @@ def test_timeline_links_every_app(authed):
     assert byk["grabbed"]["title"] == "Grabbed from NZBgeek"
     dl = [s for s in t["steps"] if s["key"] == "downloading"]
     assert any(s["href"] == f"/app/{ids['qbit']}/queue?id=abc" for s in dl) and any(s["href"] == f"/app/{ids['radarr']}/queue?id=77" for s in dl)
-    assert byk["available"]["detail"] == "Played 2×" and byk["available"]["external"].startswith("http://10.0.0.8:8096/web/")
+    assert byk["available"]["detail"] == "Ready to play" and "plays" not in byk["available"] and byk["available"]["external"].startswith("http://10.0.0.8:8096/web/")
     # Arabic is missing but Bazarr isn't searching: outstanding, not "in progress"
     assert byk["subtitles"]["state"] == "waiting" and "Arabic" in byk["subtitles"]["detail"]
     assert t["meta"]["poster"] == f"/api/integrations/{ids['seerr']}/image?path=/t/p/w342/abc.jpg" or t["meta"]["poster"].startswith(f"/api/integrations/{ids['seerr']}/image")
@@ -166,6 +166,7 @@ def test_journeys_place_each_title_at_its_furthest_stage(authed):
     ids = {"radarr": add(authed, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"}),
            "seerr": add(authed, type="seerr", name="Seerr", host="10.0.0.6", port=5055, credentials={"api_key": "k"}),
            "jelly": add(authed, type="jellyfin", name="Jellyfin", host="10.0.0.8", port=8096, credentials={"api_key": "k"})}
+    jelly_log = respx.get(f"{J}/System/ActivityLog/Entries").mock(return_value=httpx.Response(200, json={"Items": []}))
     dune = {"title": "Dune", "year": 2021, "tmdbId": 438631, "images": [{"coverType": "poster", "url": "/MediaCover/4/poster.jpg"}]}
     respx.get(f"{R}/history").mock(return_value=httpx.Response(200, json={"records": [
         {"eventType": "downloadFolderImported", "date": ago(3), "movieId": 4, "movie": dune, "data": {}},
@@ -181,12 +182,12 @@ def test_journeys_place_each_title_at_its_furthest_stage(authed):
         {"id": 2, "type": "tv", "status": 1, "createdAt": ago(2), "requestedBy": {"displayName": "Sam"}, "media": {"tmdbId": 1399, "tvdbId": 121361, "status": 2}}]}))
     respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={"title": "Dune", "releaseDate": "2021-09-15", "posterPath": "/d.jpg"}))
     respx.get(f"{SE}/tv/1399").mock(return_value=httpx.Response(200, json={"name": "Game of Thrones", "firstAirDate": "2011-04-17"}))
-    respx.get(f"{J}/System/ActivityLog/Entries").mock(return_value=httpx.Response(200, json={"Items": [
-        {"Type": "VideoPlaybackStopped", "Date": ago(0.5), "Name": "Mona has finished playing Dune on TV"}]}))
     r = authed.get("/api/journeys").json()
     by = {i["title"]: i for i in r["items"]}
     assert set(by) == {"Dune", "Arrival", "Game of Thrones"}  # "Old" is outside the window
-    assert by["Dune"]["stage"] == "watched" and {"requested", "approved", "grabbed", "imported", "watched"} <= set(by["Dune"]["reached"])
+    # playback is per user, so it isn't part of a journey: Dune ends in the library and Jellyfin isn't even asked
+    assert by["Dune"]["stage"] == "imported" and {"requested", "approved", "grabbed", "imported"} == set(by["Dune"]["reached"])
+    assert not jelly_log.called and "watched" not in [s["key"] for s in r["stages"]]
     assert by["Dune"]["image"].startswith(f"/api/integrations/{ids['seerr']}/image") or by["Dune"]["image"].startswith(f"/api/integrations/{ids['radarr']}/image")
     assert by["Arrival"]["stage"] == "downloading" and by["Arrival"]["state"] == "active" and by["Arrival"]["progress"] == 75.0
     assert by["Arrival"]["href"] == f"/app/{ids['radarr']}/queue?id=9"

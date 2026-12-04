@@ -111,6 +111,20 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
             raise ConnectorError("config", f"Choose a movie for {f.get('path')}")
         return import_common(f) | {"movieId": f["media_id"]}
 
+    async def fetch_missing(self, movie_id: int, episode_ids: list[int] | None = None, season: int | None = None) -> dict[str, Any]:
+        """Get a movie that has no file: monitor it so Radarr keeps looking, and search now if it has been released."""
+        m = await self.get(f"/api/v3/movie/{movie_id}")
+        if m.get("hasFile"):
+            raise ConnectorError("config", f"{m.get('title') or 'This movie'} already has a file")
+        monitored_now = not m.get("monitored")
+        if monitored_now:
+            await self.request("PUT", "/api/v3/movie/editor", json={"movieIds": [movie_id], "monitored": True})
+        released = bool(m.get("isAvailable"))
+        cmd = await self.request("POST", "/api/v3/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}) if released else None
+        self.memo.pop("library", None)
+        return {"episodes": 0, "searching": 1 if released else 0, "upcoming": 0 if released else 1, "monitored": 1 if monitored_now else 0,
+                "series_monitored": False, "command": self._command(cmd) if cmd else None}
+
     def _history_label(self, h: dict) -> str:
         m = h.get("movie") or {}
         return f"{m['title']} ({m['year']})" if m.get("title") and m.get("year") else (m.get("title") or h.get("sourceTitle") or "Unknown movie")

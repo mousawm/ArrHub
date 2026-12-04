@@ -426,6 +426,26 @@ async def task_run(iid: int, task_id: str, request: Request, db: Session = Depen
     return {"ok": True}
 
 
+class MissingIn(BaseModel):
+    episode_ids: list[int] | None = Field(None, max_length=5000)
+    season: int | None = Field(None, ge=0, le=1000)
+    label: str = Field("", max_length=300)  # human-readable target, audit only
+
+
+@router.post("/{iid}/library/{item_id}/missing")
+async def fetch_missing(iid: int, item_id: int, body: MissingIn, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """Ask Sonarr/Radarr for what a title is missing: monitor it and search now for whatever has been released."""
+    row = _row(db, iid)
+    _writable(row)
+    result = await _call(row, "fetch_missing", item_id, body.episode_ids or None, body.season)
+    audit(db, request, user, "library.get_missing", row.name, {"item": item_id, "target": body.label, "season": body.season,
+                                                                 "episodes": len(body.episode_ids or []), "searching": result.get("searching"),
+                                                                 "monitored": result.get("monitored")})
+    _after_write(row)
+    return result
+
+
 @router.post("/{iid}/library/monitor")
 async def set_monitored(iid: int, body: MonitorIn, request: Request, db: Session = Depends(get_db),
                         user: User = Depends(get_current_user)):

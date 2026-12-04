@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { timelineHref, type AppError, type AppRef, type MediaRef, type StepState, type Timeline, type TimelineStep } from "./crossapp";
+import type { CommandState } from "./apps";
 
 // ---- the board: titles on their way (GET /api/journeys) ----------------------------------------------
 export interface JourneyItem {
@@ -15,7 +16,7 @@ export function useJourneys() {
 }
 
 // ---- one title's journey, derived from its Media Timeline ---------------------------------------------
-export type StageKey = "requested" | "added" | "search" | "download" | "import" | "subtitles" | "translate" | "available" | "watched";
+export type StageKey = "requested" | "added" | "search" | "download" | "import" | "subtitles" | "translate" | "available";
 export interface JourneyStage {
   key: StageKey; label: string; apps: string[]; what: string;
   state: StepState; steps: TimelineStep[]; implied: boolean;
@@ -31,7 +32,6 @@ export const STAGES: { key: StageKey; label: string; apps: string[]; what: strin
   { key: "subtitles", label: "Subtitles", apps: ["bazarr"], what: "Bazarr finds subtitles in your languages." },
   { key: "translate", label: "Translation", apps: ["lingarr"], what: "Lingarr translates subtitles into the languages that are still missing." },
   { key: "available", label: "Ready to watch", apps: ["jellyfin", "plex"], what: "The media server adds it to your library." },
-  { key: "watched", label: "Watched", apps: ["jellyfin", "plex"], what: "Someone presses play." },
 ];
 
 const PRIORITY: StepState[] = ["active", "failed", "waiting", "unknown", "done", "pending"];
@@ -69,18 +69,13 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
     .map((d) => {
       const steps = byStage.get(d.key) ?? [];
       let state: StepState = steps.length ? PRIORITY.find((p) => steps.some((s) => s.state === p)) ?? "pending" : "pending";
-      if (d.key === "watched") {
-        const avail = byStage.get("available") ?? [];
-        const watched = avail.filter((s) => s.watched);
-        state = watched.length ? "done" : avail.some((s) => s.state === "done") ? "waiting" : "pending";
-        return { ...d, state, steps: watched, implied: false };
-      }
       if (d.key === "added" && steps.some((s) => s.key === "added")) state = "done";
       return { ...d, state, steps, implied: false };
     });
-  // a later stage that's done means earlier ones without news happened too (e.g. imported before history was kept)
+  // a later stage that's done or under way means earlier ones without news happened too
+  // (e.g. imported before history was kept, or an episode is downloading while the series itself waits for more)
   for (let i = stages.length - 2; i >= 0; i--) {
-    const later = stages.slice(i + 1).some((s) => s.state === "done" && s.key !== "watched" && s.key !== "subtitles" && s.key !== "translate");
+    const later = stages.slice(i + 1).some((s) => (s.state === "done" || s.state === "active") && s.key !== "subtitles" && s.key !== "translate");
     if (later && (stages[i].state === "pending" || stages[i].state === "waiting") && ["requested", "added", "search", "download"].includes(stages[i].key)) {
       if (stages[i].key === "requested" && stages[i].steps.length) continue; // "not requested" is a real answer, not a gap
       stages[i] = { ...stages[i], state: "done", implied: true };
@@ -133,9 +128,6 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     case "translate:pending": return `${n.lingarr} can translate existing subtitles into your missing languages. Nothing has been translated for this title yet.`;
     case "available:done": return `It's in ${n.media}, ready to play.`;
     case "available:pending": return `${n.media} hasn't picked it up yet. Library scans run on a schedule, or right away if ${n.arr} notifies ${n.media} (${n.arr} → Settings → Connections).`;
-    case "watched:done": return `Watched. That's the end of the journey.`;
-    case "watched:waiting": return `Ready, but nobody has watched it yet.`;
-    case "watched:pending": return `Once it's in ${n.media}, plays show up here.`;
     default:
       return s.state === "unknown" ? "The app couldn't be checked just now. Try again in a moment." : "";
   }
@@ -145,4 +137,80 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
 export function journeyHref(r: MediaRef): string | null {
   const t = timelineHref(r);
   return t ? t.replace(/^\/timeline/, "/journey") : null;
+}
+
+// ---- the whole library: every movie / show, with its journey stage when it's on its way -----------------
+export interface LibraryCopy {
+  app: AppRef; id: number; title: string; year: number | null; monitored: boolean | null; status: string | null;
+  have?: number | null; want?: number | null; missing: number | null; percent?: number | null; has_file: boolean;
+  available?: boolean | null; seasons?: number | null; added: string | null; size: number | null; file_quality?: string | null; next_airing?: string | null;
+}
+export interface LibraryTitle {
+  key: string; ref: MediaRef; title: string; sort_title: string; year: number | null; image: string | null; copies: LibraryCopy[];
+  journey: { stage: string; state: StepState; detail: string; progress: number | null; ts: string | null } | null;
+}
+export interface LibraryData { type: "movie" | "series"; items: LibraryTitle[]; errors: AppError[]; stages: { key: string; label: string }[]; apps: AppRef[] }
+
+export function useJourneyLibrary(type: "movie" | "series", enabled = true) {
+  return useQuery({ queryKey: ["journey-library", type], queryFn: () => api<LibraryData>(`/api/journeys/library?type=${type}`), refetchInterval: 60_000, retry: 1, enabled });
+}
+
+export type Shelf = "complete" | "missing" | "upcoming" | "unmonitored" | "empty";
+/** Where a title stands in the library, from its first (primary) Sonarr/Radarr copy. */
+export function shelfOf(t: LibraryTitle, kind: "movie" | "series"): Shelf {
+  const c = t.copies[0];
+  if (kind === "movie") {
+    if (c.has_file) return "complete";
+    if (!c.monitored) return "unmonitored";
+    return c.available === false ? "upcoming" : "missing";
+  }
+  if ((c.missing ?? 0) > 0) return c.monitored ? "missing" : "unmonitored";
+  if ((c.want ?? 0) === 0) return c.monitored ? "upcoming" : "empty";
+  return "complete";
+}
+export const SHELF: Record<Shelf, { label: string; tone: "ok" | "warn" | "muted" | "info" }> = {
+  complete: { label: "Complete", tone: "ok" },
+  missing: { label: "Missing", tone: "warn" },
+  upcoming: { label: "Not out yet", tone: "info" },
+  unmonitored: { label: "Not monitored", tone: "muted" },
+  empty: { label: "Nothing wanted", tone: "muted" },
+};
+
+// ---- what a title has and misses, and asking for the missing pieces ----------------------------------------
+export interface Episode {
+  id: number; season: number; episode: number; title: string | null; has_file: boolean; air_date: string | null; monitored: boolean; aired: boolean;
+  quality: string | null; size: number | null; file: string | null;
+  download: { progress: number | null; status: string | null; state: string | null; attention: boolean; messages: string[] } | null;
+}
+export type EpisodeState = "have" | "downloading" | "missing" | "upcoming";
+export const episodeState = (e: Episode): EpisodeState => (e.has_file ? "have" : e.download ? "downloading" : e.aired ? "missing" : "upcoming");
+
+export interface Season { season: number; episodes: Episode[]; have: number; missing: number; downloading: number; upcoming: number }
+/** Group episodes into seasons, regular seasons in order and specials last. */
+export function seasonsOf(eps: Episode[]): Season[] {
+  const by = new Map<number, Episode[]>();
+  for (const e of eps) by.set(e.season, [...(by.get(e.season) ?? []), e]);
+  return [...by.entries()]
+    .sort(([a], [b]) => (a === 0 ? 1e6 : a) - (b === 0 ? 1e6 : b))
+    .map(([season, list]) => {
+      const episodes = [...list].sort((a, b) => a.episode - b.episode);
+      const count = (s: EpisodeState) => episodes.filter((e) => episodeState(e) === s).length;
+      return { season, episodes, have: count("have"), missing: count("missing"), downloading: count("downloading"), upcoming: count("upcoming") };
+    });
+}
+
+export interface MissingResult { episodes: number; searching: number; upcoming: number; monitored: number; series_monitored: boolean; command: CommandState | null }
+
+/** Plain-language outcome of asking for missing pieces. */
+export function missingSummary(r: MissingResult, arr: string, kind: "movie" | "series"): string {
+  const bits: string[] = [];
+  if (kind === "movie") bits.push(r.searching ? `${arr} is searching for it now` : `It isn't out yet; ${arr} grabs it once it's released`);
+  else {
+    if (r.searching) bits.push(`${arr} is searching for ${r.searching} episode${r.searching === 1 ? "" : "s"} now`);
+    if (r.upcoming) bits.push(`${r.upcoming} more ${r.upcoming === 1 ? "is" : "are"} grabbed as ${r.upcoming === 1 ? "it airs" : "they air"}`);
+  }
+  if (r.series_monitored) bits.push("the series is monitored again");
+  else if (r.monitored) bits.push(kind === "movie" ? "it's monitored now" : `${r.monitored} episode${r.monitored === 1 ? " is" : "s are"} monitored now`);
+  const s = bits.join("; ");
+  return s ? s[0].toUpperCase() + s.slice(1) + "." : "";
 }

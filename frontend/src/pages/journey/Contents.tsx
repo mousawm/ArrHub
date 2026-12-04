@@ -1,0 +1,296 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { CalendarClock, ChevronDown, CircleCheck, CircleX, Download, Lock, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { api } from "@/lib/api";
+import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
+import type { ArrCopy, Timeline } from "@/lib/crossapp";
+import { episodeState, missingSummary, seasonsOf, type Episode, type MissingResult, type Season } from "@/lib/journey";
+import { useConnectorMap, useIntegrations } from "@/lib/queries";
+import type { Integration } from "@/lib/types";
+import { AppIcon } from "@/components/AppIcon";
+import { Bar, Pill } from "@/components/widgets/primitives";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn, formatBytes } from "@/lib/utils";
+
+type Kind = "movie" | "series";
+interface Ask { label: string; episode_ids?: number[]; season?: number }
+
+/** What the title has on disk and what it's missing, per Sonarr/Radarr copy, with a way to ask for the rest. */
+export function LibraryContents({ t, kind }: { t: Timeline; kind: Kind }) {
+  const integrations = useIntegrations().data ?? [];
+  const copies = t.meta.arr_items ?? [];
+  const arrName = kind === "movie" ? "Radarr" : "Sonarr";
+  const title = t.meta.title ?? "this title";
+  if (!copies.length) {
+    const seerr = integrations.find((i) => i.enabled && i.type === "seerr");
+    return (
+      <Card className="p-5">
+        <h2 className="text-base font-semibold">In your library</h2>
+        <p className="mt-1 text-sm text-muted">
+          {title} isn't in {arrName} yet, so there's nothing on disk.{" "}
+          {seerr ? <>Request it in <Link to={`/app/${seerr.id}`} className="underline underline-offset-2 hover:text-fg">{seerr.name}</Link>, or add it in {arrName}.</> : `Add it in ${arrName} to start its journey.`}
+        </p>
+      </Card>
+    );
+  }
+  return (
+    <section className="space-y-4" aria-label="In your library">
+      {copies.map((c) => {
+        const app = integrations.find((i) => i.id === c.id);
+        if (!app) return null;
+        return kind === "series"
+          ? <SeriesContents key={c.id} app={app} copy={c} title={title} showApp={copies.length > 1} />
+          : <MovieContents key={c.id} app={app} copy={c} title={title} showApp={copies.length > 1} />;
+      })}
+    </section>
+  );
+}
+
+function useGetMissing(app: Integration, itemId: number, kind: Kind) {
+  const qc = useQueryClient();
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["app", app.id] });
+    qc.invalidateQueries({ queryKey: ["journey-library"] });
+    qc.invalidateQueries({ queryKey: ["timeline"] });
+  };
+  return useMutation({
+    mutationFn: (a: Ask) => api<MissingResult>(`/api/apps/${app.id}/library/${itemId}/missing`, { method: "POST", json: a }),
+    onSuccess: (r, a) => {
+      toast.success(`Asked ${app.name} for ${a.label}`, { description: missingSummary(r, app.name, kind) });
+      refresh();
+      if (r.command) void followCommand(app, r.command, `Search for ${a.label}`).then(refresh);
+    },
+    onError: (e, a) => toast.error(`Couldn't ask for ${a.label}`, { description: appErr(e) }),
+  });
+}
+
+function Heading({ app, title, showApp, children }: { app: Integration; title: string; showApp: boolean; children?: React.ReactNode }) {
+  const meta = useConnectorMap();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="me-auto flex items-center gap-2 text-base font-semibold">
+        In your library
+        {showApp && <span className="inline-flex items-center gap-1.5 text-sm font-normal text-muted"><AppIcon icon={meta[app.type]?.icon ?? ""} accent={app.accent} size="xs" />{app.name}</span>}
+      </h2>
+      {children}
+      {isReadOnly(app) && <Pill><Lock className="size-3" /> Read-only</Pill>}
+      <span className="sr-only">{title}</span>
+    </div>
+  );
+}
+
+// ---- shows: seasons and episodes -----------------------------------------------------------------------------
+/** Episodes worth asking for: aired but missing, or not aired and nobody's watching for them yet. */
+const askable = (e: Episode) => { const s = episodeState(e); return s === "missing" || (s === "upcoming" && !e.monitored); };
+
+function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy: ArrCopy; title: string; showApp: boolean }) {
+  const q = useApp<Episode[]>(app.id, `library/${copy.item_id}/episodes`, { refetchMs: 30_000 });
+  const seasons = useMemo(() => seasonsOf(Array.isArray(q.data) ? q.data : []), [q.data]);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [confirm, setConfirm] = useState<(Ask & { eps: Episode[] }) | null>(null);
+  const ask = useGetMissing(app, copy.item_id, "series");
+  const ro = isReadOnly(app);
+  const regular = seasons.filter((s) => s.season > 0);
+  const all = regular.flatMap((s) => s.episodes);
+  const total = { have: sum(regular, "have"), missing: sum(regular, "missing"), downloading: sum(regular, "downloading"), upcoming: sum(regular, "upcoming"), episodes: all.length };
+  const wantAll = all.filter(askable);
+  const busy = (a: Partial<Ask>) => ask.isPending && ask.variables?.label === a.label;
+  const request = (a: Ask, eps: Episode[]) => (eps.length > 1 || !copy.monitored ? setConfirm({ ...a, eps }) : ask.mutate(a));
+  const toggle = (n: number) => setOpen((o) => { const x = new Set(o); if (x.has(n)) x.delete(n); else x.add(n); return x; });
+
+  if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /><Skeleton className="h-10" /></Card>;
+  if (q.isError) {
+    return (
+      <Card className="p-5">
+        <Heading app={app} title={title} showApp={showApp} />
+        <p className="mt-2 flex items-center gap-2 text-sm text-muted"><TriangleAlert className="size-4 text-warn" /> Couldn't load the episodes from {app.name}: {appErr(q.error)}
+          <Button size="sm" variant="ghost" onClick={() => q.refetch()}><RefreshCw /> Retry</Button></p>
+      </Card>
+    );
+  }
+  const allLabel = `everything ${title} is missing`;
+  return (
+    <Card className="p-5">
+      <Heading app={app} title={title} showApp={showApp}>
+        {!ro && wantAll.length > 0 && (
+          <Button size="sm" onClick={() => request({ label: allLabel, episode_ids: wantAll.map((e) => e.id) }, wantAll)} disabled={busy({ label: allLabel })}>
+            <Search /> Get all missing ({wantAll.length})
+          </Button>
+        )}
+      </Heading>
+      <p className="mt-1 text-sm text-muted">
+        <span className="font-medium text-fg">{total.have} of {total.episodes}</span> episodes on disk
+        {total.missing > 0 && <> · <span className="text-warn">{total.missing} missing</span></>}
+        {total.downloading > 0 && <> · <span className="text-sky-500">{total.downloading} downloading</span></>}
+        {total.upcoming > 0 && <> · {total.upcoming} not aired yet</>}
+        {!copy.monitored && <> · the series isn't monitored</>}
+      </p>
+      {seasons.length === 0 ? <p className="mt-4 text-sm text-muted">{app.name} doesn't list any episodes for this show yet.</p> : (
+        <ul className="mt-4 divide-y divide-border rounded-xl border border-border">
+          {seasons.map((s) => {
+            const want = s.episodes.filter(askable);
+            const label = `${title} ${s.season === 0 ? "specials" : `season ${s.season}`}`;
+            const isOpen = open.has(s.season);
+            return (
+              <li key={s.season}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+                  <button type="button" onClick={() => toggle(s.season)} aria-expanded={isOpen} className="flex min-w-0 flex-1 basis-full items-center gap-3 text-start sm:basis-0">
+                    <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform", !isOpen && "-rotate-90 rtl:rotate-90")} />
+                    <span className="w-20 shrink-0 text-sm font-medium">{s.season === 0 ? "Specials" : `Season ${s.season}`}</span>
+                    <Bar value={s.episodes.length ? (100 * s.have) / s.episodes.length : 0} accent={s.missing ? "var(--color-warn)" : "var(--color-ok)"} label={`${label} on disk`} className="hidden max-w-48 sm:block" />
+                    <SeasonCounts s={s} />
+                  </button>
+                  {!ro && want.length > 0 && (
+                    <Button size="sm" variant="secondary" className="ms-auto" onClick={() => request({ label, episode_ids: want.map((e) => e.id), season: s.season }, want)} disabled={busy({ label })}
+                      aria-label={`Get missing episodes of ${s.season === 0 ? "the specials" : `season ${s.season}`}`}>
+                      <Search /> Get missing ({want.length})
+                    </Button>
+                  )}
+                </div>
+                {isOpen && (
+                  <ul className="border-t border-border/70 bg-bg-subtle/30" aria-label={s.season === 0 ? "Specials" : `Season ${s.season} episodes`}>
+                    {s.episodes.map((e) => <EpisodeRow key={e.id} e={e} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
+                      onAsk={() => request({ label: code(e, title), episode_ids: [e.id] }, [e])} />)}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {confirm && (
+        <ConfirmDialog open onOpenChange={(o) => !o && setConfirm(null)} title={`Ask ${app.name} for ${confirm.label}?`} confirmLabel="Get them"
+          description={askText(app.name, confirm.eps, !copy.monitored)}
+          diff={[
+            { field: "Search now", from: "–", to: `${confirm.eps.filter((e) => e.aired).length} episode(s)` },
+            ...(confirm.eps.some((e) => !e.monitored) ? [{ field: "Monitor episodes", from: "–", to: `${confirm.eps.filter((e) => !e.monitored).length} more` }] : []),
+            ...(!copy.monitored ? [{ field: "Series monitored", from: "No", to: "Yes" }] : []),
+          ]}
+          busy={ask.isPending} onConfirm={() => { const { eps: _eps, ...a } = confirm; ask.mutate(a, { onSettled: () => setConfirm(null) }); }} />
+      )}
+    </Card>
+  );
+}
+
+const sum = (ss: Season[], k: "have" | "missing" | "downloading" | "upcoming") => ss.reduce((n, s) => n + s[k], 0);
+const pad = (n: number) => String(n).padStart(2, "0");
+const code = (e: Episode, title?: string) => `${title ? `${title} ` : ""}S${pad(e.season)}E${pad(e.episode)}`;
+
+function askText(arr: string, eps: Episode[], seriesOff: boolean): string {
+  const aired = eps.filter((e) => e.aired).length, later = eps.length - aired;
+  const parts = [`${arr} will monitor ${eps.length === 1 ? "this episode" : `these ${eps.length} episodes`}${seriesOff ? " and turn monitoring on for the series" : ""}`];
+  if (aired) parts.push(`then search your indexers now for the ${aired === 1 ? "one that has" : `${aired} that have`} aired`);
+  const out = parts.join(", ") + ".";
+  return later ? `${out} ${later === 1 ? "The one that hasn't aired yet is" : `The ${later} that haven't aired yet are`} grabbed once ${later === 1 ? "it airs" : "they air"}.` : out;
+}
+
+function SeasonCounts({ s }: { s: Season }) {
+  return (
+    <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 text-xs tabular text-muted">
+      <span><span className="font-medium text-fg">{s.have}</span>/{s.episodes.length}</span>
+      {s.missing > 0 && <span className="text-warn">{s.missing} missing</span>}
+      {s.downloading > 0 && <span className="text-sky-500">{s.downloading} downloading</span>}
+      {s.upcoming > 0 && <span>{s.upcoming} upcoming</span>}
+    </span>
+  );
+}
+
+function EpisodeRow({ e, title, canAsk, busy, onAsk }: { e: Episode; title: string; canAsk: boolean; busy: boolean; onAsk: () => void }) {
+  const st = episodeState(e);
+  const date = e.air_date ? new Date(e.air_date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 ps-4 text-sm sm:ps-10">
+      <span className="w-10 shrink-0 font-mono text-xs text-faint">E{pad(e.episode)}</span>
+      <span className="min-w-[9rem] flex-1">
+        <span className="block truncate">{e.title || "TBA"}</span>
+        <span className="block text-xs text-faint">{date ?? "No air date yet"}{!e.monitored && !e.has_file ? " · not monitored" : ""}</span>
+      </span>
+      {st === "have" && <span className="flex items-center gap-1.5 text-xs text-ok"><CircleCheck className="size-3.5" />{[e.quality, e.size ? formatBytes(e.size) : null].filter(Boolean).join(" · ") || "On disk"}</span>}
+      {st === "downloading" && e.download && (
+        <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")} title={e.download.messages?.join("\n") || undefined}>
+          {e.download.attention ? <TriangleAlert className="size-3.5" /> : <Download className="size-3.5" />}
+          {e.download.attention ? "Download needs attention" : e.download.state === "importPending" ? "Waiting to import" : `Downloading ${Math.round(e.download.progress ?? 0)}%`}
+        </span>
+      )}
+      {st === "missing" && <span className="flex items-center gap-1.5 text-xs text-warn"><CircleX className="size-3.5" />Missing</span>}
+      {st === "upcoming" && <span className="flex items-center gap-1.5 text-xs text-muted"><CalendarClock className="size-3.5" />{e.monitored ? "Grabbed when it airs" : "Not aired yet"}</span>}
+      {canAsk && askable(e) && (
+        <Button size="sm" variant="ghost" onClick={onAsk} disabled={busy} aria-label={`Get ${code(e, title)}`}><Search /> Get</Button>
+      )}
+    </li>
+  );
+}
+
+// ---- movies: the file, or what's missing ------------------------------------------------------------------------
+interface MovieDetail {
+  id: number; title: string; monitored: boolean; has_file: boolean; available?: boolean | null; size: number | null; file_quality?: string | null;
+  file_resolution?: string | null; file_path?: string | null; in_cinemas?: string | null; digital_release?: string | null; physical_release?: string | null; profile?: string | null;
+}
+
+function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: ArrCopy; title: string; showApp: boolean }) {
+  const q = useApp<MovieDetail>(app.id, `library/${copy.item_id}`, { refetchMs: 60_000 });
+  const ask = useGetMissing(app, copy.item_id, "movie");
+  const [confirm, setConfirm] = useState(false);
+  const ro = isReadOnly(app);
+  const d = q.data;
+  if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /></Card>;
+  if (q.isError || !d) {
+    return (
+      <Card className="p-5">
+        <Heading app={app} title={title} showApp={showApp} />
+        <p className="mt-2 flex items-center gap-2 text-sm text-muted"><TriangleAlert className="size-4 text-warn" /> Couldn't load it from {app.name}: {appErr(q.error)}
+          <Button size="sm" variant="ghost" onClick={() => q.refetch()}><RefreshCw /> Retry</Button></p>
+      </Card>
+    );
+  }
+  const released = d.available !== false;
+  const when = [["In cinemas", d.in_cinemas], ["Digital", d.digital_release], ["Physical", d.physical_release]].filter(([, v]) => v) as [string, string][];
+  const go = () => (d.monitored ? ask.mutate({ label: title }) : setConfirm(true));
+  return (
+    <Card className="p-5">
+      <Heading app={app} title={title} showApp={showApp}>
+        {!ro && !d.has_file && (
+          <Button size="sm" onClick={go} disabled={ask.isPending}>
+            <Search /> {released ? "Search for it now" : "Monitor it"}
+          </Button>
+        )}
+      </Heading>
+      {d.has_file ? (
+        <div className="mt-3 flex items-start gap-3 rounded-xl border border-ok/30 bg-ok/5 p-3 text-sm">
+          <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" />
+          <div className="min-w-0">
+            <p className="font-medium">On disk{d.file_quality ? ` · ${d.file_quality}` : ""}{d.file_resolution ? ` · ${d.file_resolution}` : ""}{d.size ? ` · ${formatBytes(d.size)}` : ""}</p>
+            {d.file_path && <p className="mt-0.5 break-all font-mono text-xs text-muted">{d.file_path}</p>}
+          </div>
+        </div>
+      ) : (
+        <div className={cn("mt-3 flex items-start gap-3 rounded-xl border p-3 text-sm", released ? "border-warn/30 bg-warn/5" : "border-border bg-bg-subtle/40")}>
+          {released ? <CircleX className="mt-0.5 size-4 shrink-0 text-warn" /> : <CalendarClock className="mt-0.5 size-4 shrink-0 text-muted" />}
+          <div>
+            <p className="font-medium">{released ? "Missing: no file yet" : "Not released yet"}</p>
+            <p className="mt-0.5 text-muted">
+              {released
+                ? (d.monitored ? `${app.name} is watching for a release that fits the ${d.profile ?? "quality"} profile. Search now to look straight away.` : `It isn't monitored, so ${app.name} won't look for it on its own.`)
+                : (d.monitored ? `${app.name} grabs it once it's released.` : `It isn't monitored, so ${app.name} won't grab it when it's released.`)}
+            </p>
+            {when.length > 0 && <p className="mt-1 text-xs text-faint">{when.map(([k, v]) => `${k}: ${new Date(v).toLocaleDateString()}`).join(" · ")}</p>}
+          </div>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-faint">
+        <Link to={`/app/${app.id}/library?item=${copy.item_id}`} className="hover:text-fg hover:underline">Open in {app.name}</Link>
+      </p>
+      {confirm && (
+        <ConfirmDialog open onOpenChange={setConfirm} title={`Ask ${app.name} for ${title}?`} confirmLabel={released ? "Monitor and search" : "Monitor"}
+          description={released ? `${app.name} will monitor it and search your indexers now.` : `${app.name} will monitor it and grab it once it's released.`}
+          diff={[{ field: "Monitored", from: "No", to: "Yes" }, ...(released ? [{ field: "Search now", from: "–", to: "Yes" }] : [])]}
+          busy={ask.isPending} onConfirm={() => ask.mutate({ label: title }, { onSettled: () => setConfirm(false) })} />
+      )}
+    </Card>
+  );
+}
