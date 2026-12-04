@@ -154,11 +154,15 @@ describe("Media journey page", () => {
         reached: ["requested", "downloading"], events: 3 }],
     };
     qc.setQueryData(["journeys"], data);
+    const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}` })) }) as unknown as LibraryData;
+    qc.setQueryData(["journey-library", "movie"], shelf(3));
+    qc.setQueryData(["journey-library", "series"], shelf(38));
     render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={["/journey"]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);
     expect(screen.getByRole("heading", { name: "Media journey" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /On their way/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: /Movies/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Shows/ })).toBeInTheDocument();
+    // both counts show before either tab is opened
+    expect(screen.getByRole("tab", { name: /Movies/ })).toHaveTextContent("Movies3");
+    expect(screen.getByRole("tab", { name: /Shows/ })).toHaveTextContent("Shows38");
     const steps = screen.getByRole("list", { name: "Journey steps" });
     expect(within(steps).getByText("Search & grab")).toBeInTheDocument();
     expect(within(steps).queryByText("Watched")).not.toBeInTheDocument();
