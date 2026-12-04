@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type DiffRow } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NO_PASSWORD_MANAGER, SecretInput } from "@/components/ui/secret-input";
+import { fieldId, NO_PASSWORD_MANAGER, SecretInput } from "@/components/ui/secret-input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -175,11 +175,11 @@ export function IntegrationForm({ meta, existing, open, onOpenChange, takenNames
                 const stored = existing && typeof existing.credentials[fld.key] === "object" && (existing.credentials[fld.key] as { set: boolean }).set;
                 const err = showErr(`cred.${fld.key}`);
                 return (
-                  <Field key={fld.key} id={`cred-${fld.key}`} label={fld.label} optional={!fld.required} error={err} hint={fld.help} where={fld.where_to_find}>
+                  <Field key={fld.key} id={fieldId("cred", fld.key)} label={fld.label} optional={!fld.required} error={err} hint={fld.help} where={fld.where_to_find}>
                     <div className="relative">
                       {fld.secret ? (
                         <SecretInput
-                          id={`cred-${fld.key}`}
+                          id={fieldId("cred", fld.key)}
                           revealed={!!showSecret[fld.key]}
                           placeholder={stored ? "•••••••• saved. Leave blank to keep it" : fld.placeholder}
                           value={f.credentials[fld.key] ?? ""}
@@ -190,7 +190,7 @@ export function IntegrationForm({ meta, existing, open, onOpenChange, takenNames
                         />
                       ) : (
                         <Input
-                          id={`cred-${fld.key}`}
+                          id={fieldId("cred", fld.key)}
                           type="text"
                           {...NO_PASSWORD_MANAGER}
                           spellCheck={false}

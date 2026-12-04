@@ -15,7 +15,7 @@ import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { SecretInput } from "@/components/ui/secret-input";
+import { fieldId, SecretInput } from "@/components/ui/secret-input";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, type DiffRow } from "@/components/ui/confirm-dialog";
@@ -286,7 +286,7 @@ function AddProvider({ app, kind, onPick, onClose }: { app: Integration; kind: P
 
 function FieldInput({ f, disabled, onChange }: { f: ProviderField; disabled: boolean; onChange: (v: unknown) => void }) {
   const t = f.type.toLowerCase();
-  const id = `pf-${f.name}`;
+  const id = fieldId("pf", f.name);
   if (t === "checkbox") return <Switch id={id} checked={!!f.value} disabled={disabled} onCheckedChange={onChange} />;
   if (f.selectOptions?.length && t !== "tag") {
     const multi = Array.isArray(f.value);
@@ -382,7 +382,7 @@ function ProviderEditor({ app, kind, orig, tags, ro, onClose }: {
           <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
             {draft.fields.map((f, i) => (!f.advanced || advanced) && (
               <div key={f.name} className={cn("text-sm", (f.type === "textArea" || f.helpText) && "sm:col-span-2")}>
-                <label htmlFor={`pf-${f.name}`} className="flex items-center justify-between gap-3 font-medium">{f.label ?? f.name}{f.unit && <span className="text-xs font-normal text-faint">{f.unit}</span>}
+                <label htmlFor={fieldId("pf", f.name)} className="flex items-center justify-between gap-3 font-medium">{f.label ?? f.name}{f.unit && <span className="text-xs font-normal text-faint">{f.unit}</span>}
                   {f.type.toLowerCase() === "checkbox" && <FieldInput f={f} disabled={ro} onChange={(v) => setField(i, v)} />}</label>
                 {f.type.toLowerCase() !== "checkbox" && <FieldInput f={f} disabled={ro} onChange={(v) => setField(i, v)} />}
                 {f.helpText && <p className="mt-1 text-xs text-muted">{f.helpText}</p>}
