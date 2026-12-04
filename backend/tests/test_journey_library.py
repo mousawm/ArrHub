@@ -132,3 +132,46 @@ def test_get_missing_movie_and_read_only(authed):
 
     ro = add(authed, type="radarr", name="RO", host="10.0.0.15", port=7878, credentials={"api_key": "k"}, options={"read_only": True})
     assert authed.post(f"/api/apps/{ro}/library/4/missing", json={}).status_code == 403
+
+
+B = "http://10.0.0.9:6767/api"
+L = "http://10.0.0.10:9876/api"
+
+
+@respx.mock
+def test_coverage_lays_subtitles_and_translations_over_episodes(authed):
+    iid = sonarr(authed)
+    add(authed, type="bazarr", name="Bazarr", host="10.0.0.9", port=6767, credentials={"api_key": "k"})
+    ling = add(authed, type="lingarr", name="Lingarr", host="10.0.0.10", port=9876, credentials={"api_key": "k"})
+    respx.get(f"{S}/series/1").mock(return_value=httpx.Response(200, json=SERIES))
+    respx.get(f"{B}/episodes").mock(return_value=httpx.Response(200, json={"data": [
+        {"sonarrEpisodeId": 10, "season": 1, "episode": 1,
+         "subtitles": [{"name": "English", "code2": "en", "path": "/tv/s01e01.en.srt"}, {"name": "Arabic", "code2": "ar", "path": None}],
+         "missing_subtitles": []},
+        {"sonarrEpisodeId": 11, "season": 1, "episode": 2, "subtitles": [{"name": "English", "code2": "en", "path": "/tv/s01e02.en.srt"}],
+         "missing_subtitles": [{"name": "Arabic", "code2": "ar", "forced": False, "hi": False}]}]}))
+    respx.get(f"{L}/Media/shows").mock(return_value=httpx.Response(200, json={"items": [
+        {"id": 7, "sonarrId": 1, "title": "Severance", "seasons": [{"seasonNumber": 1, "episodes": [{"id": 70, "episodeNumber": 1}, {"id": 71, "episodeNumber": 2}]}]}]}))
+    respx.get(f"{L}/TranslationRequest/requests").mock(return_value=httpx.Response(200, json={"items": [
+        {"id": 3, "mediaId": 71, "mediaType": "Episode", "title": "Severance S01E02", "sourceLanguage": "en", "targetLanguage": "ar",
+         "status": "Failed", "errorMessage": "Rate limited", "createdAt": "2026-12-01T10:00:00Z"},
+        {"id": 2, "mediaId": 71, "mediaType": "Episode", "title": "Severance S01E02", "sourceLanguage": "en", "targetLanguage": "ar",
+         "status": "Completed", "createdAt": "2026-11-01T10:00:00Z"},
+        {"id": 1, "mediaId": 4, "mediaType": "Movie", "title": "Dune", "targetLanguage": "ar", "status": "Completed", "createdAt": "2026-11-01T10:00:00Z"}]}))
+    respx.get(f"{L}/Setting/target_languages").mock(return_value=httpx.Response(200, json=json.dumps([{"name": "Arabic", "code": "ar"}])))
+    respx.get(f"{L}/Setting/source_languages").mock(return_value=httpx.Response(200, json=json.dumps([{"name": "English", "code": "en"}])))
+
+    r = authed.get("/api/journeys/coverage", params={"type": "series", "app": iid, "item": 1})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert [x["code"] for x in d["languages"]] == ["ar", "en"]
+    e1, e2 = d["items"]["1:1"], d["items"]["1:2"]
+    assert {s["code"]: s["state"] for s in e1["subs"]} == {"en": "have", "ar": "embedded"}
+    assert {s["code"]: s["state"] for s in e2["subs"]} == {"en": "have", "ar": "missing"}
+    assert e2["bazarr_id"] == 11 and e2["lingarr_id"] == 71
+    assert e2["translations"] == [{"job_id": 3, "target": "ar", "source": "en", "status": "failed", "progress": None,
+                                   "error": "Rate limited", "updated": None}]  # only the newest job per language
+    assert e1["translations"] == []
+    assert d["lingarr"]["id"] == ling and d["lingarr"]["media_id"] == 7 and d["lingarr"]["targets"] == ["ar"] and d["lingarr"]["sources"] == ["en"]
+
+    assert authed.get("/api/journeys/coverage", params={"type": "movie", "app": iid, "item": 1}).status_code == 400  # Sonarr isn't Radarr

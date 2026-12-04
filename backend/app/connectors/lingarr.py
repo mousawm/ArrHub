@@ -291,6 +291,40 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
             return None
         return {"media": m, "jobs": jobs[:20], "targets": (r["langs"] or {}).get("target") or []}
 
+    async def translation_coverage(self, kind: str, arr_id: int, title: str) -> dict[str, Any]:
+        """Lingarr's ids and latest translation job per target language, per episode ("season:episode") or for the movie."""
+        lkind = "movies" if kind == "movie" else "shows"
+        params = {"pageSize": 20, "pageNumber": 1, "orderBy": "Title", "ascending": "true", "searchQuery": title[:100]}
+        r = await self.soft(media=self.get(f"/api/Media/{lkind}", params=params), by_title=self.jobs(title, 1, 100),
+                            recent=self.jobs("", 1, 100), langs=self.languages())
+        rows = _pick(r["media"], "items") or []
+        arr_key = "radarrId" if kind == "movie" else "sonarrId"
+        m = next((x for x in rows if arr_id and _pick(x, arr_key) == arr_id), None) or \
+            next((x for x in rows if str(_pick(x, "title") or "").lower() == title.lower()), None)
+        keys: dict[Any, str] = {}
+        if m and kind == "movie":
+            keys[_pick(m, "id")] = "movie"
+        elif m:
+            for season in _pick(m, "seasons") or []:
+                for e in _pick(season, "episodes") or []:
+                    keys[_pick(e, "id")] = f"{_pick(season, 'seasonNumber')}:{_pick(e, 'episodeNumber')}"
+        jobs: dict[Any, dict] = {}
+        for src in ("by_title", "recent"):
+            for j in (r[src] or {}).get("items") or []:
+                jobs.setdefault(j["id"], j)
+        want_type = "Movie" if kind == "movie" else "Episode"
+        items: dict[str, dict[str, Any]] = {k: {"lingarr_id": lid, "translations": []} for lid, k in keys.items()}
+        for j in sorted(jobs.values(), key=lambda j: j.get("created") or "", reverse=True):  # newest first
+            key = keys.get(j.get("media_id")) if j.get("media_type") == want_type else None
+            if key is None:
+                continue
+            tr = items[key]["translations"]
+            if not any(t["target"] == j.get("target") for t in tr):
+                tr.append({"job_id": j["id"], "target": j.get("target"), "source": j.get("source"), "status": j["status"],
+                           "progress": j.get("progress"), "error": j.get("error"), "updated": j.get("completed") or j.get("updated")})
+        langs = r["langs"] or {}
+        return {"media_id": _pick(m, "id") if m else None, "items": items, "targets": langs.get("target") or [], "sources": langs.get("source") or []}
+
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
         data = await self.jobs("", 1, limit)
         out = []

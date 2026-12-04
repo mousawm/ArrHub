@@ -30,6 +30,11 @@ def _flag(b: bool) -> str:
     return "true" if b else "false"
 
 
+def _code(sub: dict) -> str | None:
+    c = sub.get("code2") or sub.get("code3")
+    return str(c).lower() if c else None
+
+
 class BazarrConnector(BazarrSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="bazarr", name="Bazarr", description="Finds and downloads subtitles for Sonarr and Radarr.",
@@ -247,9 +252,37 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
         have = {s.get("name") or s.get("code2") for e in eps for s in e.get("subtitles") or [] if s.get("path") or s.get("name")}
         missing = {s.get("name") or s.get("code2") for e in eps for s in e.get("missing_subtitles") or []}
         missing = {x for x in missing if x}
-        return {"have": sorted(x for x in have if x), "missing": sorted(missing),
+        names = sorted(x for x in have | missing if x)
+        per_lang = [{"name": n, "have": sum(1 for e in eps if any((s.get("name") or s.get("code2")) == n for s in e.get("subtitles") or [])),
+                     "total": len(eps)} for n in names]
+        return {"have": sorted(x for x in have if x), "missing": sorted(missing), "per_language": per_lang,
                 "episodes_missing": sum(1 for e in eps if e.get("missing_subtitles")),
                 "searching": await self.searching_for(kind, title) if missing else None}
+
+    async def subtitle_coverage(self, kind: str, arr_id: int) -> dict[str, dict[str, Any]]:
+        """Per episode ("season:episode") or per movie ("movie"): every language Bazarr knows about and whether
+        it's an external file, built into the video, or missing (with the forced/HI flags a search needs)."""
+        if kind == "movie":
+            rows = ((await self.get("/api/movies", params={"radarrid[]": arr_id})) or {}).get("data") or []
+            items = [("movie", rows[0])] if rows else []
+        else:
+            eps = ((await self.get("/api/episodes", params={"seriesid[]": arr_id})) or {}).get("data") or []
+            items = [(f"{e.get('season')}:{e.get('episode')}", e) for e in eps if e.get("season") is not None]
+        out: dict[str, dict[str, Any]] = {}
+        for key, x in items:
+            langs: dict[str, dict[str, Any]] = {}
+            for sub in x.get("subtitles") or []:
+                code = _code(sub)
+                if code and (code not in langs or langs[code]["state"] == "embedded"):
+                    langs[code] = {"code": code, "name": sub.get("name") or code, "state": "have" if sub.get("path") else "embedded",
+                                   "forced": bool(sub.get("forced")), "hi": bool(sub.get("hi"))}
+            for sub in x.get("missing_subtitles") or []:
+                code = _code(sub)
+                if code and code not in langs:
+                    langs[code] = {"code": code, "name": sub.get("name") or code, "state": "missing",
+                                   "forced": bool(sub.get("forced")), "hi": bool(sub.get("hi"))}
+            out[key] = {"id": x.get("sonarrEpisodeId") if kind != "movie" else x.get("radarrId"), "subs": list(langs.values())}
+        return out
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
         r = await self.soft(movies=self.subtitle_history("movies", 0, limit), series=self.subtitle_history("episodes", 0, limit))

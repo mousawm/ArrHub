@@ -285,15 +285,15 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
       ) : (
         <>
           <Card className="overflow-x-auto p-5 scrollbar-thin">
-            <ol className="flex min-w-max items-start" aria-label="Journey">
+            <ol className="flex min-w-max items-start lg:min-w-0" aria-label="Journey">
               {stages.map((x, n) => {
                 const st = STATE[x.state];
                 const Icon = STAGE_ICON[x.key];
                 const isNow = n === now;
                 return (
-                  <li key={x.key} className="flex items-start">
+                  <li key={x.key} className={cn("flex items-start", n < stages.length - 1 && "lg:flex-1")}>
                     <button type="button" onClick={() => setSel(n)} aria-current={isNow ? "step" : undefined} aria-pressed={open === n}
-                      className={cn("group flex w-24 flex-col items-center gap-1.5 rounded-xl px-1 py-1 text-center transition-colors sm:w-28", open === n && "bg-fg/[0.05]")}>
+                      className={cn("group flex w-24 shrink-0 flex-col items-center gap-1.5 rounded-xl px-1 py-1 text-center transition-colors", open === n && "bg-fg/[0.05]")}>
                       <span className={cn("relative grid size-11 place-items-center rounded-full border-2 transition-transform group-hover:scale-105", st.ring, isNow && "ring-4 ring-sky-500/20")}>
                         <Icon className={cn("size-5", st.text)} />
                         <st.icon aria-hidden className={cn("absolute -bottom-1 -end-1 size-4 rounded-full bg-card", st.text, x.state === "active" && "animate-spin [animation-duration:2.5s]")} />
@@ -301,7 +301,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                       <span className={cn("text-xs font-medium leading-tight", x.state === "pending" && "text-muted")}>{x.label}</span>
                       <span className={cn("text-[11px]", st.text)}>{isNow && x.state !== "done" ? "Now · " : ""}{x.implied ? "Done" : st.label}</span>
                     </button>
-                    {n < stages.length - 1 && <span aria-hidden className={cn("mt-[22px] h-0.5 w-6 shrink-0 rounded-full sm:w-10", x.state === "done" ? STATE.done.line : "bg-border")} />}
+                    {n < stages.length - 1 && <span aria-hidden className={cn("mt-[22px] h-0.5 w-6 min-w-3 shrink rounded-full lg:w-auto lg:flex-1", x.state === "done" ? STATE.done.line : "bg-border")} />}
                   </li>
                 );
               })}
