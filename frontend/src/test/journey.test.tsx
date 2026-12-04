@@ -7,6 +7,7 @@ import {
   type Coverage, type Episode, type JourneysData, type LibraryData, type LibraryTitle,
 } from "@/lib/journey";
 import { JourneyPage } from "@/pages/JourneyPage";
+import { translateOutcome } from "@/pages/journey/Coverage";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { integration } from "./fixtures";
 
@@ -126,6 +127,16 @@ describe("coverage helpers", () => {
     const g = gapsOf(units, cov()).map((x) => `${x.kind}:${x.lang.code}:${x.units.map((u) => u.label).join(",")}`);
     expect(g).toEqual(["subs:ar:S01E02,S02E02", "translate:ar:S01E02", "failed:ar:S02E01", "subs:en:S02E02"]);
   });
+  it("says what Lingarr actually took on", () => {
+    const label = (id: number) => ({ 70: "S01E01", 71: "S01E02" }[id] ?? `#${id}`);
+    expect(translateOutcome({ ok: true, queued: 1, skipped: { "already translated": [70] } }, "Lingarr", "Arabic", label))
+      .toEqual({ ok: true, title: "Lingarr queued a translation into Arabic.", description: "Skipped S01E01: already translated" });
+    const none = translateOutcome({ ok: true, queued: 0, skipped: { "no subtitle in a source language": [71] } }, "Lingarr", "Arabic", label);
+    expect(none.ok).toBe(false);
+    expect(none.title).toBe("Lingarr didn't start a translation into Arabic");
+    expect(none.description).toContain("S01E02: no subtitle in a language Lingarr translates from");
+    expect(translateOutcome({ ok: true, queued: null }, "Lingarr", "Arabic", label).ok).toBe(true);
+  });
 });
 
 describe("Media journey page", () => {
@@ -143,11 +154,15 @@ describe("Media journey page", () => {
         reached: ["requested", "downloading"], events: 3 }],
     };
     qc.setQueryData(["journeys"], data);
+    const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}` })) }) as unknown as LibraryData;
+    qc.setQueryData(["journey-library", "movie"], shelf(3));
+    qc.setQueryData(["journey-library", "series"], shelf(38));
     render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={["/journey"]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);
     expect(screen.getByRole("heading", { name: "Media journey" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /On their way/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: /Movies/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Shows/ })).toBeInTheDocument();
+    // both counts show before either tab is opened
+    expect(screen.getByRole("tab", { name: /Movies/ })).toHaveTextContent("Movies3");
+    expect(screen.getByRole("tab", { name: /Shows/ })).toHaveTextContent("Shows38");
     const steps = screen.getByRole("list", { name: "Journey steps" });
     expect(within(steps).getByText("Search & grab")).toBeInTheDocument();
     expect(within(steps).queryByText("Watched")).not.toBeInTheDocument();

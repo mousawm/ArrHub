@@ -47,9 +47,9 @@ export function JourneyPage() {
 }
 
 function JourneyTabs({ tab, onChange }: { tab: JourneyTab; onChange: (t: JourneyTab) => void }) {
-  // counts appear once a tab's data has been loaded (cached by React Query)
-  const movies = useJourneyLibrary("movie", tab === "movies").data;
-  const shows = useJourneyLibrary("series", tab === "shows").data;
+  // both libraries load with the page, so each tab shows its count before it's opened (and opens instantly)
+  const movies = useJourneyLibrary("movie").data;
+  const shows = useJourneyLibrary("series").data;
   const count: Partial<Record<JourneyTab, number>> = { movies: movies?.items.length, shows: shows?.items.length };
   const move = (e: React.KeyboardEvent, i: number) => {
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;

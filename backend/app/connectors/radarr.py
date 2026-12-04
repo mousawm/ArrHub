@@ -90,7 +90,7 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
         return {
             "id": x.get("id"), "title": x.get("title"), "sort_title": x.get("sortTitle") or (x.get("title") or "").lower(),
             "year": x.get("year"), "monitored": x.get("monitored"), "status": x.get("status"), "studio": x.get("studio"),
-            "poster": self.poster(x.get("images")), "profile": profiles.get(x.get("qualityProfileId")),
+            "poster": self.poster(x.get("images"), x.get("id")), "profile": profiles.get(x.get("qualityProfileId")),
             "size": x.get("sizeOnDisk"), "has_file": bool(x.get("hasFile")), "available": x.get("isAvailable"),
             "missing": 1 if (x.get("monitored") and not x.get("hasFile") and x.get("isAvailable")) else 0,
             "percent": 100.0 if x.get("hasFile") else 0.0,
