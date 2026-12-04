@@ -95,12 +95,23 @@ class ProwlarrConnector(ServarrConnector):
             })
         return {"items": items, "_partial": self.partial_errors or None}
 
-    async def _post_validation(self, path: str, body: Any) -> httpx.Response:
+    # Tests make Prowlarr contact the indexers (or apps) themselves: testall runs every indexer, and paused or
+    # slow ones can take tens of seconds each, so the normal per-request timeout is far too short.
+    TEST_TIMEOUT = 60.0
+    TEST_ALL_TIMEOUT = 300.0
+
+    async def _post_validation(self, path: str, body: Any, read_timeout: float | None = None) -> httpx.Response:
         """POST that returns 400 validation responses instead of raising (Prowlarr test endpoints)."""
+        read = read_timeout or self.TEST_TIMEOUT
         try:
-            resp = await self.client().post(path, json=body)
+            resp = await self.client().post(path, json=body, timeout=httpx.Timeout(read, connect=min(5.0, self.cfg.timeout)))
+        except httpx.ConnectTimeout as e:
+            raise ConnectorError("timeout", "Couldn't connect to Prowlarr (connection timed out)") from e
+        except httpx.ReadTimeout as e:
+            raise ConnectorError("timeout", f"Prowlarr didn't finish the test within {round(read)} seconds. "
+                                            "Some indexers may be very slow; try testing them individually.") from e
         except httpx.HTTPError as e:
-            raise ConnectorError("unreachable", f"{e.__class__.__name__}: {e}") from e
+            raise ConnectorError("unreachable", f"{e.__class__.__name__}: {e or 'no details'}") from e
         if resp.status_code in (200, 201, 202, 204, 400):
             return resp
         self._handle(resp, expect_json=False)
@@ -120,7 +131,7 @@ class ProwlarrConnector(ServarrConnector):
 
     async def indexer_test(self, ids: list[int] | None) -> list[dict[str, Any]]:
         if not ids:
-            resp = await self._post_validation("/api/v1/indexer/testall", {})
+            resp = await self._post_validation("/api/v1/indexer/testall", {}, self.TEST_ALL_TIMEOUT)
             data = resp.json() if resp.content else []
             return [{"id": x.get("id"), "ok": bool(x.get("isValid")), "errors": self._failures(x.get("validationFailures") or [])} for x in data]
 

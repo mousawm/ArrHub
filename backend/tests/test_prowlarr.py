@@ -1,9 +1,11 @@
 import json
 
 import httpx
+import pytest
 import respx
 
 from app.connectors import ConnectionConfig
+from app.connectors.base import ConnectorError
 from app.connectors.prowlarr import ProwlarrConnector
 
 P = "http://10.0.0.7:9696/api/v1"
@@ -45,6 +47,21 @@ async def test_test_all():
         {"id": 2, "isValid": False, "validationFailures": [{"errorMessage": "Cloudflare challenge"}]}]))
     res = await pr().indexer_test(None)
     assert res == [{"id": 1, "ok": True, "errors": []}, {"id": 2, "ok": False, "errors": ["Cloudflare challenge"]}]
+
+
+@respx.mock
+async def test_test_all_uses_long_timeout():
+    route = respx.post(f"{P}/indexer/testall").mock(return_value=httpx.Response(200, json=[]))
+    await pr().indexer_test(None)
+    assert route.calls[0].request.extensions["timeout"]["read"] == ProwlarrConnector.TEST_ALL_TIMEOUT
+
+
+@respx.mock
+async def test_test_all_read_timeout_is_readable():
+    respx.post(f"{P}/indexer/testall").mock(side_effect=httpx.ReadTimeout(""))
+    with pytest.raises(ConnectorError) as e:
+        await pr().indexer_test(None)
+    assert e.value.kind == "timeout" and "didn't finish the test" in str(e.value)
 
 
 @respx.mock
