@@ -76,7 +76,7 @@ def test_timeline_links_every_app(authed):
 
 @respx.mock
 def test_timeline_in_progress_only_while_apps_are_working(authed):
-    ids = setup_apps(authed)
+    setup_apps(authed)
     mock_radarr()
     respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={"title": "Dune", "mediaInfo": {"requests": [
         {"id": 1, "status": 1, "requestedBy": {"displayName": "Mona"}, "createdAt": "2024-01-01T09:00:00Z"}]}}))
