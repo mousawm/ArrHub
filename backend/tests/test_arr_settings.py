@@ -140,4 +140,5 @@ def test_read_only_and_wrong_app(authed):
     q = c.post("/api/integrations", json={"type": "qbittorrent", "name": "q", "host": "10.0.0.5", "port": 8080,
                                          "credentials": {"username": "a", "password": "b"}}).json()["id"]
     assert c.get(f"/api/apps/{q}/settings/config/naming").status_code == 404
-    assert c.get(f"/api/apps/{rid}/settings/config/ui").status_code == 422  # host/UI settings are not editable
+    assert c.get(f"/api/apps/{rid}/settings/config/bogus").status_code == 400  # unknown areas are refused
+    assert c.get(f"/api/apps/{rid}/settings/providers/applications").status_code == 400  # Prowlarr-only list

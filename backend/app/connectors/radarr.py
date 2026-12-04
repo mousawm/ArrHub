@@ -33,6 +33,10 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
     history_extra: dict = {}
     activity_extra = {"includeMovie": "true"}
     media_key = "movieId"
+    SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "metadata", "host", "ui")
+    SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
+    SETTINGS_RESOURCES = ("delayprofile", "remotepathmapping", "exclusions", "tag")
+    SETTINGS_FEATURES = ("rootfolders", "profiles", "qualitydefinitions", "customformats")
     COMMANDS = {
         "rss_sync": ("RssSync", None), "refresh_all": ("RefreshMovie", None), "rescan_all": ("RescanMovie", None),
         "search_missing": ("MissingMoviesSearch", None), "search_cutoff": ("CutoffUnmetMoviesSearch", None),

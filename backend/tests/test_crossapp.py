@@ -155,3 +155,40 @@ def test_activity_merged_sorted(authed):
     ev = authed.get("/api/activity").json()["events"]
     assert [(e["kind"], e["app"]["type"]) for e in ev] == [("playing", "jellyfin"), ("grabbed", "radarr")]
     assert ev[1]["timeline"]["tmdb"] == 438631 and ev[1]["href"].endswith("/library?item=4")
+
+
+@respx.mock
+def test_journeys_place_each_title_at_its_furthest_stage(authed):
+    from datetime import datetime, timedelta, timezone
+    crossapp.clear_activity_cache()
+    now = datetime.now(timezone.utc)
+    ago = lambda h: (now - timedelta(hours=h)).isoformat()  # noqa: E731
+    ids = {"radarr": add(authed, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"}),
+           "seerr": add(authed, type="seerr", name="Seerr", host="10.0.0.6", port=5055, credentials={"api_key": "k"}),
+           "jelly": add(authed, type="jellyfin", name="Jellyfin", host="10.0.0.8", port=8096, credentials={"api_key": "k"})}
+    dune = {"title": "Dune", "year": 2021, "tmdbId": 438631, "images": [{"coverType": "poster", "url": "/MediaCover/4/poster.jpg"}]}
+    respx.get(f"{R}/history").mock(return_value=httpx.Response(200, json={"records": [
+        {"eventType": "downloadFolderImported", "date": ago(3), "movieId": 4, "movie": dune, "data": {}},
+        {"eventType": "grabbed", "date": ago(5), "movieId": 4, "movie": dune, "data": {"indexer": "NZBgeek"}},
+        {"eventType": "grabbed", "date": ago(1), "movieId": 6, "movie": {"title": "Arrival", "year": 2016, "tmdbId": 329865}, "data": {}},
+        {"eventType": "grabbed", "date": ago(24 * 60), "movieId": 7, "movie": {"title": "Old", "tmdbId": 1}, "data": {}}]}))
+    respx.get(f"{R}/queue").mock(return_value=httpx.Response(200, json={"records": [
+        {"id": 9, "movieId": 6, "title": "Arrival.2016.1080p", "movie": {"title": "Arrival", "year": 2016, "tmdbId": 329865},
+         "size": 100, "sizeleft": 25, "status": "downloading", "downloadClient": "qBit", "added": ago(1)}]}))
+    respx.get(f"{SE}/request").mock(return_value=httpx.Response(200, json={"results": [
+        {"id": 1, "type": "movie", "status": 2, "createdAt": ago(6), "updatedAt": ago(5.5), "requestedBy": {"displayName": "Mona"},
+         "modifiedBy": {"displayName": "admin"}, "media": {"tmdbId": 438631, "status": 5}},
+        {"id": 2, "type": "tv", "status": 1, "createdAt": ago(2), "requestedBy": {"displayName": "Sam"}, "media": {"tmdbId": 1399, "tvdbId": 121361, "status": 2}}]}))
+    respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={"title": "Dune", "releaseDate": "2021-09-15", "posterPath": "/d.jpg"}))
+    respx.get(f"{SE}/tv/1399").mock(return_value=httpx.Response(200, json={"name": "Game of Thrones", "firstAirDate": "2011-04-17"}))
+    respx.get(f"{J}/System/ActivityLog/Entries").mock(return_value=httpx.Response(200, json={"Items": [
+        {"Type": "VideoPlaybackStopped", "Date": ago(0.5), "Name": "Mona has finished playing Dune on TV"}]}))
+    r = authed.get("/api/journeys").json()
+    by = {i["title"]: i for i in r["items"]}
+    assert set(by) == {"Dune", "Arrival", "Game of Thrones"}  # "Old" is outside the window
+    assert by["Dune"]["stage"] == "watched" and {"requested", "approved", "grabbed", "imported", "watched"} <= set(by["Dune"]["reached"])
+    assert by["Dune"]["image"].startswith(f"/api/integrations/{ids['seerr']}/image") or by["Dune"]["image"].startswith(f"/api/integrations/{ids['radarr']}/image")
+    assert by["Arrival"]["stage"] == "downloading" and by["Arrival"]["state"] == "active" and by["Arrival"]["progress"] == 75.0
+    assert by["Arrival"]["href"] == f"/app/{ids['radarr']}/queue?id=9"
+    assert by["Game of Thrones"]["stage"] == "requested" and by["Game of Thrones"]["state"] == "waiting" and by["Game of Thrones"]["ref"]["tvdb"] == 121361
+    assert [s["key"] for s in r["stages"]][0] == "requested"

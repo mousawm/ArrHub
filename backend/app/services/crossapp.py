@@ -109,6 +109,7 @@ async def activity(rows: list[Integration], limit: int = 50) -> dict[str, Any]:
 
 def clear_activity_cache() -> None:
     _activity_cache.clear()
+    _journey_cache.clear()
 
 
 # ---- media timeline ------------------------------------------------------------
@@ -275,7 +276,8 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             plays = f.get("play_count") or 0
             detail = f"Played {plays}×" if plays else ("Watched" if f.get("played") else "Not watched yet")
             steps.append(_step("available", "done", f"Available in {mrow.name}", detail, _ts(f.get("added")), app_ref(mrow),
-                               None, f"{web_base(mrow)}{f['external']}" if f.get("external") else None))
+                               None, f"{web_base(mrow)}{f['external']}" if f.get("external") else None,
+                               extra={"plays": plays, "watched": bool(plays or f.get("played"))}))
             if f.get("external"):
                 meta["links"].append({"app": app_ref(mrow), "href": None, "external": f"{web_base(mrow)}{f['external']}"})
         for e in errs:
@@ -395,3 +397,154 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
                          "monitored — will grab when a release shows up on RSS or on the next search" if item.get("monitored") else "not monitored",
                          None, ref_, href))
     return out
+
+
+# ---- media journeys: every title currently on its way from request to playback ----------------------------
+JOURNEY_STAGES = [("requested", "Requested"), ("approved", "Approved"), ("grabbed", "Grabbed"), ("downloading", "Downloading"),
+                  ("imported", "In library"), ("subtitles", "Subtitles"), ("translated", "Translated"), ("watched", "Watched")]
+_STAGE_INDEX = {k: n for n, (k, _) in enumerate(JOURNEY_STAGES)}
+# activity kind -> (stage, state)
+KIND_STAGE = {"requested": ("requested", "waiting"), "approved": ("approved", "done"), "declined": ("approved", "failed"),
+              "grabbed": ("grabbed", "done"), "failed": ("downloading", "failed"), "finished": ("downloading", "done"),
+              "imported": ("imported", "done"), "subtitle": ("subtitles", "done"), "translated": ("translated", "done"),
+              "watched": ("watched", "done"), "playing": ("watched", "active"), "stopped": ("watched", "done")}
+JOURNEY_DAYS = 21
+JOURNEY_LIMIT = 80
+_journey_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _norm(t: str | None) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
+
+
+def _ref_keys(r: dict) -> list[str]:
+    t = r.get("type") or "movie"
+    keys = [f"{t}:{k}:{r[k]}" for k in ("tmdb", "tvdb", "imdb") if r.get(k)]
+    if r.get("title"):
+        keys.append(f"{t}:title:{_norm(r['title'])}:{r.get('year') or ''}")
+    return keys
+
+
+async def _journey_sources(c: BaseConnector) -> dict[str, Any]:
+    out: dict[str, Any] = {"events": await c.activity(40) if hasattr(c, "activity") else []}
+    if hasattr(c, "queue") and hasattr(c, "_history_ref"):
+        out["queue"] = (await c.queue()).get("items") or []
+    return out
+
+
+async def journeys(rows: list[Integration]) -> dict[str, Any]:
+    """Group recent activity and live queues by title, and place each title at the furthest stage it has reached."""
+    from datetime import datetime, timedelta, timezone
+    rows = [r for r in rows if _usable(r, "activity")]
+    key = ",".join(str(r.id) for r in rows)
+    hit = _journey_cache.get(key)
+    if hit and time.monotonic() - hit[0] < ACTIVITY_TTL_S:
+        return hit[1]
+    ok, errors = await gather(rows, _journey_sources)
+    since = (datetime.now(timezone.utc) - timedelta(days=JOURNEY_DAYS)).isoformat()
+
+    parent: dict[str, str] = {}
+
+    def find(k: str) -> str:
+        while parent.setdefault(k, k) != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    def union(keys: list[str]) -> str | None:
+        if not keys:
+            return None
+        root = find(keys[0])
+        for k in keys[1:]:
+            parent[find(k)] = root
+        return root
+
+    entries: list[tuple[str, dict]] = []  # (first key, entry)
+    loose: list[tuple[Integration, dict]] = []  # media-server events without ids, matched by title later
+    for row, src in ok:
+        for e in src.get("events") or []:
+            if (e.get("ts") or "") < since or e.get("kind") not in KIND_STAGE:
+                continue
+            stage, state = KIND_STAGE[e["kind"]]
+            if e["kind"] == "requested" and e.get("media_status") in ("available", "partially available"):
+                state = "done"
+            elif e["kind"] == "requested" and e.get("media_status") in ("processing",):
+                stage, state = "approved", "done"
+            entry = {"stage": stage, "state": state, "ts": e.get("ts"), "detail": e.get("detail") or "", "title": e.get("title"),
+                     "image": image_url(row, e.get("image")), "app": app_ref(row), "progress": None, **link(row, e.get("path"), e.get("external"))}
+            tl = e.get("timeline")
+            if tl:
+                keys = _ref_keys(tl)
+                union(keys)
+                entries.append((keys[0], {**entry, "ref": tl}))
+            elif row.type in ("jellyfin", "plex"):
+                loose.append((row, entry))
+        for q in src.get("queue") or []:
+            tl = q.get("timeline")
+            if not tl:
+                continue
+            st = (q.get("status") or "").lower()
+            if q.get("attention"):
+                state, what = "failed", f"Needs attention · {'; '.join(q.get('messages') or []) or st}"
+            elif q.get("tracked_state") == "importPending":
+                state, what = "waiting", "Downloaded · waiting to import"
+            elif q.get("tracked_state") == "importing":
+                state, what = "active", "Importing"
+            elif st in QUEUE_STATE:
+                state, what = QUEUE_STATE[st]
+            else:
+                state, what = "active", f"Downloading {q.get('progress') or 0:.0f}%"
+            keys = _ref_keys(tl)
+            union(keys)
+            entries.append((keys[0], {"stage": "downloading", "state": state, "ts": q.get("added") or datetime.now(timezone.utc).isoformat(),
+                                      "detail": what + (f" · {q['label']}" if q.get("label") else "") + (f" · {q['client']}" if q.get("client") else ""),
+                                      "title": q.get("media_title"), "image": image_url(row, q.get("image")), "app": app_ref(row),
+                                      "progress": q.get("progress"), "live": True, "ref": tl, **link(row, f"queue?id={q['id']}")}))
+
+    groups: dict[str, list[dict]] = {}
+    for k, entry in entries:
+        groups.setdefault(find(k), []).append(entry)
+    # watch events from media servers: attach by title to titles we already follow
+    titles = {g: _norm(next((e["ref"].get("title") for e in es if e["ref"].get("title")), "")) for g, es in groups.items()}
+    for row, entry in loose:
+        t = _norm(entry["title"])
+        g = next((g for g, n in titles.items() if len(n) >= 4 and f" {n} " in f" {t} "), None)
+        if g:
+            groups[g].append({**entry, "ref": groups[g][0]["ref"]})
+
+    items = []
+    for g, es in groups.items():
+        es.sort(key=lambda e: (e["ts"] or "", e.get("live", False)))
+        refm: dict[str, Any] = {}
+        for e in es:  # merge ids from every source
+            for k, v in (e["ref"] or {}).items():
+                if v and not refm.get(k):
+                    refm[k] = v
+        reached = sorted({e["stage"] for e in es}, key=lambda s: _STAGE_INDEX[s])
+        live = [e for e in es if e.get("live")]
+        if live:  # a live queue entry is the truth for "where is it now"
+            cur = max(live, key=lambda e: _STAGE_INDEX[e["stage"]])
+            later = [e for e in es if _STAGE_INDEX[e["stage"]] > _STAGE_INDEX["downloading"] and not e.get("live") and (e["ts"] or "") > (cur["ts"] or "")]
+            if later:
+                cur = max(later, key=lambda e: (_STAGE_INDEX[e["stage"]], e["ts"] or ""))
+        else:
+            top = max(_STAGE_INDEX[e["stage"]] for e in es)
+            cur = max((e for e in es if _STAGE_INDEX[e["stage"]] == top), key=lambda e: e["ts"] or "")
+            if cur["stage"] == "grabbed":  # grabbed with nothing in a queue any more: the download finished or vanished
+                cur = {**cur, "state": "waiting", "detail": (cur["detail"] + " · " if cur["detail"] else "") + "no longer in the download queue"}
+        image = next((e["image"] for e in reversed(es) if e.get("image")), None)
+        title = refm.get("title") or cur.get("title")
+        items.append({"key": g, "ref": refm, "type": refm.get("type") or "movie", "title": title, "year": refm.get("year"), "image": image,
+                      "stage": cur["stage"], "state": cur["state"], "detail": cur["detail"], "ts": max(e["ts"] or "" for e in es) or None,
+                      "progress": cur.get("progress"), "app": cur["app"], "href": cur.get("href"), "reached": reached,
+                      "events": len(es)})
+    items.sort(key=lambda i: i["ts"] or "", reverse=True)
+    out = {"stages": [{"key": k, "label": label} for k, label in JOURNEY_STAGES], "items": items[:JOURNEY_LIMIT], "errors": errors,
+           "days": JOURNEY_DAYS}
+    _journey_cache[key] = (time.monotonic(), out)
+    return out
+
+
+def clear_journey_cache() -> None:
+    _journey_cache.clear()

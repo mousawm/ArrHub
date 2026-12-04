@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { ArrowUpCircle, Bell, ChevronsLeft, ChevronsRight, House, MonitorPlay, Settings, Sparkles } from "lucide-react";
+import { ArrowUpCircle, Bell, ChevronsLeft, ChevronsRight, House, MonitorPlay, Route, Settings, Sparkles } from "lucide-react";
 import { useUpdateStatus } from "@/lib/updates";
 import type { NavSection } from "@/lib/nav";
 import { AppIcon } from "../AppIcon";
@@ -43,6 +43,8 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
       <nav aria-label="Main" className="flex-1 space-y-5 overflow-y-auto px-3 py-2 scrollbar-thin">
         <div className="space-y-0.5">
           <Item to="/" end label="Home" collapsed={collapsed} onNavigate={onNavigate}><House className="size-[18px] shrink-0" />{!collapsed && "Home"}</Item>
+          <Item to="/journey" label="Media journey" collapsed={collapsed} onNavigate={onNavigate}>
+            <Route className={cn("size-[18px] shrink-0", !collapsed && "ms-3 size-4")} />{!collapsed && "Media journey"}</Item>
         </div>
         {sections.map((s) => (
           <div key={s.id} className="space-y-0.5" role="group" aria-label={s.label}>

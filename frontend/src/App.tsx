@@ -12,6 +12,7 @@ import { TrashPage } from "@/pages/trash/TrashPage";
 import { NotificationsPage } from "@/pages/Notifications";
 import { NowPlayingPage } from "@/pages/NowPlayingPage";
 import { TimelinePage } from "@/pages/TimelinePage";
+import { JourneyPage } from "@/pages/JourneyPage";
 
 export default function App() {
   const auth = useAuth();
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="tools/trash/*" element={<TrashPage />} />
         <Route path="tools/now-playing" element={<NowPlayingPage />} />
         <Route path="timeline" element={<TimelinePage />} />
+        <Route path="journey" element={<JourneyPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="settings/*" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

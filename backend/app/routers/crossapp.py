@@ -28,6 +28,11 @@ async def activity(limit: int = Query(50, ge=1, le=200), db: Session = Depends(g
     return await crossapp.activity(_rows(db), limit)
 
 
+@router.get("/journeys")
+async def journeys(db: Session = Depends(get_db)):
+    return await crossapp.journeys(_rows(db))
+
+
 @router.get("/timeline")
 async def timeline(type: Literal["movie", "series"], tmdb: int | None = Query(None, ge=1), tvdb: int | None = Query(None, ge=1),
                    imdb: str | None = Query(None, pattern=r"^tt\d{5,10}$"), title: str | None = Query(None, max_length=200),

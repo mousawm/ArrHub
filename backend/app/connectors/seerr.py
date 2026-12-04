@@ -199,7 +199,8 @@ class SeerrConnector(BaseConnector):
         for r in rows:
             name = r.get("title") or f"{'Series' if r['type'] == 'tv' else 'Movie'} #{r['id']}"
             tl = ref(r["type"], r.get("title"), r.get("tmdb_id"), r.get("tvdb_id"), None, r.get("year"))
-            out.append(event(r["created_at"], "requested", name, f"by {r.get('requested_by') or 'someone'}", path="requests", timeline=tl))
+            extra = {"image": r.get("poster"), "media_status": r.get("media_status")}
+            out.append(event(r["created_at"], "requested", name, f"by {r.get('requested_by') or 'someone'}", path="requests", timeline=tl) | extra)
             if r["status"] in ("approved", "declined") and r.get("updated_at"):
-                out.append(event(r["updated_at"], r["status"], name, f"by {r.get('modified_by') or 'an admin'}", path="requests", timeline=tl))
+                out.append(event(r["updated_at"], r["status"], name, f"by {r.get('modified_by') or 'an admin'}", path="requests", timeline=tl) | extra)
         return out

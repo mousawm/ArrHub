@@ -78,7 +78,7 @@ const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | und
   seerr: { status: InfoStatusTab, requests: RequestsTab, library: SeerrRecentTab, users: UsersTab },
   jellyfin: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab, logs: ServerLogsTab },
   plex: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab },
-  prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, logs: ArrLogsTab },
+  prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, settings: ArrSettingsTab, logs: ArrLogsTab },
   sabnzbd: { queue: DownloadsTab, history: HistoryTab },
   proxmox: { status: NodeTab, guests: GuestsTab, tasks: PveTasksTab },
   bazarr: { status: BazarrStatusTab, wanted: WantedTab, history: SubtitleHistoryTab, tasks: TasksTab, logs: ArrLogsTab },

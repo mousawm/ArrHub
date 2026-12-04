@@ -6,13 +6,17 @@ from typing import Any
 import httpx
 
 from .arr import ServarrConnector, iso, summarize_health
+from .arr_settings import ArrSettingsMixin
 from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
 
 WHERE = "In Prowlarr: Settings → General → Security → API Key."
 
 
-class ProwlarrConnector(ServarrConnector):
+class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
     api_prefix = "/api/v1"
+    SETTINGS_CONFIG = ("host", "ui")
+    SETTINGS_PROVIDERS = ("indexer", "indexerproxy", "applications", "downloadclient", "notification")
+    SETTINGS_RESOURCES = ("appprofile", "tag")
     STATUS_STORAGE = False
     COMMANDS = {"sync_apps": ("ApplicationIndexerSync", None), "check_health": ("CheckHealth", None)}
     meta = ConnectorMeta(
