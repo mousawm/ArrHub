@@ -1,20 +1,68 @@
-# Push a tag like v1.2.0 to publish a release:
-#   1. run the tests, 2. build and push ghcr.io/<owner>/arrhub:{1.2.0,1.2,latest} for amd64 + arm64,
-#   3. only then create the GitHub release (which is what running ArrHubs check for).
+# Publishes a release in either of two ways:
+#   - a change to the VERSION file reaches main (e.g. a merged "Release 1.2.0" PR), or
+#   - a tag such as v1.2.0 is pushed by hand.
+# Either way it 1. runs the tests, 2. builds and pushes ghcr.io/<owner>/arrhub:{1.2.0,1.2,latest}
+# for amd64 + arm64, 3. only then tags the commit (if it isn't tagged yet) and creates the
+# GitHub release, which is what running ArrHubs check for.
+# A version that is already tagged is skipped, so an unrelated edit to VERSION never re-releases.
 name: Release
 on:
   push:
+    branches: [main]
+    paths: [VERSION]
     tags: ["v*.*.*"]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            version="${REF_NAME#v}"
+            publish=true
+          else
+            version="$(tr -d '[:space:]' < VERSION)"
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "::notice::v$version is already tagged; nothing to release."
+              publish=false
+            else
+              publish=true
+            fi
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$version' is not a version like 1.2.0 or 1.2.0-beta.1"
+            exit 1
+          fi
+          case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          {
+            echo "version=$version"
+            echo "publish=$publish"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
   test:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     uses: ./.github/workflows/ci.yml
 
   image:
-    needs: test
+    needs: [version, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,9 +83,9 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/arrhub
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.prerelease != 'true' }}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -50,13 +98,16 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    needs: image
+    needs: [version, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: softprops/action-gh-release@v2
         with:
-          name: ArrHub ${{ needs.image.outputs.version }}
+          # Creates the tag on this commit when the release came from a VERSION change.
+          tag_name: v${{ needs.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: ArrHub ${{ needs.version.outputs.version }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
