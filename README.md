@@ -347,9 +347,9 @@ From then on, **Update now** downloads the new image, restarts ArrHub (about a m
 - ArrHub only sends the shared token; the token stays in `.env` and is never stored in the database, shown, logged or exported.
 - Every update start, finish or failure is in the audit log.
 
-**Publishing releases (for the repository owner).** Pushing a tag such as `v1.2.0` runs the tests, builds `ghcr.io/mousawm/arrhub:{1.2.0,1.2,latest}` (amd64 + arm64) and only then creates the GitHub release that running ArrHubs look for:
+**Publishing releases (for the repository owner).** Set the new version in the `VERSION` file (e.g. `1.2.0`, or `1.2.0-beta.1` for a pre-release) and merge that change into `main`. The *Release* workflow runs the tests, builds `ghcr.io/mousawm/arrhub:{1.2.0,1.2,latest}` (amd64 + arm64), and only then tags the commit `v1.2.0` and creates the GitHub release that running ArrHubs look for. A version that is already tagged is skipped. Pushing a tag by hand still works too:
 ```bash
-git tag v1.0.0 && git push origin v1.0.0
+git tag v1.2.0 && git push origin v1.2.0
 ```
 After the first release, make the package public once: GitHub → your profile → *Packages* → **arrhub** → *Package settings* → *Change visibility* → Public (otherwise the LXC can't pull it without logging in).
 
