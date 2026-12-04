@@ -7,6 +7,7 @@ import {
   type Coverage, type Episode, type JourneysData, type LibraryData, type LibraryTitle,
 } from "@/lib/journey";
 import { JourneyPage } from "@/pages/JourneyPage";
+import { translateOutcome } from "@/pages/journey/Coverage";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { integration } from "./fixtures";
 
@@ -125,6 +126,16 @@ describe("coverage helpers", () => {
     const units = ["1:1", "1:2", "2:1", "2:2"].map((k) => { const [s, e] = k.split(":").map(Number); return unitOfEpisode({ season: s, episode: e, has_file: true }); });
     const g = gapsOf(units, cov()).map((x) => `${x.kind}:${x.lang.code}:${x.units.map((u) => u.label).join(",")}`);
     expect(g).toEqual(["subs:ar:S01E02,S02E02", "translate:ar:S01E02", "failed:ar:S02E01", "subs:en:S02E02"]);
+  });
+  it("says what Lingarr actually took on", () => {
+    const label = (id: number) => ({ 70: "S01E01", 71: "S01E02" }[id] ?? `#${id}`);
+    expect(translateOutcome({ ok: true, queued: 1, skipped: { "already translated": [70] } }, "Lingarr", "Arabic", label))
+      .toEqual({ ok: true, title: "Lingarr queued a translation into Arabic.", description: "Skipped S01E01: already translated" });
+    const none = translateOutcome({ ok: true, queued: 0, skipped: { "no subtitle in a source language": [71] } }, "Lingarr", "Arabic", label);
+    expect(none.ok).toBe(false);
+    expect(none.title).toBe("Lingarr didn't start a translation into Arabic");
+    expect(none.description).toContain("S01E02: no subtitle in a language Lingarr translates from");
+    expect(translateOutcome({ ok: true, queued: null }, "Lingarr", "Arabic", label).ok).toBe(true);
   });
 });
 

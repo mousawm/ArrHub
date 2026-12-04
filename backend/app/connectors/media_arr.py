@@ -76,7 +76,7 @@ class MediaArrConnector(ArrSettingsMixin, ServarrConnector):
                 "download_id": r.get("downloadId"), "indexer": r.get("indexer"), "output_path": r.get("outputPath"),
                 "added": r.get("added"), "episode_id": r.get("episodeId"),
                 "timeline": self._history_ref(r) if hasattr(self, "_history_ref") else None,
-                "image": self.poster(((r.get("series") or r.get("movie") or {}).get("images"))),
+                "image": self.poster(((r.get("series") or r.get("movie") or {}).get("images")), r.get(getattr(self, "media_key", "") or "")),
             })
         return {"total": data.get("totalRecords", len(items)), "items": items}
 
@@ -89,12 +89,16 @@ class MediaArrConnector(ArrSettingsMixin, ServarrConnector):
         await self.request("POST", f"{self.api_prefix}/queue/grab/bulk", expect_json=False, json={"ids": ids})
 
     # ---- library -------------------------------------------------------------
-    def poster(self, images: list[dict] | None) -> str | None:
+    def poster(self, images: list[dict] | None, media_id: Any = None) -> str | None:
+        """Local /MediaCover path of the poster. History and queue records carry the series/movie with remote image
+        URLs only, so fall back to the cover the app keeps under its own id."""
         for img in images or []:
             if img.get("coverType") == "poster":
                 m = POSTER_RE.search(img.get("url") or "")
                 if m:
                     return f"/MediaCover/{m.group(1)}/poster-250.jpg"
+                if isinstance(media_id, int) and media_id > 0:
+                    return f"/MediaCover/{media_id}/poster-250.jpg"
         return None
 
     def normalize(self, raw: dict, profiles: dict[int, str]) -> dict[str, Any]:
@@ -311,7 +315,7 @@ class TimelineMixin:
             media_id = h.get(self.media_key)
             ev = event(h.get("date"), kind, self._history_label(h), _history_detail(kind, h),
                        path=f"library?item={media_id}" if media_id else None, timeline=self._history_ref(h))
-            ev["image"] = self.poster((h.get("series") or h.get("movie") or {}).get("images"))
+            ev["image"] = self.poster((h.get("series") or h.get("movie") or {}).get("images"), media_id)
             out.append(ev)
         return out
 

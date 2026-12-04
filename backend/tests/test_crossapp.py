@@ -160,7 +160,9 @@ def test_activity_merged_sorted(authed):
 @respx.mock
 def test_journeys_place_each_title_at_its_furthest_stage(authed):
     from datetime import datetime, timedelta, timezone
+    from app.services.poller import poller
     crossapp.clear_activity_cache()
+    poller.memo.clear()
     now = datetime.now(timezone.utc)
     ago = lambda h: (now - timedelta(hours=h)).isoformat()  # noqa: E731
     ids = {"radarr": add(authed, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"}),
@@ -182,6 +184,11 @@ def test_journeys_place_each_title_at_its_furthest_stage(authed):
         {"id": 2, "type": "tv", "status": 1, "createdAt": ago(2), "requestedBy": {"displayName": "Sam"}, "media": {"tmdbId": 1399, "tvdbId": 121361, "status": 2}}]}))
     respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={"title": "Dune", "releaseDate": "2021-09-15", "posterPath": "/d.jpg"}))
     respx.get(f"{SE}/tv/1399").mock(return_value=httpx.Response(200, json={"name": "Game of Thrones", "firstAirDate": "2011-04-17"}))
+    respx.get(f"{R}/qualityprofile").mock(return_value=httpx.Response(200, json=[]))
+    # Arrival's events carry no poster; the library has it, with a remote URL only, so the app's own cover is used
+    respx.get(f"{R}/movie").mock(return_value=httpx.Response(200, json=[
+        {"id": 6, "title": "Arrival", "year": 2016, "tmdbId": 329865, "images": [{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/a.jpg",
+                                                                                "url": "https://image.tmdb.org/a.jpg"}]}]))
     r = authed.get("/api/journeys").json()
     by = {i["title"]: i for i in r["items"]}
     assert set(by) == {"Dune", "Arrival", "Game of Thrones"}  # "Old" is outside the window
@@ -191,5 +198,6 @@ def test_journeys_place_each_title_at_its_furthest_stage(authed):
     assert by["Dune"]["image"].startswith(f"/api/integrations/{ids['seerr']}/image") or by["Dune"]["image"].startswith(f"/api/integrations/{ids['radarr']}/image")
     assert by["Arrival"]["stage"] == "downloading" and by["Arrival"]["state"] == "active" and by["Arrival"]["progress"] == 75.0
     assert by["Arrival"]["href"] == f"/app/{ids['radarr']}/queue?id=9"
+    assert by["Arrival"]["image"] == f"/api/integrations/{ids['radarr']}/image?path=/MediaCover/6/poster-250.jpg"
     assert by["Game of Thrones"]["stage"] == "requested" and by["Game of Thrones"]["state"] == "waiting" and by["Game of Thrones"]["ref"]["tvdb"] == 121361
     assert [s["key"] for s in r["stages"]][0] == "requested"

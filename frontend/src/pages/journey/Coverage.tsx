@@ -44,8 +44,10 @@ export function useCoverageActions(cov: Coverage | undefined, kind: "movie" | "s
       if (a.kind === "translate") {
         const ids = items.map(({ it }) => it?.lingarr_id).filter((x): x is number => !!x).slice(0, 200);
         if (!lingarr || !ids.length) throw new Error("Lingarr doesn't know these episodes yet");
-        await api(`/api/apps/${lingarr.id}/translate`, { method: "POST", json: { media_type: kind === "movie" ? "Movie" : "Episode", media_ids: ids, target: a.lang, title: what(a.units) } });
-        return `${lingarr.name} queued ${ids.length === 1 ? "a translation" : `${ids.length} translations`} into ${name(a.lang)}.`;
+        const r = await api<TranslateResult>(`/api/apps/${lingarr.id}/translate`, { method: "POST", json: {
+          media_type: kind === "movie" ? "Movie" : "Episode", media_ids: ids, target: a.lang, title: what(a.units),
+          show_id: kind === "movie" ? undefined : cov?.lingarr?.media_id ?? undefined, show_title: kind === "movie" ? "" : title } });
+        return translateOutcome(r, lingarr.name, name(a.lang), labelOf(a.units, cov));
       }
       const jobs = items.map(({ it }) => it?.translations.find((t) => t.target?.toLowerCase() === a.lang)?.job_id).filter((x): x is number => !!x);
       if (!lingarr || !jobs.length) throw new Error("No failed translations to retry");
@@ -53,7 +55,9 @@ export function useCoverageActions(cov: Coverage | undefined, kind: "movie" | "s
       return `${lingarr.name} is retrying ${jobs.length === 1 ? "the translation" : `${jobs.length} translations`} into ${name(a.lang)}.`;
     },
     onSuccess: (msg) => {
-      toast.success(msg);
+      if (typeof msg === "string") toast.success(msg);
+      else if (msg.ok) toast.success(msg.title, { description: msg.description });
+      else toast.warning(msg.title, { description: msg.description });
       qc.invalidateQueries({ queryKey: ["journey-coverage"] });
       qc.invalidateQueries({ queryKey: ["timeline"] });
     },
@@ -66,6 +70,37 @@ export function useCoverageActions(cov: Coverage | undefined, kind: "movie" | "s
   };
 }
 export type CoverageActions = ReturnType<typeof useCoverageActions>;
+
+type TranslateResult = { ok: boolean; queued: number | null; skipped?: Record<string, number[]> };
+type Outcome = { ok: boolean; title: string; description?: string };
+
+/** Lingarr episode ids → "S02E03" labels, for saying which episodes were skipped. */
+function labelOf(units: Unit[], cov: Coverage | undefined) {
+  const by = new Map<number, string>();
+  for (const u of units) {
+    const id = cov?.items[u.key]?.lingarr_id;
+    if (id) by.set(id, u.label);
+  }
+  return (id: number) => by.get(id) ?? `#${id}`;
+}
+
+const SKIP_TEXT: Record<string, string> = {
+  "already translated": "already translated",
+  "no subtitle in a source language": "no subtitle in a language Lingarr translates from",
+  "no video file in Lingarr": "Lingarr has no video file for it yet (sync Sonarr in Lingarr)",
+  "no season folder in Lingarr": "Lingarr has no folder for the season yet (sync Sonarr in Lingarr)",
+  "not found in Lingarr": "Lingarr doesn't know the episode yet (sync Sonarr in Lingarr)",
+};
+
+/** Say what Lingarr actually took on: how many translations were queued and why the rest were skipped. */
+export function translateOutcome(r: TranslateResult, app: string, lang: string, label: (id: number) => string): Outcome {
+  if (r.queued == null) return { ok: true, title: `Sent to ${app}: it translates into ${lang} if it finds a subtitle to start from.` };
+  const why = Object.entries(r.skipped ?? {}).filter(([, ids]) => ids.length)
+    .map(([k, ids]) => `${ids.slice(0, 4).map(label).join(", ")}${ids.length > 4 ? ` +${ids.length - 4}` : ""}: ${SKIP_TEXT[k] ?? k}`);
+  const description = why.length ? `Skipped ${why.join(" · ")}` : undefined;
+  if (!r.queued) return { ok: false, title: `${app} didn't start a translation into ${lang}`, description };
+  return { ok: true, title: `${app} queued ${r.queued === 1 ? "a translation" : `${r.queued} translations`} into ${lang}.`, description };
+}
 
 // ---- "What's missing": every gap in one calm list, each with its fix ------------------------------------------------
 const TONE = {

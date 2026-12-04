@@ -153,6 +153,43 @@ def test_lingarr_translate_validates_target(authed):
     assert langs == {"source": [{"code": "en", "name": "English"}], "target": [{"code": "ar", "name": "Arabic"}]}
 
 
+
+@respx.mock
+def test_lingarr_translates_episodes_file_by_file(authed):
+    """Lingarr's bulk endpoint ignores episodes, so each one goes to /Translate/file with its best source subtitle."""
+    iid = lingarr(authed)
+    respx.get(f"{L}/Setting/target_languages").mock(return_value=httpx.Response(200, json=json.dumps([{"name": "Arabic", "code": "ar"}])))
+    respx.get(f"{L}/Setting/source_languages").mock(return_value=httpx.Response(200, json=json.dumps([{"name": "English", "code": "en"}])))
+    bulk = respx.post(f"{L}/Translate/bulk").mock(return_value=httpx.Response(200))
+    shows = respx.get(f"{L}/Media/shows").mock(return_value=httpx.Response(200, json={"items": [
+        {"id": 7, "title": "Frieren", "sonarrId": 3, "seasons": [{"id": 70, "seasonNumber": 2, "path": "/tv/Frieren/Season 2", "episodes": [
+            {"id": 701, "episodeNumber": 3, "fileName": "Frieren.S02E03", "path": "/tv/Frieren/Season 2/Frieren.S02E03.mkv"},
+            {"id": 702, "episodeNumber": 4, "fileName": "Frieren.S02E04", "path": "/tv/Frieren/Season 2/Frieren.S02E04.mkv"},
+            {"id": 703, "episodeNumber": 5, "fileName": "Frieren.S02E05", "path": "/tv/Frieren/Season 2/Frieren.S02E05.mkv"},
+            {"id": 704, "episodeNumber": 6, "fileName": None, "path": None}]}]}], "totalCount": 1}))
+    season = respx.post(f"{L}/Subtitle/season").mock(return_value=httpx.Response(200, json=[
+        {"path": "/tv/Frieren/Season 2/Frieren.S02E03.en.sdh.srt", "fileName": "Frieren.S02E03.en.sdh", "language": "en", "caption": "sdh", "format": ".srt"},
+        {"path": "/tv/Frieren/Season 2/Frieren.S02E03.en.srt", "fileName": "Frieren.S02E03.en", "language": "en", "caption": "", "format": ".srt"},
+        {"path": "/tv/Frieren/Season 2/Frieren.S02E04.en.srt", "fileName": "Frieren.S02E04.en", "language": "en", "caption": "", "format": ".srt"},
+        {"path": "/tv/Frieren/Season 2/Frieren.S02E04.ar.srt", "fileName": "Frieren.S02E04.ar", "language": "ar", "caption": "", "format": ".srt"}]))
+    file = respx.post(f"{L}/Translate/file").mock(return_value=httpx.Response(200, json={"jobId": "j1"}))
+    r = authed.post(f"/api/apps/{iid}/translate", json={"media_type": "Episode", "media_ids": [701, 702, 703, 704, 799], "target": "ar",
+                                                        "title": "Frieren S02E03", "show_id": 7, "show_title": "Frieren"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["queued"] == 1 and not bulk.called
+    assert out["skipped"] == {"already translated": [702], "no subtitle in a source language": [703], "no video file in Lingarr": [704],
+                              "not found in Lingarr": [799]}
+    assert shows.calls[0].request.url.params["searchQuery"] == "Frieren"
+    assert json.loads(season.calls[0].request.content) == {"seasonId": 70} and season.call_count == 1
+    assert json.loads(file.calls[0].request.content) == {"mediaId": 701, "mediaType": "Episode", "subtitlePath": "/tv/Frieren/Season 2/Frieren.S02E03.en.srt",
+                                                         "targetLanguage": "ar", "sourceLanguage": "en", "subtitleFormat": ".srt"}
+    assert audits("translation.start")[0].details["queued"] == 1
+
+    respx.get(f"{L}/Setting/source_languages").mock(return_value=httpx.Response(200, json=json.dumps([])))
+    r = authed.post(f"/api/apps/{iid}/translate", json={"media_type": "Episode", "media_ids": [701], "target": "ar", "show_id": 7})
+    assert r.status_code == 400 and "source languages" in r.json()["detail"]["message"]
+
 @respx.mock
 def test_lingarr_schedule_stats_media(authed):
     iid = lingarr(authed)

@@ -12,6 +12,20 @@ JOB_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,80}$")
 LANG_RE = re.compile(r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,4})?$")
 JOB_ACTIONS = {"cancel", "remove", "retry", "resume"}
 MEDIA_TYPES = {"Movie", "Show", "Season", "Episode"}
+SHOW_PAGES = 30  # 3,000 shows when looking a show up by id
+
+
+def _lang(code: Any) -> str:
+    return str(code or "").lower().replace("_", "-").split("-")[0]
+
+
+def _source_subtitle(subs: list[dict], sources: list[str]) -> tuple[dict, str] | None:
+    """First source language (in Lingarr's order) that has a subtitle, preferring one without a caption tag (sdh/forced)."""
+    for code in sources:
+        hits = [x for x in subs if _lang(_pick(x, "language")) == _lang(code)]
+        if hits:
+            return sorted(hits, key=lambda x: 1 if _pick(x, "caption") else 0)[0], code
+    return None
 STATUS = {"pending": "pending", "inprogress": "in_progress", "completed": "completed", "failed": "failed",
           "cancelled": "cancelled", "interrupted": "interrupted"}
 LEVELS = {"information": "info", "warning": "warn", "critical": "fatal", "error": "error", "debug": "debug", "trace": "trace"}
@@ -219,7 +233,8 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
                               "include": m.get("includeInTranslation", True)})
         return {"items": items, "total": _pick(data, "totalCount") or len(items), "page": page, "page_size": page_size}
 
-    async def translate(self, media_type: str, media_ids: list[int], target: str) -> None:
+    async def translate(self, media_type: str, media_ids: list[int], target: str, show_id: int | None = None,
+                        show_title: str = "") -> dict[str, Any]:
         if media_type not in MEDIA_TYPES:
             raise ConnectorError("config", "Invalid media type")
         if not LANG_RE.match(target or ""):
@@ -227,8 +242,93 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
         langs = await self.languages()
         if langs["target"] and target not in {x["code"] for x in langs["target"]}:
             raise ConnectorError("config", f"'{target}' isn't one of Lingarr's target languages (set them in Lingarr's settings)")
-        await self.request("POST", "/api/Translate/bulk", json={"mediaIds": [int(i) for i in media_ids], "targetLanguage": target,
-                                                                "mediaType": media_type}, expect_json=False)
+        if media_type in ("Movie", "Show"):
+            await self.request("POST", "/api/Translate/bulk", json={"mediaIds": [int(i) for i in media_ids], "targetLanguage": target,
+                                                                    "mediaType": media_type}, expect_json=False)
+            return {"queued": None, "skipped": {}}
+        if not langs["source"]:
+            raise ConnectorError("config", "Lingarr has no source languages set, so it has nothing to translate from (set them in Lingarr's settings)")
+        # Lingarr's bulk endpoint only acts on movies and whole shows; it answers 200 and does nothing for
+        # seasons or episodes. Those go one subtitle file at a time, picked the way Lingarr's bulk picks it.
+        return await self._translate_files(media_type, [int(i) for i in media_ids], target, show_id, show_title,
+                                           [x["code"] for x in langs["source"]])
+
+    async def _shows_with(self, show_id: int | None, title: str, ids: set[int], media_type: str) -> list[dict]:
+        def has(show: dict) -> bool:
+            if show_id is not None:
+                return _pick(show, "id") == show_id
+            for season in _pick(show, "seasons") or []:
+                if media_type == "Season" and _pick(season, "id") in ids:
+                    return True
+                if media_type == "Episode" and any(_pick(e, "id") in ids for e in _pick(season, "episodes") or []):
+                    return True
+            return False
+
+        async def page(n: int, q: str = "") -> list[dict]:
+            params: dict[str, Any] = {"pageSize": 100, "pageNumber": n, "orderBy": "Title", "ascending": "true"}
+            if q:
+                params["searchQuery"] = q[:100]
+            return _pick(await self.get("/api/Media/shows", params=params), "items") or []
+
+        if title:
+            found = [s for s in await page(1, title) if has(s)]
+            if found:
+                return found
+        found = []
+        for n in range(1, SHOW_PAGES + 1):
+            rows = await page(n)
+            found += [s for s in rows if has(s)]
+            if (show_id is not None and found) or len(rows) < 100:
+                break
+        return found
+
+    async def _translate_files(self, media_type: str, ids: list[int], target: str, show_id: int | None, show_title: str,
+                               sources: list[str]) -> dict[str, Any]:
+        want = set(ids)
+        shows = await self._shows_with(show_id, show_title, want, media_type)
+        skipped: dict[str, list[int]] = {}
+        queued = 0
+        seen: set[int] = set()
+
+        def skip(reason: str, eid: int) -> None:
+            skipped.setdefault(reason, []).append(eid)
+
+        for show in shows:
+            for season in _pick(show, "seasons") or []:
+                eps = _pick(season, "episodes") or []
+                eps = eps if media_type == "Season" and _pick(season, "id") in want else [e for e in eps if _pick(e, "id") in want]
+                if not eps:
+                    continue
+                if not _pick(season, "path"):
+                    for e in eps:
+                        skip("no season folder in Lingarr", _pick(e, "id"))
+                    continue
+                subs = await self.request("POST", "/api/Subtitle/season", json={"seasonId": _pick(season, "id")}) or []
+                for e in eps:
+                    eid = _pick(e, "id")
+                    seen.add(eid)
+                    fn = _pick(e, "fileName")
+                    if not fn or not _pick(e, "path"):
+                        skip("no video file in Lingarr", eid)
+                        continue
+                    mine = [x for x in subs if (_pick(x, "fileName") or "") == fn or (_pick(x, "fileName") or "").startswith(fn + ".")]
+                    src = _source_subtitle(mine, sources)
+                    if not src:
+                        skip("no subtitle in a source language", eid)
+                        continue
+                    sub, code = src
+                    if any(_lang(_pick(x, "language")) == _lang(target) and str(_pick(x, "caption") or "").lower() == str(_pick(sub, "caption") or "").lower()
+                           for x in mine):
+                        skip("already translated", eid)
+                        continue
+                    await self.request("POST", "/api/Translate/file", json={
+                        "mediaId": eid, "mediaType": "Episode", "subtitlePath": _pick(sub, "path"), "targetLanguage": target,
+                        "sourceLanguage": code, "subtitleFormat": _pick(sub, "format")})
+                    queued += 1
+        if media_type == "Episode":
+            for eid in want - seen:
+                skip("not found in Lingarr", eid)
+        return {"queued": queued, "skipped": skipped}
 
     async def tasks(self) -> list[dict[str, Any]]:
         data = await self.get("/api/Schedule/jobs")

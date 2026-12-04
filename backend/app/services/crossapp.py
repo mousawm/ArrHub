@@ -430,6 +430,11 @@ async def _journey_sources(c: BaseConnector) -> dict[str, Any]:
     out: dict[str, Any] = {"events": await c.activity(40) if hasattr(c, "activity") else []}
     if hasattr(c, "queue") and hasattr(c, "_history_ref"):
         out["queue"] = (await c.queue()).get("items") or []
+        try:  # posters for titles whose events carry none (Bazarr, Lingarr, download clients, ...)
+            out["posters"] = {k: x["poster"] for x in await c.library() if x.get("poster")
+                              for k in _ref_keys(ref(c.kind, x.get("title"), x.get("tmdb_id"), x.get("tvdb_id"), x.get("imdb_id"), x.get("year")) or {})}
+        except Exception:  # posters are a nicety: never let them cost the app its journey
+            pass
     return out
 
 
@@ -461,7 +466,10 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
         return root
 
     entries: list[tuple[str, dict]] = []  # (first key, entry)
+    posters: dict[str, str | None] = {}
     for row, src in ok:
+        for k, p in (src.get("posters") or {}).items():
+            posters.setdefault(k, image_url(row, p))
         for e in src.get("events") or []:
             if (e.get("ts") or "") < since or e.get("kind") not in KIND_STAGE:
                 continue
@@ -522,7 +530,8 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
             cur = max((e for e in es if _STAGE_INDEX[e["stage"]] == top), key=lambda e: e["ts"] or "")
             if cur["stage"] == "grabbed":  # grabbed with nothing in a queue any more: the download finished or vanished
                 cur = {**cur, "state": "waiting", "detail": (cur["detail"] + " · " if cur["detail"] else "") + "no longer in the download queue"}
-        image = next((e["image"] for e in reversed(es) if e.get("image")), None)
+        image = next((e["image"] for e in reversed(es) if e.get("image")), None) or \
+            next((posters[k] for k in _ref_keys(refm) if posters.get(k)), None)
         title = refm.get("title") or cur.get("title")
         items.append({"key": g, "ref": refm, "type": refm.get("type") or "movie", "title": title, "year": refm.get("year"), "image": image,
                       "stage": cur["stage"], "state": cur["state"], "detail": cur["detail"], "ts": max(e["ts"] or "" for e in es) or None,

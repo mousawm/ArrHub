@@ -631,6 +631,9 @@ class TranslateIn(BaseModel):
     media_ids: list[int] = Field(min_length=1, max_length=200)
     target: str = Field(min_length=2, max_length=10)
     title: str = Field("", max_length=300)
+    # Episodes and seasons: the Lingarr show they belong to (id and title), to find their subtitle files.
+    show_id: int | None = None
+    show_title: str = Field("", max_length=300)
 
 
 @router.post("/{iid}/translate")
@@ -638,13 +641,14 @@ async def lingarr_translate(iid: int, body: TranslateIn, request: Request, db: S
                             user: User = Depends(get_current_user)):
     row = _row(db, iid)
     _writable(row)
-    await _call(row, "translate", body.media_type, body.media_ids, body.target)
+    result = await _call(row, "translate", body.media_type, body.media_ids, body.target, body.show_id, body.show_title)
     audit(db, request, user, "translation.start", row.name,
-          {"media_type": body.media_type, "ids": body.media_ids[:20], "count": len(body.media_ids), "target": body.target, "title": body.title})
+          {"media_type": body.media_type, "ids": body.media_ids[:20], "count": len(body.media_ids), "target": body.target, "title": body.title,
+           "queued": (result or {}).get("queued")})
     _after_write(row)
     from ..services.crossapp import clear_activity_cache
     clear_activity_cache()
-    return {"ok": True}
+    return {"ok": True, **(result or {})}
 
 
 LOG_STREAM_MAX_S = 30 * 60

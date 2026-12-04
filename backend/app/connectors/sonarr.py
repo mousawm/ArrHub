@@ -73,7 +73,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
         return {
             "id": x.get("id"), "title": x.get("title"), "sort_title": x.get("sortTitle") or (x.get("title") or "").lower(),
             "year": x.get("year"), "monitored": x.get("monitored"), "status": x.get("status"), "network": x.get("network"),
-            "poster": self.poster(x.get("images")), "profile": profiles.get(x.get("qualityProfileId")),
+            "poster": self.poster(x.get("images"), x.get("id")), "profile": profiles.get(x.get("qualityProfileId")),
             "size": st.get("sizeOnDisk"), "have": have, "want": want, "total_episodes": st.get("totalEpisodeCount"),
             "percent": round(st.get("percentOfEpisodes") or 0, 1), "missing": max(0, want - have), "has_file": have > 0,
             "seasons": st.get("seasonCount"), "added": x.get("added"), "path": x.get("path"), "genres": x.get("genres") or [],
