@@ -25,25 +25,6 @@ def _lang(x: Any) -> dict[str, Any] | None:
     return {"code": x.get("code2") or x.get("code3"), "name": x.get("name") or x.get("code2"), "forced": bool(x.get("forced")), "hi": bool(x.get("hi"))}
 
 
-def _lang_label(x: Any) -> str:
-    """Language name plus its variant, so "English" and "English (HI)" stay distinct."""
-    if not isinstance(x, dict):
-        return ""
-    name = x.get("name") or x.get("code2") or x.get("code3") or ""
-    if name and str(x.get("hi")).lower() == "true":
-        return f"{name} (HI)"
-    if name and str(x.get("forced")).lower() == "true":
-        return f"{name} (forced)"
-    return name
-
-
-def _int(v: Any) -> int | None:
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return None
-
-
 def _flag(b: bool) -> str:
     return "true" if b else "false"
 
@@ -239,35 +220,16 @@ class BazarrConnector(BaseConnector):
             if not rows:
                 return None
             m = rows[0]
-            return {"have": sorted({_lang_label(s) for s in m.get("subtitles") or [] if s.get("path") or s.get("name")} - {""}),
-                    "missing": sorted({_lang_label(s) for s in m.get("missing_subtitles") or []} - {""}),
-                    "episodes_missing": None, "episodes_total": None}
-        # Bazarr's own progress ("12/12" on its Series page) comes from episodeFileCount/episodeMissingCount,
-        # which skip unmonitored episodes, excluded tags and excluded series types. Use those numbers so
-        # ArrHub agrees with Bazarr instead of counting every episode row.
-        r = await self.soft(series=self.get("/api/series", params={"seriesid[]": arr_id}),
-                            eps=self.get("/api/episodes", params={"seriesid[]": arr_id}))
-        if r["eps"] is None:
-            raise ConnectorError("bad_response", self.partial_errors[-1] if self.partial_errors else "Bazarr didn't return episodes")
-        eps = r["eps"].get("data") or [] if isinstance(r["eps"], dict) else []
+            return {"have": sorted({s.get("name") or s.get("code2") for s in m.get("subtitles") or [] if s.get("path") or s.get("name")}),
+                    "missing": sorted({s.get("name") or s.get("code2") for s in m.get("missing_subtitles") or []}), "episodes_missing": None}
+        data = await self.get("/api/episodes", params={"seriesid[]": arr_id})
+        eps = (data or {}).get("data") or []
         if not eps:
             return None
-        srow = next(iter((r["series"] or {}).get("data") or []), None) if isinstance(r["series"], dict) else None
-        b_missing = _int(srow.get("episodeMissingCount")) if isinstance(srow, dict) else None
-        b_total = _int(srow.get("episodeFileCount")) if isinstance(srow, dict) else None
-
-        missing_eps = [e for e in eps if e.get("missing_subtitles")]
-        if b_missing == 0:
-            missing_eps = []
-        elif b_missing is not None and len(missing_eps) > b_missing:
-            monitored = [e for e in missing_eps if str(e.get("monitored")).lower() == "true"]
-            if monitored:
-                missing_eps = monitored
-        have = {_lang_label(s) for e in eps for s in e.get("subtitles") or [] if s.get("path") or s.get("name")}
-        missing = {_lang_label(s) for e in missing_eps for s in e.get("missing_subtitles") or []}
-        return {"have": sorted(have - {""}), "missing": sorted(missing - {""}),
-                "episodes_missing": b_missing if b_missing is not None else len(missing_eps),
-                "episodes_total": b_total}
+        have = {s.get("name") or s.get("code2") for e in eps for s in e.get("subtitles") or [] if s.get("path") or s.get("name")}
+        missing = {s.get("name") or s.get("code2") for e in eps for s in e.get("missing_subtitles") or []}
+        return {"have": sorted(x for x in have if x), "missing": sorted(x for x in missing if x),
+                "episodes_missing": sum(1 for e in eps if e.get("missing_subtitles"))}
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
         r = await self.soft(movies=self.subtitle_history("movies", 0, limit), series=self.subtitle_history("episodes", 0, limit))
