@@ -417,6 +417,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Manual Import: no interactive "reprocess" of a single file and no episode auto-suggest by filename when Sonarr can't parse it. Revisit if needed.
 - Docker Hub rate limits (429) hit the sandbox build intermittently. Stage 4 image was built with the prebuilt-frontend fallback; the lockfile is unchanged since Stage 3, whose full build succeeded.
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
+- Verified against real Sonarr/Radarr (linuxserver images, Forms auth on): `/MediaCover/...` ignores the API key and redirects to `/login`; `/api/v3/mediacover/{id}/{file}` serves the same files with `X-Api-Key`. The image proxy now uses the API route (posters were blank on real installs; mocks hadn't modelled the redirect).
+- Secret fields (app API keys/tokens) are plain text inputs masked with CSS plus password-manager ignore attributes, so Bitwarden/1Password/etc. don't treat the app form as a login; falls back to type=password where CSS masking isn't supported.
 - Self-update: no release has been published yet (first tag `v1.0.0` pending owner); GHCR package must be made public once. CI workflows not yet observed running on GitHub.
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
 - Recyclarr: DTO field names come from the v9.0.0 OpenAPI document; re-verify against a live instance. Instances only appear after their first job (no instance-list endpoint).

@@ -49,9 +49,19 @@ def test_upstream_error_502_and_unknown_action_400(authed):
     assert authed.post(f"/api/apps/{iid}/actions", json={"action": "../x"}).status_code == 422
 
 
+@respx.mock
 def test_mediacover_proxy_allowlist(authed):
     iid = add(authed)
     assert authed.get(f"/api/integrations/{iid}/image", params={"path": "/api/v3/system/status"}).status_code == 404
+    # /MediaCover/... redirects to /login when Sonarr uses Forms auth; ArrHub must use the API route with the key
+    login = respx.get("http://10.0.0.5:8989/MediaCover/7/poster-250.jpg").mock(
+        return_value=httpx.Response(302, headers={"location": "/login"}))
+    api = respx.get("http://10.0.0.5:8989/api/v3/mediacover/7/poster-250.jpg").mock(
+        return_value=httpx.Response(200, content=b"\xff\xd8jpeg", headers={"content-type": "image/jpeg"}))
+    r = authed.get(f"/api/integrations/{iid}/image", params={"path": "/MediaCover/7/poster-250.jpg"})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert api.called and not login.called
+    assert api.calls.last.request.headers.get("x-api-key")
 
 
 def test_manual_import_guards(authed):

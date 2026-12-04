@@ -15,6 +15,7 @@ import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SecretInput } from "@/components/ui/secret-input";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, type DiffRow } from "@/components/ui/confirm-dialog";
@@ -311,7 +312,7 @@ function FieldInput({ f, disabled, onChange }: { f: ProviderField; disabled: boo
   }
   if (f.secret) {
     const unchanged = f.value === SECRET;
-    return <Input id={id} type="password" autoComplete="new-password" className="mt-1" disabled={disabled} value={unchanged ? "" : String(f.value ?? "")}
+    return <SecretInput id={id} className="mt-1" disabled={disabled} value={unchanged ? "" : String(f.value ?? "")}
       placeholder={unchanged ? "Saved in the app (unchanged)" : ""} onChange={(e) => onChange(e.target.value === "" && unchanged ? SECRET : e.target.value)} />;
   }
   if (Array.isArray(f.value) || t === "tag" || t === "textarea") {
