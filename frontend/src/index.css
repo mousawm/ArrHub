@@ -1,0 +1,83 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-card: var(--card);
+  --color-card-hover: var(--card-hover);
+  --color-elevated: var(--elevated);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-fg: var(--primary-fg);
+  --color-ring: var(--ring);
+  --color-ok: #22c55e;
+  --color-warn: #f59e0b;
+  --color-err: #ef4444;
+  --color-off: #71717a;
+  --radius-2xl: 1rem;
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+  @keyframes shimmer { 0% { background-position: -200% 0 } 100% { background-position: 200% 0 } }
+}
+
+:root {
+  --bg: #f7f7f8;
+  --bg-subtle: #efeff1;
+  --card: #ffffff;
+  --card-hover: #fbfbfc;
+  --elevated: #ffffff;
+  --border: rgb(9 9 11 / 0.08);
+  --border-strong: rgb(9 9 11 / 0.16);
+  --fg: #0b0b0f;
+  --muted: #52525b;
+  --faint: #71717a;
+  --primary: #0b0b0f;
+  --primary-fg: #fafafa;
+  --ring: #0ea5e9;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.02);
+  /* Data-viz roles (validated: dataviz validate_palette.js vs #ffffff). Slots 2–3 are <3:1 → table view ships. */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-fail: #ec4647;
+}
+.dark {
+  --bg: #09090b;
+  --bg-subtle: #0e0e12;
+  --card: #111115;
+  --card-hover: #15151a;
+  --elevated: #17171c;
+  --border: rgb(255 255 255 / 0.07);
+  --border-strong: rgb(255 255 255 / 0.13);
+  --fg: #f4f4f5;
+  --muted: #a1a1aa;
+  --faint: #8b8b94;
+  --primary: #f4f4f5;
+  --primary-fg: #09090b;
+  --ring: #38bdf8;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
+  /* Dark steps of the same hues, validated vs #111115. */
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-fail: #eb6263;
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-bg text-fg antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+.tabular { font-variant-numeric: tabular-nums; }
+[data-density="compact"] { --density: 0.8; }
+::selection { background: color-mix(in oklab, var(--ring) 35%, transparent); }
+*:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+.scrollbar-thin { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

@@ -1,0 +1,38 @@
+"""Media Timeline, global search and the merged activity feed."""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from ..connectors.base import ref
+from ..db import Integration, get_db
+from ..security import get_current_user
+from ..services import crossapp
+
+router = APIRouter(prefix="/api", tags=["cross-app"], dependencies=[Depends(get_current_user)])
+
+
+def _rows(db: Session) -> list[Integration]:
+    return db.query(Integration).filter(Integration.enabled.is_(True)).order_by(Integration.sort_order, Integration.id).all()
+
+
+@router.get("/search")
+async def search(q: str = Query(min_length=2, max_length=100), db: Session = Depends(get_db)):
+    return await crossapp.search(_rows(db), q.strip())
+
+
+@router.get("/activity")
+async def activity(limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db)):
+    return await crossapp.activity(_rows(db), limit)
+
+
+@router.get("/timeline")
+async def timeline(type: Literal["movie", "series"], tmdb: int | None = Query(None, ge=1), tvdb: int | None = Query(None, ge=1),
+                   imdb: str | None = Query(None, pattern=r"^tt\d{5,10}$"), title: str | None = Query(None, max_length=200),
+                   year: int | None = Query(None, ge=1870, le=2200), db: Session = Depends(get_db)):
+    r = ref(type, title, tmdb, tvdb, imdb, year)
+    if not r:
+        raise HTTPException(422, "Give at least one of tmdb, tvdb, imdb or title")
+    return await crossapp.timeline(_rows(db), r)

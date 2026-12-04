@@ -1,0 +1,62 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api } from "./api";
+
+export interface MediaRef { type: "movie" | "series"; title?: string | null; tmdb?: number | null; tvdb?: number | null; imdb?: string | null; year?: number | null }
+export interface AppRef { id: number; name: string; type: string }
+export interface AppError extends AppRef { message: string }
+
+export type StepState = "done" | "active" | "failed" | "pending" | "unknown";
+export interface TimelineStep {
+  key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
+  href: string | null; external: string | null; progress?: number | null;
+  /** Lingarr step: lets the Timeline start a translation for this title (D27). */
+  translate?: { integration_id: number; media_type: "Movie" | "Show"; media_id: number; title: string; targets: { code: string; name: string }[]; done: string[] };
+}
+export interface TimelineEvent { ts: string | null; kind: string; title: string; detail: string; indexer?: string | null; client?: string | null; app: AppRef }
+export interface Timeline {
+  ref: MediaRef;
+  meta: { title: string | null; year: number | null; type: string; poster: string | null; overview?: string | null;
+    links: { app: AppRef; href: string | null; external: string | null }[] };
+  steps: TimelineStep[]; events: TimelineEvent[]; errors: AppError[]; apps_considered: string[];
+}
+export interface SearchItem { title: string; subtitle?: string | null; image: string | null; timeline: MediaRef | null; href: string | null; external: string | null }
+export interface SearchResult { q: string; groups: { app: AppRef; items: SearchItem[] }[]; errors: AppError[] }
+export interface ActivityEvent { ts: string; kind: string; title: string; detail: string; timeline: MediaRef | null; app: AppRef; href: string | null; external: string | null }
+
+/** Link to the Media Timeline for a title; null when nothing identifies it. */
+export function timelineHref(r: MediaRef | null | undefined): string | null {
+  if (!r || !(r.tmdb || r.tvdb || r.imdb || r.title)) return null;
+  const p = new URLSearchParams({ type: r.type });
+  for (const k of ["tmdb", "tvdb", "imdb", "title", "year"] as const) if (r[k]) p.set(k, String(r[k]));
+  return `/timeline?${p}`;
+}
+
+export function parseRef(p: URLSearchParams): MediaRef | null {
+  const type = p.get("type");
+  if (type !== "movie" && type !== "series") return null;
+  const num = (k: string) => (Number(p.get(k)) || null);
+  const r: MediaRef = { type, title: p.get("title"), tmdb: num("tmdb"), tvdb: num("tvdb"), imdb: p.get("imdb"), year: num("year") };
+  return r.tmdb || r.tvdb || r.imdb || r.title ? r : null;
+}
+
+export function useTimeline(r: MediaRef | null) {
+  const href = timelineHref(r);
+  return useQuery({
+    queryKey: ["timeline", href],
+    queryFn: () => api<Timeline>(`/api${href}`),
+    enabled: !!href, refetchInterval: 30_000, retry: 1,
+  });
+}
+
+export function useSearch(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["search", term.toLowerCase()],
+    queryFn: ({ signal }) => api<SearchResult>(`/api/search?q=${encodeURIComponent(term)}`, { signal }),
+    enabled: term.length >= 2, staleTime: 30_000, placeholderData: keepPreviousData, retry: 0,
+  });
+}
+
+export function useActivity(limit = 30) {
+  return useQuery({ queryKey: ["activity", limit], queryFn: () => api<{ events: ActivityEvent[]; errors: AppError[] }>(`/api/activity?limit=${limit}`), refetchInterval: 60_000 });
+}

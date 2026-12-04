@@ -1,0 +1,355 @@
+"""Cross-app features: Media Timeline, global search and the merged activity feed.
+
+Every call goes through each integration's HTTP API (via its connector). Integrations
+that are disabled, offline or lack an operation are skipped; per-app failures are
+reported in `errors` instead of failing the whole response.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from urllib.parse import quote
+from typing import Any, Awaitable, Callable
+
+from ..connectors import BaseConnector, get_connector_class
+from ..connectors.base import ConnectorError
+from ..db import Integration
+from .integrations import connection_config
+from .poller import poller
+
+SEARCH_BUDGET_S = 6.0
+APP_TIMEOUT_S = 8.0
+ACTIVITY_TTL_S = 30.0
+ACTIVITY_PER_APP = 8  # keep one chatty app from drowning the feed
+ACTIVITY_PER_DOWNLOADER = 3  # finished downloads mostly repeat the *arr "imported" events
+_activity_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _connector(row: Integration) -> BaseConnector:
+    return get_connector_class(row.type)(connection_config(row), memo=poller.memo.setdefault(row.id, {}))
+
+
+def _usable(row: Integration, op: str) -> bool:
+    return row.enabled and callable(getattr(get_connector_class(row.type), op, None)) and poller.snapshot(row).state != "offline"
+
+
+def app_ref(row: Integration) -> dict[str, Any]:
+    return {"id": row.id, "name": row.name, "type": row.type}
+
+
+def web_base(row: Integration) -> str:
+    return connection_config(row).base_url.rstrip("/")
+
+
+def link(row: Integration, path: str | None = None, external: str | None = None) -> dict[str, str | None]:
+    """ArrHub route for `path` (relative to the app's tab) and absolute URL for `external` (app web UI)."""
+    return {"href": f"/app/{row.id}/{path}" if path else None, "external": f"{web_base(row)}{external}" if external else None}
+
+
+async def _run(row: Integration, fn: Callable[[BaseConnector], Awaitable[Any]], timeout: float = APP_TIMEOUT_S) -> Any:
+    c = _connector(row)
+    try:
+        return await asyncio.wait_for(fn(c), timeout)
+    finally:
+        await c.aclose()
+
+
+async def gather(rows: list[Integration], fn: Callable[[BaseConnector], Awaitable[Any]], timeout: float = APP_TIMEOUT_S
+                 ) -> tuple[list[tuple[Integration, Any]], list[dict]]:
+    """Run fn against each row concurrently; return successes and readable errors."""
+    results = await asyncio.gather(*(_run(r, fn, timeout) for r in rows), return_exceptions=True)
+    ok, errors = [], []
+    for row, res in zip(rows, results):
+        if isinstance(res, BaseException):
+            msg = res.message if isinstance(res, ConnectorError) else ("Timed out" if isinstance(res, (asyncio.TimeoutError, TimeoutError)) else "Unexpected error")
+            errors.append({**app_ref(row), "message": msg})
+        else:
+            ok.append((row, res))
+    return ok, errors
+
+
+def image_url(row: Integration, image: str | None) -> str | None:
+    return f"/api/integrations/{row.id}/image?path={image}" if image else None
+
+
+# ---- search ------------------------------------------------------------------
+async def search(rows: list[Integration], q: str) -> dict[str, Any]:
+    rows = [r for r in rows if _usable(r, "search")]
+    ok, errors = await gather(rows, lambda c: c.search(q), timeout=SEARCH_BUDGET_S)
+    groups = []
+    for row, items in ok:
+        if not items:
+            continue
+        groups.append({"app": app_ref(row), "items": [{"title": i.get("title"), "subtitle": i.get("subtitle"),
+                                                        "image": image_url(row, i.get("image")), "timeline": i.get("timeline"),
+                                                        **link(row, i.get("path"), i.get("external"))} for i in items]})
+    order = {r.id: n for n, r in enumerate(rows)}
+    groups.sort(key=lambda g: order.get(g["app"]["id"], 0))
+    return {"q": q, "groups": groups, "errors": errors}
+
+
+# ---- activity -----------------------------------------------------------------
+async def activity(rows: list[Integration], limit: int = 50) -> dict[str, Any]:
+    rows = [r for r in rows if _usable(r, "activity")]
+    key = ",".join(str(r.id) for r in rows) + f":{limit}"
+    hit = _activity_cache.get(key)
+    if hit and time.monotonic() - hit[0] < ACTIVITY_TTL_S:
+        return hit[1]
+    ok, errors = await gather(rows, lambda c: c.activity(25))
+    events = []
+    for row, evs in ok:
+        for e in sorted((e for e in evs or [] if e.get("ts")), key=lambda e: e["ts"], reverse=True)[:ACTIVITY_PER_DOWNLOADER if row.type in ("qbittorrent", "sabnzbd") else ACTIVITY_PER_APP]:
+            events.append({**{k: e.get(k) for k in ("ts", "kind", "title", "detail", "timeline")}, "app": app_ref(row),
+                           **link(row, e.get("path"), e.get("external"))})
+    events.sort(key=lambda e: e["ts"], reverse=True)
+    out = {"events": events[:limit], "errors": errors}
+    _activity_cache[key] = (time.monotonic(), out)
+    return out
+
+
+def clear_activity_cache() -> None:
+    _activity_cache.clear()
+
+
+# ---- media timeline ------------------------------------------------------------
+STEP_ORDER = ["requested", "grabbed", "downloading", "imported", "subtitles", "translated", "available"]
+
+
+def _step(key: str, state: str, title: str, detail: str = "", ts: str | None = None, app: dict | None = None,
+          href: str | None = None, external: str | None = None, extra: dict | None = None) -> dict[str, Any]:
+    return {"key": key, "state": state, "title": title, "detail": detail, "ts": ts, "app": app, "href": href,
+            "external": external, **(extra or {})}
+
+
+async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]:
+    """Build the life of one movie/series across every configured app.
+
+    Step states: done | active | failed | pending | unknown (app offline/error).
+    Apps that are not configured contribute no step at all.
+    """
+    kind = r["type"]
+    arr_type = "radarr" if kind == "movie" else "sonarr"
+    by_type: dict[str, list[Integration]] = {}
+    for row in rows:
+        by_type.setdefault(row.type, []).append(row)
+    errors: list[dict] = []
+    meta: dict[str, Any] = {"title": r.get("title"), "year": r.get("year"), "type": kind, "poster": None, "links": []}
+    steps: list[dict] = []
+    events: list[dict] = []
+
+    # 1) Seerr: request(s) + canonical metadata
+    seerr_rows = [x for x in by_type.get("seerr", []) if _usable(x, "media_detail")]
+    if seerr_rows and r.get("tmdb"):
+        ok, errs = await gather(seerr_rows, lambda c: c.media_detail(kind, r["tmdb"]))
+        errors += errs
+        found = False
+        for row, d in ok:
+            if not d:
+                continue
+            found = True
+            meta["title"] = meta["title"] or d["title"]
+            meta["year"] = meta["year"] or d["year"]
+            meta["overview"] = d.get("overview")
+            if d.get("poster") and not meta["poster"]:
+                meta["poster"] = image_url(row, d["poster"])
+            r["imdb"] = r.get("imdb") or d.get("imdb")
+            if kind == "series" and not r.get("tvdb"):
+                r["tvdb"] = d.get("tvdb")
+            meta["links"].append({"app": app_ref(row), **link(row, "requests", d["external"])})
+            for q in d["requests"]:
+                state = {"declined": "failed", "pending": "active"}.get(q["status"], "done")
+                steps.append(_step("requested", state, f"Requested{' (4K)' if q['is4k'] else ''}",
+                                   f"by {q['requested_by'] or 'someone'} · {q['status']}" + (f" by {q['modified_by']}" if q.get("modified_by") and q["status"] in ("approved", "declined") else ""),
+                                   q["created_at"], app_ref(row), f"/app/{row.id}/requests", f"{web_base(row)}{d['external']}"))
+        if not found and not errs:
+            steps.append(_step("requested", "pending", "Not requested", "No request in Seerr — added directly or not yet requested", app=app_ref(seerr_rows[0])))
+        for e in errs:
+            steps.append(_step("requested", "unknown", "Request status unavailable", e["message"], app=e))
+
+    # 2) Sonarr/Radarr: library item, history, queue
+    arr_rows = [x for x in by_type.get(arr_type, []) if _usable(x, "find_by_ids")]
+    item_hits: list[tuple[Integration, dict]] = []
+    if arr_rows:
+        ok, errs = await gather(arr_rows, lambda c: c.find_by_ids(r.get("tmdb"), r.get("tvdb"), r.get("imdb"), r.get("title"), r.get("year")))
+        errors += errs
+        item_hits = [(row, it) for row, it in ok if it]
+        for e in errs:
+            steps.append(_step("grabbed", "unknown", f"{e['name']} unavailable", e["message"], app=e))
+        if not item_hits and not errs:
+            steps.append(_step("grabbed", "pending", f"Not in {arr_rows[0].name}", "This title is not in your library yet", app=app_ref(arr_rows[0])))
+    downloads: list[tuple[Integration, dict]] = []
+    for row, it in item_hits:
+        meta["title"] = meta["title"] or it.get("title")
+        meta["year"] = meta["year"] or it.get("year")
+        if not meta["poster"] and it.get("poster"):
+            meta["poster"] = image_url(row, it["poster"])
+        meta["links"].append({"app": app_ref(row), **link(row, f"library?item={it['id']}")})
+        meta.setdefault("arr", {**app_ref(row), "item_id": it["id"], "monitored": it.get("monitored"), "has_file": bool(it.get("has_file") or (it.get("have") or 0) > 0),
+                                "missing": it.get("missing"), "size": it.get("size"), "have": it.get("have"), "want": it.get("want")})
+        r["tmdb"] = r.get("tmdb") or it.get("tmdb_id")
+        r["imdb"] = r.get("imdb") or it.get("imdb_id")
+        hist_q = await gather([row], lambda c, i=it["id"]: _hist_and_queue(c, i))
+        (res, errs2) = hist_q
+        errors += errs2
+        if not res:
+            continue
+        hist, queue = res[0][1]
+        for ev in hist:
+            events.append({**ev, "app": app_ref(row)})
+        steps += _arr_steps(row, hist, queue, it)
+        downloads += [(row, q) for q in queue]
+        steps.append(_step("added", "done", f"In {row.name}", "monitored" if it.get("monitored") else "not monitored",
+                           it.get("added"), app_ref(row), f"/app/{row.id}/library?item={it['id']}"))
+
+    # 3) Download clients: live state for queued download ids
+    client_rows = [x for x in rows if x.type in ("qbittorrent", "sabnzbd") and _usable(x, "find_download")]
+    for arr_row, q in downloads:
+        did = q.get("download_id")
+        if not did or not client_rows:
+            continue
+        cand = [c for c in client_rows if (c.type == "qbittorrent") == (q.get("protocol") == "torrent")] or client_rows
+        ok, errs = await gather(cand, lambda c, d=did: c.find_download(d))
+        errors += errs
+        for crow, d in ok:
+            if d:
+                st = "failed" if d.get("group") == "error" else ("done" if d.get("group") in ("completed", "seeding") else "active")
+                steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
+                                   f"{d.get('progress', 0):.0f}%" + (f" · {d['name']}" if d.get("name") else ""), None, app_ref(crow),
+                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress")}))
+                break
+
+    # 4) Bazarr: subtitles
+    if item_hits:
+        baz_rows = [x for x in by_type.get("bazarr", []) if _usable(x, "subtitles_for")]
+        row0, it0 = item_hits[0]
+        if baz_rows:
+            ok, errs = await gather(baz_rows, lambda c: c.subtitles_for(kind, it0["id"]))
+            errors += errs
+            for brow, s in ok:
+                if s is None:
+                    steps.append(_step("subtitles", "pending", "Subtitles", "Not known to Bazarr yet", app=app_ref(brow)))
+                    continue
+                miss = s["missing"]
+                detail = (f"Have {', '.join(s['have'])}" if s["have"] else "No subtitles yet") + (f" · missing {', '.join(miss)}" if miss else "")
+                if s.get("episodes_missing"):
+                    detail += f" · {s['episodes_missing']} episode(s) missing"
+                steps.append(_step("subtitles", "active" if miss else ("done" if s["have"] else "pending"), "Subtitles", detail,
+                                   app=app_ref(brow), href=f"/app/{brow.id}"))
+            for e in errs:
+                steps.append(_step("subtitles", "unknown", "Subtitles unavailable", e["message"], app=e))
+
+    # 5) Lingarr: per-title translation jobs (matched by Radarr/Sonarr id, then title)
+    if item_hits:
+        ling_rows = [x for x in by_type.get("lingarr", []) if _usable(x, "translation_for")]
+        _row0, it0 = item_hits[0]
+        title = it0.get("title") or meta["title"] or r.get("title") or ""
+        if ling_rows and title:
+            ok, errs = await gather(ling_rows, lambda c: c.translation_for(kind, it0.get("id"), title))
+            errors += errs
+            for lrow, t in ok:
+                steps.append(_lingarr_step(lrow, t, title))
+            for e in errs:
+                steps.append(_step("translated", "unknown", "Translation unavailable", e["message"], app=e))
+
+    # 6) Media servers: availability + plays
+    ms_rows = [x for x in rows if x.type in ("jellyfin", "plex") and _usable(x, "find")]
+    if ms_rows and (meta["title"] or r.get("title")):
+        look = {**r, "title": meta["title"] or r.get("title"), "year": meta["year"] or r.get("year")}
+        ok, errs = await gather(ms_rows, lambda c: c.find(look))
+        errors += errs
+        for mrow, f in ok:
+            if not f:
+                steps.append(_step("available", "pending", f"Not in {mrow.name} yet", "", app=app_ref(mrow)))
+                continue
+            plays = f.get("play_count") or 0
+            detail = f"Played {plays}×" if plays else ("Watched" if f.get("played") else "Not watched yet")
+            steps.append(_step("available", "done", f"Available in {mrow.name}", detail, _ts(f.get("added")), app_ref(mrow),
+                               None, f"{web_base(mrow)}{f['external']}" if f.get("external") else None))
+            if f.get("external"):
+                meta["links"].append({"app": app_ref(mrow), "href": None, "external": f"{web_base(mrow)}{f['external']}"})
+        for e in errs:
+            steps.append(_step("available", "unknown", f"{e['name']} unavailable", e["message"], app=e))
+
+    order = {k: n for n, k in enumerate(["requested", "added", *STEP_ORDER[1:]])}
+    steps.sort(key=lambda s: (order.get(s["key"], 99), s["ts"] or "~"))
+    return {"ref": r, "meta": meta, "steps": steps, "events": sorted(events, key=lambda e: e["ts"] or ""), "errors": errors,
+            "apps_considered": sorted({x.type for x in rows})}
+
+
+def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, Any]:
+    if t is None:
+        return _step("translated", "pending", "Translation", "Not in Lingarr yet (it picks titles up on its next Radarr/Sonarr sync)",
+                     app=app_ref(lrow), href=f"/app/{lrow.id}/library")
+    m, jobs = t.get("media"), t.get("jobs") or []
+    latest: dict[str, dict] = {}
+    for j in jobs:  # newest first: keep the latest job per target language
+        latest.setdefault(j.get("target") or "?", j)
+    active = [j for j in latest.values() if j["status"] in ("pending", "in_progress")]
+    failed = [j for j in latest.values() if j["status"] in ("failed", "interrupted")]
+    done = [j for j in latest.values() if j["status"] == "completed"]
+    names = {x["code"]: x.get("name") or x["code"] for x in t.get("targets") or []}
+    lang = lambda js: ", ".join(names.get(j.get("target"), j.get("target") or "?") for j in js)  # noqa: E731
+    parts = []
+    if done:
+        parts.append(f"Translated to {lang(done)}")
+    if active:
+        prog = next((j.get("progress") for j in active if j.get("progress") is not None), None)
+        parts.append(f"Translating to {lang(active)}" + (f" ({prog}%)" if prog is not None else ""))
+    if failed:
+        parts.append(f"Failed for {lang(failed)}" + (f": {failed[0]['error'][:120]}" if failed[0].get("error") else ""))
+    state = "active" if active else "failed" if failed else "done" if done else "pending"
+    if not parts:
+        parts.append("No translations yet")
+    ts = max((j.get("completed") or j.get("updated") or "" for j in latest.values()), default="") or None
+    newest = jobs[0] if jobs else None
+    extra: dict[str, Any] = {"jobs": len(jobs)}
+    if active:
+        extra["progress"] = next((j.get("progress") for j in active if j.get("progress") is not None), None)
+    if m:
+        extra["translate"] = {"integration_id": lrow.id, "media_type": m["media_type"], "media_id": m["id"], "title": m.get("title") or title,
+                              "targets": t.get("targets") or [], "done": sorted({j.get("target") for j in done if j.get("target")})}
+    return _step("translated", state, "Translation", " · ".join(parts), _ts(ts), app_ref(lrow),
+                 f"/app/{lrow.id}/jobs" + (f"?q={quote(title)}" if newest else ""), extra=extra)
+
+
+def _ts(v: Any) -> str | None:
+    from ..connectors.base import iso_ts
+    return iso_ts(v)
+
+
+async def _hist_and_queue(c: Any, item_id: int) -> tuple[list[dict], list[dict]]:
+    hist, queue = await asyncio.gather(c.history_events(item_id), c.queue_for(item_id), return_exceptions=True)
+    return (hist if isinstance(hist, list) else []), (queue if isinstance(queue, list) else [])
+
+
+def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict) -> list[dict]:
+    """Collapse Sonarr/Radarr history to the latest grab and import (series: counts)."""
+    out = []
+    ref_ = app_ref(row)
+    href = f"/app/{row.id}/library?item={item['id']}"
+    grabs = [h for h in hist if h["kind"] == "grabbed"]
+    imports = [h for h in hist if h["kind"] == "imported"]
+    fails = [h for h in hist if h["kind"] == "failed"]
+    if grabs:
+        g = grabs[-1]
+        extra = f" · {len(grabs)} grabs" if len(grabs) > 1 else ""
+        out.append(_step("grabbed", "done", "Grabbed" + (f" from {g['indexer']}" if g.get("indexer") else ""),
+                         (g["detail"] or "").removeprefix(f"from {g['indexer']} · " if g.get("indexer") else "") + extra,
+                         g["ts"], ref_, href, extra={"download_id": g.get("download_id")}))
+    if fails and (not imports or fails[-1]["ts"] > imports[-1]["ts"]):
+        f = fails[-1]
+        out.append(_step("downloading", "failed", "Download failed", f["detail"], f["ts"], ref_, href))
+    for q in queue:
+        state = "failed" if q.get("attention") else "active"
+        out.append(_step("downloading", state, f"In queue · {q.get('status') or 'downloading'}",
+                         f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}" + (f" · {'; '.join(q['messages'])}" if q.get("messages") else ""),
+                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client")}))
+    if imports:
+        last = imports[-1]
+        extra = f" · {len(imports)} files" if len(imports) > 1 else ""
+        out.append(_step("imported", "done", "Imported", (last["detail"] or "") + extra, last["ts"], ref_, href))
+    elif (item.get("has_file") or (item.get("have") or 0) > 0) and not queue:
+        out.append(_step("imported", "done", "On disk", "Imported before history was kept", None, ref_, href))
+    elif not queue and not grabs:
+        out.append(_step("grabbed", "pending", "Waiting for a release", "monitored — searching on RSS" if item.get("monitored") else "not monitored", None, ref_, href))
+    return out
