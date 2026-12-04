@@ -1,6 +1,6 @@
 import { XCircle } from "lucide-react";
 import { appErr } from "@/lib/apps";
-import { SECRET, type Option, type ProviderField } from "@/lib/arrSettings";
+import { SECRET, type Option, type ProviderField, type ValueType } from "@/lib/arrSettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fieldId, SecretInput } from "@/components/ui/secret-input";
@@ -103,4 +103,59 @@ export function SchemaField({ f, disabled, onChange, idPrefix = "pf" }: { f: Pro
       {f.helpText && <p className="mt-1 text-xs text-muted">{f.helpText}</p>}
     </div>
   );
+}
+
+const areaCls = "mt-1 min-h-24 w-full rounded-xl border border-border bg-bg px-3 py-2 text-sm disabled:opacity-60";
+
+/** Checkboxes for "pick several" values: a list of choices (multi) or the bits of a number (flags). */
+export function ChoiceChips({ id, label, options, value, flags, disabled, onChange }: {
+  id?: string; label: string; options: Option[]; value: unknown; flags?: boolean; disabled?: boolean; onChange: (v: unknown) => void;
+}) {
+  const n = Number(value ?? 0);
+  const list = Array.isArray(value) ? (value as unknown[]) : [];
+  const on = (o: Option) => (flags ? (n & Number(o.value)) !== 0 : list.includes(o.value));
+  const toggle = (o: Option, c: boolean) => onChange(flags ? (c ? n | Number(o.value) : n & ~Number(o.value)) : c ? [...list, o.value] : list.filter((x) => x !== o.value));
+  return (
+    <div id={id} role="group" aria-label={label} className="mt-1 flex max-h-56 flex-wrap gap-2 overflow-y-auto scrollbar-thin">
+      {options.map((o) => (
+        <label key={String(o.value)} className="flex items-center gap-1.5 rounded-lg border border-border px-2 py-1 text-xs">
+          <input type="checkbox" className="size-3.5 accent-emerald-600" disabled={disabled} checked={on(o)} onChange={(e) => toggle(o, e.target.checked)} />{o.label}
+        </label>
+      ))}
+      {!options.length && <span className="text-xs text-muted">No choices available.</span>}
+    </div>
+  );
+}
+
+/** One input for any settings value type (everything but bool, which callers render as a switch). */
+export function ValueInput({ id, type, label, value, options, disabled, placeholder, onChange }: {
+  id?: string; type: ValueType; label: string; value: unknown; options?: Option[] | null; disabled?: boolean; placeholder?: string; onChange: (v: unknown) => void;
+}) {
+  switch (type) {
+    case "select":
+      return <OptionSelect id={id} label={label} className="mt-1" disabled={disabled} value={value} options={options ?? []} onChange={onChange} />;
+    case "multi":
+    case "flags":
+      return <ChoiceChips id={id} label={label} options={options ?? []} value={value} flags={type === "flags"} disabled={disabled} onChange={onChange} />;
+    case "list":
+      return <textarea id={id} aria-label={label} className={cn(areaCls, "font-mono text-xs")} dir="ltr" disabled={disabled} placeholder={placeholder ?? "One per line"}
+        value={((value as unknown[]) ?? []).join("\n")} onChange={(e) => onChange(e.target.value.split("\n"))} />;
+    case "long":
+      return <textarea id={id} aria-label={label} className={areaCls} disabled={disabled} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
+    case "secret": {
+      const unchanged = value === SECRET;
+      return <SecretInput id={id} className="mt-1" disabled={disabled} value={unchanged ? "" : String(value ?? "")}
+        placeholder={unchanged ? "Saved in the app (unchanged)" : placeholder ?? ""} onChange={(e) => onChange(e.target.value === "" && unchanged ? SECRET : e.target.value)} />;
+    }
+    case "int":
+    case "float":
+      return <Input id={id} type="number" step={type === "float" ? "any" : 1} className="mt-1" disabled={disabled}
+        value={value === null || value === undefined ? "" : String(value)}
+        onChange={(e) => onChange(e.target.value === "" ? 0 : type === "float" ? Number(e.target.value) : Math.trunc(Number(e.target.value)))} />;
+    default: {
+      const mono = type === "format" || type === "path";
+      return <Input id={id} className={cn("mt-1", mono && "font-mono text-xs")} dir={mono ? "ltr" : undefined} disabled={disabled} placeholder={placeholder}
+        value={value === null || value === undefined ? "" : String(value)} onChange={(e) => onChange(e.target.value)} />;
+    }
+  }
 }

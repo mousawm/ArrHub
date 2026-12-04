@@ -7,6 +7,7 @@ recent versions and is read softly.
 import re
 from typing import Any
 
+from .bazarr_settings import BazarrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section
 
 WHERE = "In Bazarr: Settings → General → Security → API Key."
@@ -29,13 +30,13 @@ def _flag(b: bool) -> str:
     return "true" if b else "false"
 
 
-class BazarrConnector(BaseConnector):
+class BazarrConnector(BazarrSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="bazarr", name="Bazarr", description="Finds and downloads subtitles for Sonarr and Radarr.",
         section="media", default_port=6767, accent="#14b8a6", icon="captions", auth_method="X-API-KEY header",
         api_version="v1", docs_url="https://wiki.bazarr.media/",
         fields=[api_key_field(WHERE)],
-        capabilities=Capabilities(has_health=True, has_subtitles=True, has_history=True, has_tasks=True, has_logs=True),
+        capabilities=Capabilities(has_health=True, has_subtitles=True, has_history=True, has_tasks=True, has_logs=True, has_settings=True),
     )
 
     def default_headers(self) -> dict[str, str]:

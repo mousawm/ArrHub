@@ -1,4 +1,8 @@
-"""Sonarr/Radarr/Prowlarr settings editing (Stage 12, D39): /api/apps/{iid}/settings/*.
+"""App settings editing (Stage 12, D39): /api/apps/{iid}/settings/*.
+
+Sonarr, Radarr and Prowlarr have the full Servarr editor (providers, profiles, custom formats…); every other
+app with settings (qBittorrent, SABnzbd, Bazarr, Jellyfin, Plex, Seerr, Lingarr) declares its own menu of
+forms and lists and shares the config, list and restart endpoints.
 
 Every write is audited with the list of changed fields (secret values never recorded) and
 refused for read-only integrations. Which areas exist is declared by each connector.
@@ -12,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..audit import audit
+from ..connectors import get_connector_class
 from ..db import User, get_db
 from ..security import get_current_user
 from ..services.trash.runs import kv_get
@@ -30,6 +35,32 @@ def _arr(db: Session, iid: int):
     return row
 
 
+def _settings_row(db: Session, iid: int):
+    row = _row(db, iid)
+    if not get_connector_class(row.type).meta.capabilities.has_settings:
+        raise HTTPException(404, f"{row.name} has no editable settings in ArrHub")
+    return row
+
+
+def _rid(row, rid: str) -> int | str:
+    """Servarr ids are numbers; other apps use names (categories, servers…) or their own ids."""
+    if row.type in ARR:
+        if not rid.isdigit():
+            raise HTTPException(400, "Invalid id")
+        return int(rid)
+    return rid
+
+
+@router.get("/{iid}/settings/sections")
+async def sections(iid: int, db: Session = Depends(get_db)):
+    """The settings menu of an app that declares its own (Servarr apps use the built-in one: sections is null)."""
+    row = _settings_row(db, iid)
+    cls = get_connector_class(row.type)
+    if row.type in ARR:
+        return {"sections": None, "restartable": True}
+    return {"sections": getattr(cls, "SETTINGS_SECTIONS", []), "restartable": bool(getattr(cls, "RESTARTABLE", False))}
+
+
 def _audit_diff(diff: list[dict]) -> list[dict]:
     return [{"field": d["field"]} if d.get("secret") else {"field": d["field"], "from": d.get("from"), "to": d.get("to")} for d in diff]
 
@@ -45,7 +76,7 @@ def _managed(db: Session, iid: int, key: str) -> set[int]:
 # ---- config areas ------------------------------------------------------------------------------
 @router.get("/{iid}/settings/config/{area}")
 async def config_get(iid: int, area: Slug, db: Session = Depends(get_db)):
-    return await _call(_arr(db, iid), "settings_config", area)
+    return await _call(_settings_row(db, iid), "settings_config", area)
 
 
 class ConfigIn(BaseModel):
@@ -55,7 +86,7 @@ class ConfigIn(BaseModel):
 @router.put("/{iid}/settings/config/{area}")
 async def config_put(iid: int, body: ConfigIn, request: Request, area: Slug, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
-    row = _arr(db, iid)
+    row = _settings_row(db, iid)
     _writable(row)
     r = await _call(row, "settings_config_save", area, body.changes)
     if r["changed"]:
@@ -66,7 +97,7 @@ async def config_put(iid: int, body: ConfigIn, request: Request, area: Slug, db:
 
 @router.post("/{iid}/settings/restart")
 async def restart(iid: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    row = _arr(db, iid)
+    row = _settings_row(db, iid)
     _writable(row)
     r = await _call(row, "settings_restart")
     audit(db, request, user, "settings.restart", row.name, {})
@@ -188,7 +219,7 @@ async def provider_delete(iid: int, pid: int, request: Request, kind: Slug, db: 
 # ---- simple lists: delay/release/sync profiles, remote path mappings, list exclusions, tags --------------------
 @router.get("/{iid}/settings/resources/{res}")
 async def resources(iid: int, res: Slug, db: Session = Depends(get_db)):
-    return await _call(_arr(db, iid), "settings_resources", res)
+    return await _call(_settings_row(db, iid), "settings_resources", res)
 
 
 class ResourceIn(BaseModel):
@@ -198,7 +229,7 @@ class ResourceIn(BaseModel):
 @router.post("/{iid}/settings/resources/{res}")
 async def resource_create(iid: int, body: ResourceIn, request: Request, res: Slug, db: Session = Depends(get_db),
                           user: User = Depends(get_current_user)):
-    row = _arr(db, iid)
+    row = _settings_row(db, iid)
     _writable(row)
     r = await _call(row, "settings_resource_save", res, None, body.values)
     audit(db, request, user, f"settings.{res}_add", row.name, {"changes": _audit_diff(r["changed"])})
@@ -206,24 +237,24 @@ async def resource_create(iid: int, body: ResourceIn, request: Request, res: Slu
     return r
 
 
-@router.put("/{iid}/settings/resources/{res}/{rid}")
-async def resource_update(iid: int, rid: int, body: ResourceIn, request: Request, res: Slug, db: Session = Depends(get_db),
+@router.put("/{iid}/settings/resources/{res}/{rid:path}")
+async def resource_update(iid: int, rid: str, body: ResourceIn, request: Request, res: Slug, db: Session = Depends(get_db),
                           user: User = Depends(get_current_user)):
-    row = _arr(db, iid)
+    row = _settings_row(db, iid)
     _writable(row)
-    r = await _call(row, "settings_resource_save", res, rid, body.values)
+    r = await _call(row, "settings_resource_save", res, _rid(row, rid), body.values)
     if r["changed"]:
         audit(db, request, user, f"settings.{res}_edit", row.name, {"id": rid, "changes": _audit_diff(r["changed"])})
         _after_write(row)
     return r
 
 
-@router.delete("/{iid}/settings/resources/{res}/{rid}")
-async def resource_delete(iid: int, rid: int, request: Request, res: Slug, db: Session = Depends(get_db),
+@router.delete("/{iid}/settings/resources/{res}/{rid:path}")
+async def resource_delete(iid: int, rid: str, request: Request, res: Slug, db: Session = Depends(get_db),
                           user: User = Depends(get_current_user)):
-    row = _arr(db, iid)
+    row = _settings_row(db, iid)
     _writable(row)
-    r = await _call(row, "settings_resource_delete", res, rid)
+    r = await _call(row, "settings_resource_delete", res, _rid(row, rid))
     audit(db, request, user, f"settings.{res}_delete", row.name, r)
     _after_write(row)
     return r

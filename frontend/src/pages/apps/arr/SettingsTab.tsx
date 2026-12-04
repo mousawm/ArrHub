@@ -8,14 +8,14 @@ import {
 import { api } from "@/lib/api";
 import { appErr, isReadOnly } from "@/lib/apps";
 import {
-  PROVIDER_LABEL, fmtBytes, providerChanges, providerTemplate, settingsKey, show, useConfig, useProfiles, useProviderSchema, useProviders, useRootFolders,
-  type Change, type ConfigArea, type ConfigField, type Provider, type ProviderKind, type ProviderType, type QualityProfile, type ResourceKind,
+  PROVIDER_LABEL, fmtBytes, providerChanges, providerTemplate, settingsKey, show, showValue, useConfig, useProfiles, useProviderSchema, useProviders,
+  useRootFolders, useSettingsSections, type AppSection, type Change, type ConfigArea, type ConfigField, type Provider, type ProviderKind, type ProviderType,
+  type QualityProfile, type ResourceKind, type ServarrArea,
 } from "@/lib/arrSettings";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { SecretInput } from "@/components/ui/secret-input";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, type DiffRow } from "@/components/ui/confirm-dialog";
@@ -23,11 +23,11 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/States";
 import { Pill } from "@/components/widgets/primitives";
 import { cn } from "@/lib/utils";
-import { LoadError, Loading, OptionSelect, SchemaField, TagPicker, selectCls } from "./settings/shared";
+import { LoadError, Loading, OptionSelect, SchemaField, TagPicker, ValueInput, selectCls } from "./settings/shared";
 import { CustomFormats, QualityDefinitions, ResourceSection } from "./settings/Lists";
 
 type Block =
-  | { t: "config"; area: ConfigArea }
+  | { t: "config"; area: ConfigArea; title?: string; intro?: string; restart?: boolean }
   | { t: "providers"; kind: ProviderKind }
   | { t: "resource"; res: ResourceKind; title: string; intro?: string }
   | { t: "roots" } | { t: "profiles" } | { t: "qualitydefs" } | { t: "customformats" };
@@ -71,15 +71,26 @@ const PROWLARR: Section[] = [
   { id: "ui", label: "UI", group: "System", blocks: [{ t: "config", area: "ui" }] },
 ];
 
+const SERVARR = new Set(["sonarr", "radarr", "prowlarr"]);
+
 export function settingsSections(type: string): Section[] {
   return type === "prowlarr" ? PROWLARR : type === "sonarr" || type === "radarr" ? MEDIA_ARR(type) : [];
 }
 
-/** Sonarr/Radarr/Prowlarr → Settings: edit the app's own settings through its API, with a before/after confirmation. */
+/** Settings for any app: Sonarr/Radarr/Prowlarr use the built-in Servarr menu, every other app declares its own. */
 export function ArrSettingsTab({ app }: { app: Integration }) {
+  const servarr = SERVARR.has(app.type);
+  const q = useSettingsSections(app.id, !servarr);
+  if (servarr) return <SettingsMenu app={app} sections={settingsSections(app.type)} />;
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data?.sections) return <LoadError error={q.error} retry={() => q.refetch()} />;
+  return <SettingsMenu app={app} sections={q.data.sections as AppSection[] as Section[]} />;
+}
+
+function SettingsMenu({ app, sections }: { app: Integration; sections: Section[] }) {
   const [params, setParams] = useSearchParams();
-  const sections = settingsSections(app.type);
   const cur = sections.find((s) => s.id === params.get("s")) ?? sections[0];
+  if (!cur) return <EmptyState icon={Lock} title="Nothing to set here">{app.name} has no settings ArrHub can edit.</EmptyState>;
   const ro = isReadOnly(app);
   const groups = [...new Set(sections.map((s) => s.group))];
   return (
@@ -108,7 +119,7 @@ export function ArrSettingsTab({ app }: { app: Integration }) {
 
 function SectionBlock({ app, b, ro }: { app: Integration; b: Block; ro: boolean }) {
   switch (b.t) {
-    case "config": return <ConfigSection app={app} area={b.area} ro={ro} />;
+    case "config": return <ConfigSection app={app} area={b.area} ro={ro} title={b.title} intro={b.intro} restartable={b.restart} />;
     case "providers": return <Providers app={app} kind={b.kind} ro={ro} />;
     case "resource": return <ResourceSection app={app} res={b.res} title={b.title} intro={b.intro} ro={ro} />;
     case "roots": return <RootFolders app={app} ro={ro} />;
@@ -119,7 +130,7 @@ function SectionBlock({ app, b, ro }: { app: Integration; b: Block; ro: boolean 
 }
 
 // ---- Config areas: media management, naming, indexer/download/list options, general, UI ------------------------
-const CONFIG_META: Record<ConfigArea, { title: string; intro: (app: string) => string }> = {
+const CONFIG_META: Record<ServarrArea, { title: string; intro: (app: string) => string }> = {
   mediamanagement: { title: "Media management", intro: () => "How files are imported, upgraded, deleted and given permissions." },
   naming: { title: "Naming", intro: () => "File and folder names. Tokens like {Series Title} are filled in by the app." },
   indexer: { title: "Indexer options", intro: () => "Apply to every indexer: release age and size limits, and how often RSS feeds are checked." },
@@ -130,7 +141,9 @@ const CONFIG_META: Record<ConfigArea, { title: string; intro: (app: string) => s
   ui: { title: "UI", intro: (a) => `How ${a}'s own web interface shows dates, calendars, language and colours.` },
 };
 
-function ConfigSection({ app, area, ro }: { app: Integration; area: ConfigArea; ro: boolean }) {
+function ConfigSection({ app, area, ro, title, intro, restartable }: {
+  app: Integration; area: ConfigArea; ro: boolean; title?: string; intro?: string; restartable?: boolean;
+}) {
   const q = useConfig(app.id, area);
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
@@ -142,7 +155,8 @@ function ConfigSection({ app, area, ro }: { app: Integration; area: ConfigArea; 
   const fields = q.data?.fields ?? [];
   const byKey = useMemo(() => new Map(fields.map((f) => [f.key, f])), [fields]);
   const changes = Object.entries(draft).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(byKey.get(k)?.value));
-  const meta = CONFIG_META[area];
+  const meta = title ? { title, intro: () => intro ?? "" } : CONFIG_META[area as ServarrArea];
+  const canRestart = area === "host" || !!restartable;
   const save = useMutation({
     mutationFn: () => api<{ changed: Change[]; restart?: boolean }>(`/api/apps/${app.id}/settings/config/${area}`, { method: "PUT", json: { changes: Object.fromEntries(changes) } }),
     onSuccess: (r) => {
@@ -164,7 +178,7 @@ function ConfigSection({ app, area, ro }: { app: Integration; area: ConfigArea; 
   const set = (k: string, v: unknown) => { setError(null); setDraft((d) => ({ ...d, [k]: v })); };
   const groups = [...new Set(fields.map((f) => f.group ?? ""))];
   const risky = changes.some(([k]) => byKey.get(k)?.risky);
-  const shown = (f: ConfigField, v: unknown) => (f.type === "secret" ? (v ? "(set)" : "(empty)") : show(v, f.options));
+  const shown = (f: ConfigField, v: unknown) => showValue(f.type, v, f.options);
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -172,12 +186,13 @@ function ConfigSection({ app, area, ro }: { app: Integration; area: ConfigArea; 
           <h2 className="font-semibold">{meta.title}</h2>
           <p className="mt-1 text-sm text-muted">{meta.intro(app.name)}</p>
         </div>
-        {area === "host" && !ro && <Button variant="secondary" size="sm" onClick={() => setRestartAsk(true)}><Power /> Restart {app.name}</Button>}
+        {canRestart && !ro && <Button variant="secondary" size="sm" onClick={() => setRestartAsk(true)}><Power /> Restart {app.name}</Button>}
       </div>
       {needsRestart && (
         <p role="status" className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-warn/30 bg-warn/[0.06] p-3 text-sm">
           <AlertTriangle className="size-4 shrink-0 text-warn" /> Some changes take effect after {app.name} restarts.
-          <Button size="sm" variant="secondary" className="ms-auto" onClick={() => setRestartAsk(true)}><Power /> Restart now</Button>
+          {canRestart && !ro ? <Button size="sm" variant="secondary" className="ms-auto" onClick={() => setRestartAsk(true)}><Power /> Restart now</Button>
+            : <span className="text-muted">Restart it from the server or container it runs on.</span>}
         </p>
       )}
       {groups.map((g) => {
@@ -189,25 +204,19 @@ function ConfigSection({ app, area, ro }: { app: Integration; area: ConfigArea; 
             {g && <h3 className="mb-3 text-sm font-semibold">{g}</h3>}
             {others.length > 0 && (
               <div className={cn("grid gap-x-6 gap-y-4 md:grid-cols-2", !g && "mt-5")}>
-                {others.map((f) => (
-                  <label key={f.key} className={cn("text-sm", f.type === "format" && "md:col-span-2")}>
-                    <span className="flex items-center gap-1.5 font-medium">{f.label}{f.unit && <span className="text-xs font-normal text-faint">({f.unit})</span>}
-                      {f.risky && <span title="ArrHub connects to the app with this" className="text-warn"><AlertTriangle className="size-3.5" /></span>}</span>
-                    {f.type === "select" ? (
-                      <OptionSelect className="mt-1" disabled={ro} value={value(f)} options={f.options ?? []} onChange={(v) => set(f.key, v)} />
-                    ) : f.type === "secret" ? (
-                      <SecretInput className="mt-1" disabled={ro} value={value(f) === f.value && f.value ? "" : String(value(f) ?? "")}
-                        placeholder={f.value ? "Saved in the app (unchanged)" : ""} onChange={(e) => set(f.key, e.target.value === "" && f.value ? f.value : e.target.value)} />
-                    ) : (
-                      <Input className={cn("mt-1", f.type === "format" && "font-mono text-xs")} dir={f.type === "format" ? "ltr" : undefined} disabled={ro}
-                        type={f.type === "int" || f.type === "float" ? "number" : "text"} step={f.type === "float" ? "any" : undefined}
-                        value={value(f) === null || value(f) === undefined ? "" : String(value(f))}
-                        onChange={(e) => set(f.key, f.type === "int" ? (e.target.value === "" ? 0 : Math.trunc(Number(e.target.value)))
-                          : f.type === "float" ? Number(e.target.value) : e.target.value)} />
-                    )}
-                    {f.help && <span className="mt-1 block text-xs text-muted">{f.help}</span>}
-                  </label>
-                ))}
+                {others.map((f) => {
+                  // checkbox groups can't sit inside one <label>: clicking the caption would tick the first box
+                  const Wrap = f.type === "multi" || f.type === "flags" ? "div" : "label";
+                  return (
+                    <Wrap key={f.key} className={cn("text-sm", ["format", "long", "list", "multi", "flags"].includes(f.type) && "md:col-span-2")}>
+                      <span className="flex items-center gap-1.5 font-medium">{f.label}{f.unit && <span className="text-xs font-normal text-faint">({f.unit})</span>}
+                        {f.risky && <span title="ArrHub connects to the app with this" className="text-warn"><AlertTriangle className="size-3.5" /></span>}
+                        {f.restart && <span title="Takes effect after a restart" className="text-faint"><Power className="size-3.5" /></span>}</span>
+                      <ValueInput type={f.type} label={f.label} disabled={ro} value={value(f)} options={f.options} onChange={(v) => set(f.key, v)} />
+                      {f.help && <span className="mt-1 block text-xs text-muted">{f.help}</span>}
+                    </Wrap>
+                  );
+                })}
               </div>
             )}
             {bools.length > 0 && (

@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from .lingarr_settings import LingarrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event, info_section
 
 JOB_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,80}$")
@@ -31,7 +32,7 @@ def _pick(d: Any, *keys: str) -> Any:
     return None
 
 
-class LingarrConnector(BaseConnector):
+class LingarrConnector(LingarrSettingsMixin, BaseConnector):
     """Lingarr (github.com/lingarr-translate/lingarr), ASP.NET API under /api.
 
     Auth: optional X-Api-Key header (only enforced when Lingarr's user auth is enabled).
@@ -44,7 +45,7 @@ class LingarrConnector(BaseConnector):
         api_version="api", docs_url="https://github.com/lingarr-translate/lingarr",
         fields=[FieldSpec(key="api_key", label="API key", type="password", secret=True, required=False,
                           placeholder="Only if authentication is enabled in Lingarr", where_to_find=WHERE)],
-        capabilities=Capabilities(has_translations=True, has_library=True, has_stats=True, has_tasks=True, has_logs=True),
+        capabilities=Capabilities(has_translations=True, has_library=True, has_stats=True, has_tasks=True, has_logs=True, has_settings=True),
     )
 
     def default_headers(self) -> dict[str, str]:

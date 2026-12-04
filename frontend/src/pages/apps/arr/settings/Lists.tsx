@@ -5,7 +5,7 @@ import { AlertTriangle, ExternalLink, Lock, Pencil, Plus, RotateCcw, Save, Spark
 import { api } from "@/lib/api";
 import { appErr } from "@/lib/apps";
 import {
-  customFormatChanges, perHour, settingsKey, show, useCustomFormats, useQualityDefinitions, useResources,
+  customFormatChanges, perHour, settingsKey, showValue, useCustomFormats, useQualityDefinitions, useResources,
   type CfSpec, type Change, type CustomFormat, type ResourceField, type ResourceItem, type ResourceKind,
 } from "@/lib/arrSettings";
 import type { Integration } from "@/lib/types";
@@ -18,7 +18,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Pill } from "@/components/widgets/primitives";
 import { cn } from "@/lib/utils";
-import { LoadError, Loading, OptionSelect, SchemaField, TagPicker, selectCls } from "./shared";
+import { LoadError, Loading, OptionSelect, SchemaField, TagPicker, ValueInput, selectCls } from "./shared";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -29,7 +29,7 @@ export function ResourceSection({ app, res, title, intro, ro }: { app: Integrati
   const [edit, setEdit] = useState<ResourceItem | "new" | null>(null);
   const [del, setDel] = useState<ResourceItem | null>(null);
   const remove = useMutation({
-    mutationFn: (it: ResourceItem) => api(`/api/apps/${app.id}/settings/resources/${res}/${it.id}`, { method: "DELETE" }),
+    mutationFn: (it: ResourceItem) => api(`/api/apps/${app.id}/settings/resources/${res}/${encodeURIComponent(String(it.id))}`, { method: "DELETE" }),
     onSuccess: (_, it) => { toast.success(`Removed ${it.title}`); setDel(null); qc.invalidateQueries({ queryKey: settingsKey(app.id) }); },
     onError: (e) => { setDel(null); toast.error(`Couldn't remove it`, { description: appErr(e) }); },
   });
@@ -37,6 +37,7 @@ export function ResourceSection({ app, res, title, intro, ro }: { app: Integrati
   if (q.isError || !q.data) return <LoadError error={q.error} retry={() => q.refetch()} />;
   const d = q.data;
   const tagNames = new Map(d.tags.map((t) => [t.id, t.label]));
+  const canCreate = d.can_create !== false, canEdit = d.can_edit !== false && d.fields.length > 0, canDelete = d.can_delete !== false;
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -44,7 +45,7 @@ export function ResourceSection({ app, res, title, intro, ro }: { app: Integrati
           <h2 className="font-semibold">{title}</h2>
           {intro && <p className="mt-1 text-sm text-muted">{intro}</p>}
         </div>
-        {!ro && <Button onClick={() => setEdit("new")}><Plus /> Add {d.one}</Button>}
+        {!ro && canCreate && <Button onClick={() => setEdit("new")}><Plus /> Add {d.one}</Button>}
       </div>
       <ul className="mt-4 divide-y divide-border rounded-xl border border-border" aria-label={title}>
         {d.items.length === 0 && <li className="px-3 py-4 text-sm text-muted">Nothing here yet.</li>}
@@ -58,8 +59,8 @@ export function ResourceSection({ app, res, title, intro, ro }: { app: Integrati
                 <span className="block break-words text-xs text-muted">{it.subtitle}</span>
                 {tags.length > 0 && res !== "delayprofile" && <span className="mt-1 flex flex-wrap gap-1">{tags.map((t) => <Pill key={t}>{tagNames.get(t) ?? t}</Pill>)}</span>}
               </span>
-              <Button size="sm" variant="secondary" onClick={() => setEdit(it)}>{ro ? "View" : <><Pencil /> Edit</>}</Button>
-              {!ro && !it.protected && (
+              {canEdit && <Button size="sm" variant="secondary" onClick={() => setEdit(it)}>{ro ? "View" : <><Pencil /> Edit</>}</Button>}
+              {!ro && canDelete && !it.protected && (
                 it.in_use
                   ? <Tooltip content="In use: remove it from everything that uses it first"><span><Button size="icon-sm" variant="ghost" disabled aria-label={`Remove ${it.title}`}><Trash2 /></Button></span></Tooltip>
                   : <Button size="icon-sm" variant="ghost" aria-label={`Remove ${it.title}`} onClick={() => setDel(it)}><Trash2 /></Button>
@@ -79,6 +80,8 @@ function ResourceValue({ f, value, disabled, tags, onChange }: { f: ResourceFiel
   const id = `res-${f.key}`;
   if (f.type === "bool") return <Switch id={id} checked={!!value} disabled={disabled} onCheckedChange={onChange} />;
   if (f.type === "tags") return <TagPicker legend="" tags={tags} value={(value as number[]) ?? []} disabled={disabled} onChange={onChange} />;
+  if (f.type !== "select" && f.type !== "list" && f.type !== "int" && f.type !== "text" && f.type !== "path")
+    return <ValueInput id={id} type={f.type} label={f.label} value={value} options={f.options} disabled={disabled} onChange={onChange} />;
   if (f.type === "select" && f.options) return <OptionSelect id={id} className="mt-1" value={value} options={f.options} disabled={disabled} onChange={onChange} />;
   if (f.type === "list") {
     const list = (value as string[]) ?? [];
@@ -93,11 +96,14 @@ function ResourceValue({ f, value, disabled, tags, onChange }: { f: ResourceFiel
     value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
 }
 
-function ResourceEditor({ app, res, one, fields, tags, defaults, item, ro, onClose }: {
+function ResourceEditor({ app, res, one, fields: listFields, tags, defaults, item, ro, onClose }: {
   app: Integration; res: ResourceKind; one: string; fields: ResourceField[]; tags: { id: number; label: string }[]; defaults: Record<string, unknown>;
   item: ResourceItem | null; ro: boolean; onClose: () => void;
 }) {
   const qc = useQueryClient();
+  // choices that belong to this item (e.g. one server's quality profiles) replace the list-wide ones
+  const fields: ResourceField[] = listFields.map((f) => (item?.options?.[f.key]
+    ? { ...f, type: f.type === "multi" || f.type === "flags" ? f.type : "select", options: item.options[f.key] } : f));
   const orig = useMemo(() => ({ ...defaults, ...(item?.values ?? {}) }), [defaults, item]);
   const [draft, setDraft] = useState<Record<string, unknown>>(() => structuredClone(orig));
   const [confirm, setConfirm] = useState(false);
@@ -106,10 +112,10 @@ function ResourceEditor({ app, res, one, fields, tags, defaults, item, ro, onClo
   const clean = (f: ResourceField, v: unknown) => (f.type === "list" ? ((v as string[]) ?? []).map((s) => s.trim()).filter(Boolean) : v);
   const changed = fields.filter((f) => JSON.stringify(clean(f, draft[f.key])) !== JSON.stringify(clean(f, orig[f.key])));
   const tagName = new Map(tags.map((t) => [t.id, t.label]));
-  const fmt = (f: ResourceField, v: unknown) => f.type === "tags" ? (((v as number[]) ?? []).map((t) => tagName.get(t) ?? t).join(", ") || "(none)") : show(clean(f, v), f.options);
+  const fmt = (f: ResourceField, v: unknown) => f.type === "tags" ? (((v as number[]) ?? []).map((t) => tagName.get(t) ?? t).join(", ") || "(none)") : showValue(f.type, clean(f, v), f.options);
   const values = Object.fromEntries((isNew ? fields.filter((f) => f.key in draft) : changed).map((f) => [f.key, clean(f, draft[f.key])]));
   const save = useMutation({
-    mutationFn: () => api<{ changed: Change[] }>(`/api/apps/${app.id}/settings/resources/${res}${isNew ? "" : `/${item!.id}`}`, { method: isNew ? "POST" : "PUT", json: { values } }),
+    mutationFn: () => api<{ changed: Change[] }>(`/api/apps/${app.id}/settings/resources/${res}${isNew ? "" : `/${encodeURIComponent(String(item!.id))}`}`, { method: isNew ? "POST" : "PUT", json: { values } }),
     onSuccess: () => { toast.success(isNew ? `Added the ${one}` : `Saved ${item!.title}`); qc.invalidateQueries({ queryKey: settingsKey(app.id) }); onClose(); },
     onError: (e) => { setConfirm(false); setError(appErr(e)); },
   });
@@ -120,12 +126,12 @@ function ResourceEditor({ app, res, one, fields, tags, defaults, item, ro, onClo
         <div className="space-y-4 overflow-y-auto px-6 pb-2 pt-3">
           <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
             {fields.map((f) => (
-              <div key={f.key} className={cn("text-sm", (f.type === "list" || f.type === "tags" || f.type === "path" || f.help) && "sm:col-span-2")}>
+              <div key={f.key} className={cn("text-sm", (["list", "tags", "path", "long", "multi", "flags"].includes(f.type) || f.help) && "sm:col-span-2")}>
                 <label htmlFor={`res-${f.key}`} className="flex items-center justify-between gap-3 font-medium">
                   <span>{f.label}{f.unit && <span className="ms-1 text-xs font-normal text-faint">({f.unit})</span>}</span>
                   {f.type === "bool" && <ResourceValue f={f} value={draft[f.key]} disabled={ro} tags={tags} onChange={(v) => { setError(null); setDraft((d) => ({ ...d, [f.key]: v })); }} />}
                 </label>
-                {f.type !== "bool" && <ResourceValue f={f} value={draft[f.key]} disabled={ro || (f.type === "tags" && !!lockTags)} tags={tags}
+                {f.type !== "bool" && <ResourceValue f={f} value={draft[f.key]} disabled={ro || (f.type === "tags" && !!lockTags) || (!isNew && !!f.fixed)} tags={tags}
                   onChange={(v) => { setError(null); setDraft((d) => ({ ...d, [f.key]: v })); }} />}
                 {f.type === "tags" && lockTags && <p className="mt-1 text-xs text-muted">The default profile applies to everything without a tagged profile, so it has no tags.</p>}
                 {f.type === "tags" && !tags.length && <p className="mt-1 text-xs text-muted">No tags yet. Create them under Tags.</p>}

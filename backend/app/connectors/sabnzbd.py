@@ -2,6 +2,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from .sabnzbd_settings import SABnzbdSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event
 
 WHERE = "In SABnzbd: Config (gear) → General → Security → API Key (not the NZB key)."
@@ -20,13 +21,13 @@ def _num(v: Any) -> float | None:
         return None
 
 
-class SABnzbdConnector(BaseConnector):
+class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="sabnzbd", name="SABnzbd", description="Usenet binary newsreader / download client.",
         section="indexers", default_port=8080, accent="#facc15", icon="newspaper", auth_method="apikey query parameter",
         api_version="4.x", docs_url="https://sabnzbd.org/wiki/configuration/4.3/api",
         fields=[api_key_field(WHERE)],
-        capabilities=Capabilities(has_downloads=True, has_queue=True, has_history=True),
+        capabilities=Capabilities(has_downloads=True, has_queue=True, has_history=True, has_settings=True),
     )
 
     async def api(self, mode: str, *, write: bool = False, **params: Any) -> Any:

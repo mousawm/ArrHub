@@ -1,16 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 
-// ---- Sonarr/Radarr/Prowlarr settings editing (Stage 12, D39): /api/apps/{id}/settings/* ----------------
+// ---- App settings editing (Stage 12, D39): /api/apps/{id}/settings/* ----------------------------------
+// Sonarr/Radarr/Prowlarr have the full Servarr editor; other apps declare their own menu of forms and lists.
 export const SECRET = "__arrhub_unchanged__";
-export type ConfigArea = "mediamanagement" | "naming" | "indexer" | "downloadclient" | "importlist" | "metadata" | "host" | "ui";
+export type ServarrArea = "mediamanagement" | "naming" | "indexer" | "downloadclient" | "importlist" | "metadata" | "host" | "ui";
+export type ConfigArea = ServarrArea | (string & {});
 export type ProviderKind = "downloadclient" | "indexer" | "importlist" | "notification" | "metadata" | "applications" | "indexerproxy";
-export type ResourceKind = "delayprofile" | "releaseprofile" | "remotepathmapping" | "importlistexclusion" | "exclusions" | "appprofile" | "tag";
+export type ResourceKind = "delayprofile" | "releaseprofile" | "remotepathmapping" | "importlistexclusion" | "exclusions" | "appprofile" | "tag" | (string & {});
 
 export interface Option { value: string | number; label: string }
+/** text: one line · long: multi-line text · format/path: monospace · list: one value per line · multi: pick several · flags: bit mask */
+export type ValueType = "bool" | "int" | "float" | "text" | "select" | "format" | "secret" | "path" | "long" | "list" | "multi" | "flags";
 export interface ConfigField {
-  key: string; label: string; type: "bool" | "int" | "float" | "text" | "select" | "format" | "secret";
-  value: unknown; options?: Option[]; group?: string; risky?: boolean; restart?: boolean; unit?: string; help?: string;
+  key: string; label: string; type: ValueType;
+  value: unknown; options?: Option[]; group?: string; risky?: boolean; restart?: boolean; unit?: string; help?: string; min?: number; max?: number;
 }
 export interface ProviderProp { key: string; label: string; type: "bool" | "int" | "float" | "text" | "select"; value: unknown; options?: Option[] }
 export interface ProviderField {
@@ -39,13 +43,26 @@ export interface ProfilesData { profiles: QualityProfile[]; custom_formats: { id
 export interface Change { field: string; from: unknown; to: unknown; secret?: boolean; restart?: boolean }
 
 export interface ResourceField {
-  key: string; type: "text" | "path" | "int" | "bool" | "select" | "list" | "tags"; label: string;
-  options?: Option[] | null; unit?: string; help?: string;
+  key: string; type: ValueType | "tags"; label: string;
+  options?: Option[] | null; unit?: string; help?: string; min?: number; max?: number;
+  /** set when created; can't be changed afterwards (names that are also ids) */
+  fixed?: boolean;
 }
-export interface ResourceItem { id: number; title: string; subtitle: string; values: Record<string, unknown>; protected: boolean; in_use: boolean }
+export interface ResourceItem {
+  id: number | string; title: string; subtitle: string; values: Record<string, unknown>; protected: boolean; in_use: boolean;
+  /** choices that depend on this item (e.g. the quality profiles of one Radarr server in Seerr) */
+  options?: Record<string, Option[]>;
+}
 export interface ResourceList {
   res: ResourceKind; one: string; fields: ResourceField[]; items: ResourceItem[]; defaults: Record<string, unknown>; tags: { id: number; label: string }[];
+  can_create?: boolean; can_edit?: boolean; can_delete?: boolean;
 }
+/** A settings page block, as an app declares it (GET /settings/sections). */
+export type SectionBlockSpec =
+  | { t: "config"; area: string; title: string; intro: string; restart?: boolean }
+  | { t: "resource"; res: string; title: string; intro: string };
+export interface AppSection { id: string; label: string; group: string; blocks: SectionBlockSpec[] }
+export interface SectionsData { sections: AppSection[] | null; restartable: boolean }
 export interface QualityDefinition { id: number; quality: string; title: string; min: number | null; preferred: number | null; max: number | null }
 export interface CfSpec {
   name: string; implementation: string; implementation_name: string; info_link?: string | null; negate: boolean; required: boolean; fields: ProviderField[];
@@ -64,6 +81,8 @@ export const PROVIDER_LABEL: Record<ProviderKind, { one: string; many: string; i
 };
 
 export const settingsKey = (iid: number, ...rest: (string | number)[]) => ["app", iid, "settings", ...rest];
+export const useSettingsSections = (iid: number, enabled = true) =>
+  useQuery({ queryKey: settingsKey(iid, "sections"), queryFn: () => api<SectionsData>(`/api/apps/${iid}/settings/sections`), enabled, staleTime: Infinity, retry: 1 });
 export const useConfig = (iid: number, area: ConfigArea) =>
   useQuery({ queryKey: settingsKey(iid, "config", area), queryFn: () => api<{ fields: ConfigField[] }>(`/api/apps/${iid}/settings/config/${area}`), retry: 1 });
 export const useProviders = (iid: number, kind: ProviderKind) =>
@@ -93,6 +112,19 @@ export function show(v: unknown, options?: { value: string | number; label?: str
   if (typeof v === "boolean") return v ? "On" : "Off";
   if (Array.isArray(v)) return v.length ? v.join(", ") : "(none)";
   return String(v);
+}
+
+/** A field value as people read it, for any value type. */
+export function showValue(type: string, v: unknown, options?: Option[] | null): string {
+  if (type === "secret") return v ? "(set)" : "(empty)";
+  if (type === "flags") {
+    const n = Number(v ?? 0);
+    const on = (options ?? []).filter((o) => (n & Number(o.value)) !== 0).map((o) => o.label);
+    return on.length ? on.join(", ") : "(none)";
+  }
+  if (type === "multi" && Array.isArray(v)) return v.length ? v.map((x) => options?.find((o) => o.value === x)?.label ?? String(x)).join(", ") : "(none)";
+  if (type === "long" && typeof v === "string" && v.length > 120) return `${v.slice(0, 120)}…`;
+  return show(v, options);
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+from .qbittorrent_settings import QBittorrentSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
@@ -26,7 +27,7 @@ def _iso(epoch: int | None) -> str | None:
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
-class QBittorrentConnector(BaseConnector):
+class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="qbittorrent", name="qBittorrent", description="BitTorrent download client (Web API v2).",
         section="indexers", default_port=8080, accent="#3b82f6", icon="magnet", auth_method="Username / password (cookie)",
@@ -36,7 +37,7 @@ class QBittorrentConnector(BaseConnector):
                       where_to_find="qBittorrent → Tools → Options → Web UI → Authentication. Leave empty if 'Bypass authentication for clients in whitelisted IP subnets' covers ArrHub."),
             FieldSpec(key="password", label="Password", type="password", secret=True, required=False),
         ],
-        capabilities=Capabilities(has_downloads=True, has_queue=True),
+        capabilities=Capabilities(has_downloads=True, has_queue=True, has_settings=True),
     )
     _logged_in = False
 

@@ -1,6 +1,7 @@
 import re
 from typing import Any
 
+from .jellyfin_settings import JellyfinSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref
 from .media_server import is_lan, quality_label, stream_totals
 
@@ -13,13 +14,13 @@ COUNT_TYPES = {"movies": "Movie", "tvshows": "Series", "music": "MusicAlbum", "b
                "musicvideos": "MusicVideo", "homevideos": "Video", "photos": "Photo"}
 
 
-class JellyfinConnector(BaseConnector):
+class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="jellyfin", name="Jellyfin", description="Free software media server.",
         section="requests", default_port=8096, accent="#a855f7", icon="play-circle",
         auth_method="Authorization: MediaBrowser Token", api_version="10.x", docs_url="https://api.jellyfin.org/",
         fields=[api_key_field(WHERE)],
-        capabilities=Capabilities(has_sessions=True, has_library=True, has_tasks=True, has_logs=True),
+        capabilities=Capabilities(has_sessions=True, has_library=True, has_tasks=True, has_logs=True, has_settings=True),
         feature_toggles=[FeatureToggle(key="allow_stop_playback", label="Allow stopping playback / sending messages",
                                        help="Lets ArrHub stop a user's stream or show them a message.", danger=True)],
     )

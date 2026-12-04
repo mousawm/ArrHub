@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ArrSettingsTab, settingsSections } from "@/pages/apps/arr/SettingsTab";
-import { SECRET, customFormatChanges, perHour, settingsKey, type CustomFormat } from "@/lib/arrSettings";
+import { SECRET, customFormatChanges, perHour, settingsKey, showValue, type CustomFormat } from "@/lib/arrSettings";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { integration } from "./fixtures";
 
@@ -71,5 +71,58 @@ describe("Prowlarr settings tab", () => {
     expect(screen.getByRole("list", { name: "Sync profiles" })).toHaveTextContent("Standard");
     expect(screen.queryByRole("button", { name: /Add app/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("settings of other apps", () => {
+  function renderApp(type: string, name: string, section: string, data: [unknown[], unknown][], readOnly = false) {
+    const app = integration(type, name, { options: { read_only: readOnly } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchInterval: false } } });
+    for (const [k, v] of data) qc.setQueryData(settingsKey(app.id, ...(k as (string | number)[])), v);
+    render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={[`/app/${app.id}/settings?s=${section}`]}><ArrSettingsTab app={app} /></MemoryRouter></TooltipProvider></QueryClientProvider>);
+    return app;
+  }
+  const seerrMenu = { restartable: false, sections: [
+    { id: "users", label: "Users", group: "Settings", blocks: [{ t: "config", area: "users", title: "Users", intro: "How people sign in." }] },
+    { id: "radarr", label: "Radarr", group: "Services", blocks: [{ t: "resource", res: "radarr", title: "Radarr servers", intro: "" }] },
+    { id: "jobs", label: "Jobs", group: "Settings", blocks: [{ t: "resource", res: "jobs", title: "Jobs", intro: "" }] },
+  ] };
+
+  it("builds the menu the app declares and edits permission flags and lists", () => {
+    renderApp("seerr", "Seerr", "users", [[["sections"], seerrMenu], [["config", "users"], { fields: [
+      { key: "defaultPermissions", label: "Default permissions", type: "flags", value: 32 | 128, group: "Defaults",
+        options: [{ value: 32, label: "Request" }, { value: 128, label: "Auto-approve" }, { value: 16, label: "Manage requests" }] },
+      { key: "allowed", label: "Allowed hosts", type: "list", value: ["a.example", "b.example"], group: "Defaults" },
+      { key: "localLogin", label: "Enable local sign-in", type: "bool", value: true, group: "Sign-in" },
+    ] }]]);
+    const nav = screen.getByRole("navigation", { name: "Seerr settings" });
+    expect(within(nav).getByRole("button", { name: "Users" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("button", { name: "Radarr" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument();
+    const perms = screen.getByRole("group", { name: "Default permissions" });
+    expect(within(perms).getByRole("checkbox", { name: "Request" })).toBeChecked();
+    expect(within(perms).getByRole("checkbox", { name: "Manage requests" })).not.toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Allowed hosts" })).toHaveValue("a.example\nb.example");
+    expect(screen.queryByRole("button", { name: /Restart/ })).not.toBeInTheDocument(); // Seerr can't be restarted through its API
+  });
+
+  it("lists items with per-item choices and respects what can't be added or removed", () => {
+    renderApp("seerr", "Seerr", "jobs", [[["sections"], seerrMenu], [["resources", "jobs"], {
+      res: "jobs", one: "job", fields: [{ key: "cronSchedule", type: "text", label: "Schedule (cron)" }], defaults: {}, tags: [],
+      can_create: false, can_delete: false, items: [{ id: "plex-sync", title: "Plex sync", subtitle: "every 5 minutes", values: { cronSchedule: "0 */5 * * * *" }, protected: false, in_use: false }],
+    }]]);
+    const list = screen.getByRole("list", { name: "Jobs" });
+    expect(within(list).getByText("Plex sync")).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: /Edit/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add job/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+  });
+
+  it("shows values the way people read them", () => {
+    const opts = [{ value: 2, label: "Pending" }, { value: 8, label: "Available" }];
+    expect(showValue("flags", 10, opts)).toBe("Pending, Available");
+    expect(showValue("flags", 0, opts)).toBe("(none)");
+    expect(showValue("multi", ["en", "ar"], [{ value: "en", label: "English" }, { value: "ar", label: "Arabic" }])).toBe("English, Arabic");
+    expect(showValue("secret", SECRET)).toBe("(set)");
   });
 });
