@@ -61,9 +61,43 @@ class ServarrConnector(BaseConnector):
                       "message": x.get("message"), "exception": (x.get("exception") or "")[:2000]}
                      for x in logs if (x.get("level") or "").lower() in LOG_LEVELS][:30],
             "update": {"available": available.get("version") if available else None,
-                       "installed": installed.get("version") if installed else st.get("version")},
+                       "installed": installed.get("version") if installed else st.get("version"),
+                       **self._update_mechanism(st, available)},
             "_partial": self.partial_errors or None,
         }
+
+    # ---- self-update -----------------------------------------------------------
+    # Servarr apps can only update themselves with their built-in updater (or a configured script). Docker images,
+    # distro packages and similar installs report another mechanism and must be updated from outside.
+    SELF_UPDATE_MECHANISMS: ClassVar[set[str]] = {"builtin", "script"}
+
+    @classmethod
+    def _update_mechanism(cls, st: dict, available: dict | None) -> dict[str, Any]:
+        mech = str(st.get("packageUpdateMechanism") or "").strip()
+        self_update = (mech.lower() in cls.SELF_UPDATE_MECHANISMS) if mech else not st.get("isDocker")
+        if st.get("isDocker"):
+            self_update = False
+        why = None
+        if available and not self_update:
+            why = (st.get("packageUpdateMechanismMessage")
+                   or ("This app runs in Docker: update it by pulling the new image and recreating the container."
+                       if st.get("isDocker") or mech.lower() == "docker"
+                       else f"This install is updated by {mech or 'an external package manager'}, not by the app itself."))
+        return {"mechanism": mech or None, "can_install": bool(available) and self_update, "blocked_reason": why}
+
+    async def install_update(self) -> dict[str, Any]:
+        """Start the app's built-in updater for the newest installable version (the same as System → Updates →
+        Install Latest). The app downloads the update, then restarts itself."""
+        st, updates = await self.get(f"{self.api_prefix}/system/status"), await self.get(f"{self.api_prefix}/update")
+        available = next((u for u in updates or [] if u.get("installable") and not u.get("installed")), None)
+        if not available:
+            raise ConnectorError("config", f"{self.meta.name} reports no installable update")
+        mech = self._update_mechanism(st or {}, available)
+        if not mech["can_install"]:
+            raise ConnectorError("config", mech["blocked_reason"] or f"{self.meta.name} can't update itself")
+        # installMajorUpdate: newer Servarr versions skip major upgrades unless asked explicitly; older ones ignore it.
+        cmd = await self.request("POST", f"{self.api_prefix}/command", json={"name": "ApplicationUpdate", "installMajorUpdate": True})
+        return {"command": self._command(cmd), "from_version": (st or {}).get("version"), "to_version": available.get("version")}
 
     async def logs(self, page_size: int = 200) -> list[dict[str, Any]]:
         data = await self.get(f"{self.api_prefix}/log", params={"page": 1, "pageSize": min(page_size, 500), "sortKey": "time", "sortDirection": "descending"})

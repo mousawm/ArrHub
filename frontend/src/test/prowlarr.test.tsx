@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { IndexersTab } from "@/pages/apps/prowlarr/IndexersTab";
 import { indexerCounts, successRate, type Indexer } from "@/lib/prowlarr";
+import { UpdateBanner } from "@/pages/apps/arr/StatusTab";
 import { integration } from "./fixtures";
 
 const ix = (over: Partial<Indexer>): Indexer => ({ id: 1, name: "NZBgeek", enabled: true, protocol: "usenet", privacy: "private", priority: 25, definition: "nzbgeek",
@@ -37,5 +38,25 @@ describe("Indexers tab", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Test NZBgeek" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Test all/ })).toBeInTheDocument();
+  });
+});
+
+describe("Update banner", () => {
+  const show = (update: Parameters<typeof UpdateBanner>[0]["update"], readOnly = false) => {
+    const app = integration("prowlarr", "Prowlarr", { options: { read_only: readOnly } });
+    render(<QueryClientProvider client={new QueryClient()}><UpdateBanner app={app} update={update} current="2.7.0.5723" /></QueryClientProvider>);
+  };
+  it("offers Install when the app can update itself", () => {
+    show({ available: "3.1.0.5799", installed: "2.7.0.5723", can_install: true, blocked_reason: null });
+    expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
+  });
+  it("hides Install in read-only mode", () => {
+    show({ available: "3.1.0.5799", installed: "2.7.0.5723", can_install: true, blocked_reason: null }, true);
+    expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+  });
+  it("explains why a Docker install can't update from here", () => {
+    show({ available: "3.1.0.5799", installed: "2.7.0.5723", can_install: false, blocked_reason: "This app runs in Docker: update it by pulling the new image and recreating the container." });
+    expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+    expect(screen.getByText(/runs in Docker/)).toBeInTheDocument();
   });
 });

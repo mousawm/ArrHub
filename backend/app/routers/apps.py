@@ -253,6 +253,16 @@ async def run_action(iid: int, body: ActionIn, request: Request, db: Session = D
     return result
 
 
+@router.post("/{iid}/update/install")
+async def install_update(iid: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _row(db, iid)
+    _writable(row)
+    result = await _call(row, "install_update")
+    audit(db, request, user, "app.update", row.name, {"from": result.get("from_version"), "to": result.get("to_version")})
+    _after_write(row)
+    return result
+
+
 class ImportFile(BaseModel):
     path: str = Field(min_length=1, max_length=2048)
     folder_name: str | None = None

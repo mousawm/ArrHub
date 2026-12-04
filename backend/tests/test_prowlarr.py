@@ -143,3 +143,46 @@ async def test_single_test_with_plain_text_error():
     respx.get(f"{P}/indexer/9").mock(return_value=httpx.Response(200, json={"id": 9}))
     respx.post(f"{P}/indexer/test").mock(return_value=httpx.Response(400, text="Indexer unreachable"))
     assert await pr().indexer_test([9]) == [{"id": 9, "ok": False, "errors": ["Indexer unreachable"]}]
+
+
+# ---- self-update ---------------------------------------------------------------
+UPDATES = [{"version": "3.1.0.5799", "installable": True, "installed": False},
+           {"version": "2.7.0.5723", "installable": False, "installed": True}]
+
+
+def _status(**kw):
+    return {"appName": "Prowlarr", "version": "2.7.0.5723", "isDocker": False, "packageUpdateMechanism": "builtIn", **kw}
+
+
+@pytest.mark.parametrize("status, can_install", [
+    (_status(), True),
+    (_status(isDocker=True, packageUpdateMechanism="docker"), False),
+    (_status(packageUpdateMechanism="apt"), False),
+    ({"appName": "Prowlarr", "version": "2.7.0.5723", "isDocker": False}, True),  # older versions: no mechanism field
+])
+def test_update_mechanism(status, can_install):
+    m = ProwlarrConnector._update_mechanism(status, UPDATES[0])
+    assert m["can_install"] is can_install and (m["blocked_reason"] is None) is can_install
+
+
+@respx.mock
+async def test_install_update_starts_builtin_updater():
+    respx.get(f"{P}/system/status").mock(return_value=httpx.Response(200, json=_status()))
+    respx.get(f"{P}/update").mock(return_value=httpx.Response(200, json=UPDATES))
+    cmd = respx.post(f"{P}/command").mock(return_value=httpx.Response(201, json={"id": 9, "name": "ApplicationUpdate", "status": "queued"}))
+    res = await pr().install_update()
+    assert json.loads(cmd.calls[0].request.content) == {"name": "ApplicationUpdate", "installMajorUpdate": True}
+    assert res["from_version"] == "2.7.0.5723" and res["to_version"] == "3.1.0.5799" and res["command"]["id"] == 9
+
+
+@respx.mock
+async def test_install_update_refuses_docker_and_no_update():
+    respx.get(f"{P}/system/status").mock(return_value=httpx.Response(200, json=_status(isDocker=True, packageUpdateMechanism="docker")))
+    respx.get(f"{P}/update").mock(return_value=httpx.Response(200, json=UPDATES))
+    cmd = respx.post(f"{P}/command")
+    with pytest.raises(ConnectorError) as e:
+        await pr().install_update()
+    assert e.value.kind == "config" and "Docker" in e.value.message and not cmd.called
+    respx.get(f"{P}/update").mock(return_value=httpx.Response(200, json=UPDATES[1:]))
+    with pytest.raises(ConnectorError, match="no installable update"):
+        await pr().install_update()
