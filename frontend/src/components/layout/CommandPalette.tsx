@@ -1,8 +1,15 @@
 import { Command } from "cmdk";
 import { useNavigate } from "react-router-dom";
-import { ExternalLink, GitCommitHorizontal, House, ImageOff, LoaderCircle, LogOut, Moon, Plus, RefreshCw, Settings, Sun, TriangleAlert } from "lucide-react";
+import { ExternalLink, FlaskConical, GitCommitHorizontal, House, ImageOff, LoaderCircle, LogOut, Moon, Play, Plus, RefreshCw, RotateCw, Settings, Sun, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { timelineHref, useSearch, type SearchItem } from "@/lib/crossapp";
+import { api } from "@/lib/api";
+import { ARR_ACTIONS, appErr, followCommand, isReadOnly, type CommandState } from "@/lib/apps";
+import type { HomeData } from "@/lib/home";
+import { useIntegrations } from "@/lib/queries";
+import type { Integration } from "@/lib/types";
 import { Dialog, DialogContent } from "../ui/dialog";
 import { AppIcon } from "../AppIcon";
 import { StatusDot } from "../Status";
@@ -45,6 +52,7 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
     else if (i.external) window.open(i.external, "_blank", "noopener");
   });
   const apps = sections.flatMap((s) => s.items);
+  const appActions = usePaletteAppActions(open, navigate);
   const tools = sections.flatMap((s) => s.tools ?? []);
   const groupCls = "px-1 py-1 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-faint";
   return (
@@ -80,6 +88,7 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
               {tools.filter((t) => t.id === "trash").map(() => (
                 <Row key="sync-trash" value="Sync TRaSH Recyclarr sync now" onSelect={() => run(() => navigate("/tools/trash/sync?sync=1"))}><RefreshCw /> Sync TRaSH now (preview first)</Row>
               ))}
+              {appActions.map((a) => <Row key={a.key} value={a.value} onSelect={() => run(a.run)}>{a.icon} {a.label}</Row>)}
               <Row value="Refresh all data" onSelect={() => run(onRefresh)}><RefreshCw /> Refresh all data</Row>
               <Row value="Toggle theme dark light" onSelect={() => run(toggle)}>{theme === "dark" ? <Sun /> : <Moon />} Switch to {theme === "dark" ? "light" : "dark"} theme</Row>
               <Row value="Log out sign out" onSelect={() => run(onLogout)}><LogOut /> Log out</Row>
@@ -109,4 +118,49 @@ function Thumb({ src }: { src: string | null }) {
       {src && !failed ? <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" /> : <ImageOff className="size-3" />}
     </span>
   );
+}
+
+/** Quick, low-impact app actions (D: Stage 12). Heavy ones (search all missing, refresh all) stay on the app page behind its confirmation. */
+const QUICK = new Set(["rss_sync", "check_downloads", "sync_apps", "check_health"]);
+
+function usePaletteAppActions(open: boolean, navigate: (to: string) => void) {
+  const ints = useIntegrations();
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api<HomeData>("/api/home"), enabled: open, staleTime: 30_000 });
+  const all = (ints.data ?? []).filter((i) => i.enabled);
+  const out: { key: string; value: string; label: string; icon: ReactNode; run: () => void }[] = [];
+  const runCmd = async (app: Integration, action: string, label: string) => {
+    try {
+      const cmd = await api<CommandState>(`/api/apps/${app.id}/actions`, { method: "POST", json: { action } });
+      await followCommand(app, cmd, label);
+    } catch (e) { toast.error(`${label} failed`, { description: appErr(e) }); }
+  };
+  for (const app of all) {
+    if (isReadOnly(app)) continue;
+    for (const a of ARR_ACTIONS[app.type] ?? []) {
+      if (!QUICK.has(a.id)) continue;
+      out.push({ key: `${app.id}-${a.id}`, value: `${a.label}: ${app.name} ${app.type}`, label: `${a.label}: ${app.name}`, icon: <Play />, run: () => void runCmd(app, a.id, a.label) });
+    }
+  }
+  for (const app of all.filter((i) => i.type === "prowlarr")) {
+    out.push({ key: `${app.id}-test`, value: `Test all indexers: ${app.name} prowlarr`, label: `Test all indexers: ${app.name}`, icon: <FlaskConical />, run: () => {
+      const t = toast.loading(`Testing every indexer in ${app.name}…`);
+      api<{ id: number; ok: boolean; errors: string[] }[]>(`/api/apps/${app.id}/indexers/test`, { method: "POST", json: { ids: null } })
+        .then((r) => {
+          const bad = r.filter((x) => !x.ok);
+          if (bad.length) toast.error(`${bad.length} of ${r.length} indexers failed`, { id: t, description: bad[0].errors[0] ?? undefined, action: { label: "Open", onClick: () => navigate(`/app/${app.id}/indexers`) } });
+          else toast.success(`All ${r.length} indexers passed`, { id: t });
+        })
+        .catch((e) => toast.error("Indexer test couldn't run", { id: t, description: appErr(e) }));
+    } });
+  }
+  const proxmox = new Map(all.filter((i) => i.type === "proxmox").map((p) => [p.id, p]));
+  for (const app of all) {
+    const lxc = home.data?.widgets[String(app.id)]?.lxc;
+    const px = lxc?.proxmox_id != null ? proxmox.get(lxc.proxmox_id) : undefined;
+    if (!lxc || !px || !px.options.allow_power_actions || px.options.read_only || lxc.status !== "running") continue;
+    const kind = lxc.type === "lxc" ? "LXC" : "VM";
+    out.push({ key: `${app.id}-restart`, value: `Restart ${kind}: ${app.name} ${lxc.vmid}`, label: `Restart ${kind}: ${app.name} (${lxc.vmid})`, icon: <RotateCw />,
+      run: () => navigate(`/app/${app.id}?restart=1`) });
+  }
+  return out;
 }

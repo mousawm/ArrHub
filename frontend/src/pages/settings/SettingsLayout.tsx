@@ -1,17 +1,12 @@
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { Construction } from "lucide-react";
 import { SETTINGS_SECTIONS } from "@/components/layout/CommandPalette";
-import { EmptyState } from "@/components/States";
 import { cn } from "@/lib/utils";
 import { IntegrationsSettings } from "./Integrations";
 import { AccountSettings } from "./Account";
 import { AppearanceSettings } from "./Appearance";
 import { HomeSettings } from "./HomeSettings";
-
-const LATER: Record<string, { stage: number; text: string }> = {
-  notifications: { stage: 12, text: "Alert rules (disk, RAM, failing indexers, stuck imports) and Apprise targets." },
-  backup: { stage: 12, text: "Export and import all ArrHub settings as an encrypted file." },
-};
+import { NotificationSettings } from "./Notifications";
+import { BackupSettings } from "./Backup";
 
 export function SettingsPage() {
   return (
@@ -35,9 +30,8 @@ export function SettingsPage() {
             <Route path="account" element={<AccountSettings />} />
             <Route path="appearance" element={<AppearanceSettings />} />
             <Route path="home" element={<HomeSettings />} />
-            {Object.entries(LATER).map(([id, v]) => (
-              <Route key={id} path={id} element={<EmptyState icon={Construction} title={`${SETTINGS_SECTIONS.find((s) => s.id === id)?.label} settings arrive in Stage ${v.stage}`}>{v.text}</EmptyState>} />
-            ))}
+            <Route path="notifications" element={<NotificationSettings />} />
+            <Route path="backup" element={<BackupSettings />} />
             <Route path="*" element={<Navigate to="/settings/integrations" replace />} />
           </Routes>
         </div>

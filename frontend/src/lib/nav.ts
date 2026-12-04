@@ -8,7 +8,7 @@ export interface NavSection { id: SectionId | "tools"; label: string; items: Nav
  * Disabled integrations and empty sections are omitted. TRaSH appears when Recyclarr (and then
  * links to it) or a Sonarr/Radarr instance is configured and enabled (then it explains the setup).
  */
-export function buildNav(catalog: Catalog | undefined, integrations: Integration[] | undefined): NavSection[] {
+export function buildNav(catalog: Catalog | undefined, integrations: Integration[] | undefined, order: string[] = []): NavSection[] {
   if (!catalog) return [];
   const meta = Object.fromEntries(catalog.connectors.map((c) => [c.type, c]));
   const enabled = (integrations ?? []).filter((i) => i.enabled && meta[i.type]).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
@@ -28,5 +28,12 @@ export function buildNav(catalog: Catalog | undefined, integrations: Integration
   if (enabled.some((i) => ["sonarr", "radarr", "recyclarr"].includes(i.type))) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
   tools.push({ id: "notifications", label: "Notifications", href: "/notifications" });
   sections.push({ id: "tools", label: "Tools", items: [], tools });
-  return sections;
+  return sortSections(sections, order);
+}
+
+/** Apply the user's section order (Settings → Appearance). Sections not in the list keep their default place after it. */
+export function sortSections<T extends { id: string }>(sections: T[], order: string[]): T[] {
+  if (!order.length) return sections;
+  const rank = (id: string) => { const i = order.indexOf(id); return i === -1 ? order.length : i; };
+  return sections.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s.id) - rank(b.s.id) || a.i - b.i).map((x) => x.s);
 }

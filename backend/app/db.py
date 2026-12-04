@@ -152,3 +152,19 @@ class TrashRun(Base):
     guide_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
     skipped_because: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+
+
+class NotificationTarget(Base):
+    """Where alerts are sent (Stage 12, D37): Apprise URLs (built-in library) or an external Apprise API.
+    URLs, API addresses and keys live in `secret` (Fernet-encrypted JSON) and never reach the browser."""
+    __tablename__ = "notification_targets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16), default="apprise")  # apprise | apprise_api
+    secret: Mapped[str] = mapped_column(Text, default="")
+    summary: Mapped[list] = mapped_column(JSON, default=list)  # non-secret description, e.g. ["tgram://", "ntfy://"]
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    min_severity: Mapped[str] = mapped_column(String(16), default="warning")  # info | warning | error
+    categories: Mapped[list] = mapped_column(JSON, default=list)  # empty = all
+    on_resolved: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

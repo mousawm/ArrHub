@@ -53,7 +53,7 @@ async def _call(row: Integration, op: str, *args: Any, **kw: Any) -> Any:
     try:
         return await getattr(c, op)(*args, **kw)
     except ConnectorError as e:
-        code = 400 if e.kind == "config" else 502
+        code = 400 if e.kind == "config" else 422 if e.kind == "validation" else 502
         raise HTTPException(code, {"message": e.message, "kind": e.kind}) from e
     finally:
         await c.aclose()

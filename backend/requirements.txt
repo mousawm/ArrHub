@@ -7,3 +7,4 @@ pydantic-settings==2.12.0
 bcrypt==5.0.0
 cryptography==46.0.3
 python-multipart==0.0.20
+apprise==2.3.0

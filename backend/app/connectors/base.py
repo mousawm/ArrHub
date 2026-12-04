@@ -141,6 +141,23 @@ class ConnectorError(Exception):
         self.kind, self.message, self.status_code = kind, message, status_code
 
 
+def _validation_message(resp: httpx.Response) -> str | None:
+    """Servarr-style validation failures: [{propertyName, errorMessage, severity}] → readable text."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    items = body if isinstance(body, list) else (body.get("errors") if isinstance(body, dict) else None)
+    if not isinstance(items, list):
+        return None
+    msgs = []
+    for v in items[:10]:
+        if isinstance(v, dict) and v.get("errorMessage"):
+            prop = v.get("propertyName") or ""
+            msgs.append(f"{prop}: {v['errorMessage']}" if prop and prop not in v["errorMessage"] else v["errorMessage"])
+    return "; ".join(msgs) or None
+
+
 class BaseConnector:
     meta: ClassVar[ConnectorMeta]
     retries: ClassVar[int] = 1
@@ -215,6 +232,10 @@ class BaseConnector:
             if "login" in loc.lower():
                 raise ConnectorError("auth", "Redirected to a login page: credentials missing or rejected", resp.status_code)
             raise ConnectorError("bad_response", f"Unexpected redirect to {loc or '?'} (check HTTPS and URL base)", resp.status_code)
+        if resp.status_code == 400:
+            msg = _validation_message(resp)
+            if msg:
+                raise ConnectorError("validation", msg, 400)
         if resp.status_code >= 400:
             raise ConnectorError("bad_response", f"HTTP {resp.status_code}: {resp.text[:200]}", resp.status_code)
         if not expect_json:

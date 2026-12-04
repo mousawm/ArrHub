@@ -18,6 +18,7 @@ import { ArrQueueTab } from "./apps/arr/QueueTab";
 import { ArrLibraryTab } from "./apps/arr/LibraryTab";
 import { ArrActionsMenu } from "./apps/arr/ActionsMenu";
 import { ArrManualImportTab } from "./apps/arr/ManualImportTab";
+import { ArrSettingsTab } from "./apps/arr/SettingsTab";
 import { DownloadsTab } from "./apps/downloads/DownloadsTab";
 import { HistoryTab } from "./apps/downloads/HistoryTab";
 import { IndexersTab } from "./apps/prowlarr/IndexersTab";
@@ -71,8 +72,8 @@ const TAB_STAGE: Record<string, number> = { settings: 12 };
 type TabComponent = (p: { app: Integration }) => React.ReactNode;
 /** Implemented views per app type. Anything missing shows an honest "coming in Stage N" state. */
 const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | undefined> = {
-  sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
-  radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, logs: ArrLogsTab },
+  sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, settings: ArrSettingsTab, logs: ArrLogsTab },
+  radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, settings: ArrSettingsTab, logs: ArrLogsTab },
   qbittorrent: { queue: DownloadsTab },
   seerr: { status: InfoStatusTab, requests: RequestsTab, library: SeerrRecentTab, users: UsersTab },
   jellyfin: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab, logs: ServerLogsTab },

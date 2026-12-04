@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–11 and 11b complete** (see [§6](#6-stage-tracker)). Next: **Stage 12** (D37–D39).
+- Current status: **Stages 1–12 complete** (see [§6](#6-stage-tracker)). All stages from the original brief are done; remaining work is the follow-ups in [§7](#7-open-items--follow-ups).
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -163,7 +163,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D6 | Lingarr: implement only what its source confirms | Agreed |
 | D7 | Notifiarr: **no dedicated integration.** Use it only as a possible Apprise delivery target (verify Apprise support in Stage 12) | Recommended to owner |
 | D8 | Docker image avoids `apt` (python:slim already has tzdata/CA certs; `setpriv`/`usermod` from base). Zombie reaping via compose `init: true` instead of tini | Done |
-| D9 | Alert thresholds fixed for now (disk ≥85%, RAM ≥90%, storage low <15% free). Duration-based rules ("stuck > 30 min", "indexer failing > 1 h") deferred to Stage 12 rules engine | Done (Stage 2) |
+| D9 | Alert thresholds fixed for now (disk ≥85%, RAM ≥90%, storage low <15% free). Duration-based rules ("stuck > 30 min", "indexer failing > 1 h") deferred to Stage 12 rules engine | Done (Stage 2); superseded by the Stage 12 rules editor (defaults unchanged) |
 | D10 | Summary strip is computed server-side. Heavy library calls memoized (Sonarr/Radarr lists 5 min, Plex section counts and Jellyfin counts 10 min). Speed history = last 60 samples per download client | Done |
 | D11 | Home layout and Home settings stored as **per-user prefs** (`home_layout`, `home_settings`) | Done |
 | D12 | Manual Import only submits **paths returned by a scan in the last hour** (per-integration memo), so ArrHub can't be used to import arbitrary paths | Done (Stage 4) |
@@ -213,7 +213,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 10 | Bazarr + Lingarr | ✅ (git log "Stage 10") |
 | 11 | Recyclarr / TRaSH | ✅ |
 | 11b | Built-in TRaSH engine (Recyclarr optional) | ✅ |
-| 12 | App-settings editing + alert rules + Apprise + settings export/import | ⏭ next |
+| 12 | App-settings editing + alert rules + Apprise + settings export/import | ✅ |
 
 ### 6.1 Done in detail
 
@@ -337,6 +337,14 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Found in testing: the guide's Radarr profiles carry no size set (suggestion fallback added); the preview behind a Sync confirmation counted read-only instances that the sync then skips (fixed with `for_sync`).
   - Verified: 138 backend tests, 60 frontend tests, E2E `e2e11b` against a fake GitHub serving the real guide JSON and stateful Sonarr/Radarr mocks (sync then re-sync = "already in sync"), regressions e2e11/e2e10.
 
+- **Stage 12 (settings editing, alert rules, Apprise, export/import, D37–D39):**
+  - Sonarr/Radarr settings (`connectors/arr_settings.py`, routes `/api/apps/{id}/settings/*`): Media management + Naming (typed fields, known enums as selects; save = fresh GET, merge only the changed keys, PUT), Root folders (add/remove), Download clients / Indexers / Import lists / Connections (forms built from each provider's field schema; secrets replaced by a placeholder and never sent to the browser, kept when unchanged; Test; add from the app's schema; delete), Quality profiles (allowed qualities, cutoff, upgrades, format scores, custom-format score table; TRaSH-managed profiles show a warning). Servarr validation errors (HTTP 400 lists) become a readable 422. Read-only instances: view only, 403 on writes. Audited `settings.*` (secret diffs without values).
+  - Alert rules (`alerts:rules`): on/off, "wait" duration (0–1440 min, alert only after the condition lasts that long) and thresholds (disk, host RAM, guest RAM) per rule. Defaults keep Stage 2 behavior.
+  - Notifications (`services/notify.py`, `NotificationTarget` table): **built-in Apprise** (library, URLs) or **Apprise API** container (`/notify/{key}` or stateless URLs). Per target: minimum severity, categories, also-on-resolve, on/off. Opened (and optionally resolved) alerts are dispatched with a 15-minute per-target cooldown; last 50 deliveries logged with URLs scrubbed. Optional ArrHub address adds a link to each message. Targets' URLs/keys encrypted, never returned.
+  - Export/import (`services/backup.py`, `/api/backup/*`): everything (integrations with credentials, settings, TRaSH choices, rules, targets, the user's preferences), scrypt + AES-256-GCM with the header as AAD, 12+ char passphrase; export and import both require the account password. Import = preview diff → confirm → full restore keeping integration ids. Not included: users, sessions, audit, alert/run history.
+  - Frontend: Sonarr/Radarr **Settings** tab (sections, before/after confirm on every save, type-to-confirm deletes); Settings → **Notifications** (rules table, targets with Send test, links address, delivery log) and **Backup**; Appearance: **sidebar section order** (pref `sidebar`) and **per-app accents**; command palette app actions: RSS Sync / Check finished downloads / Sync apps / Run health check per writable app, **Test all indexers** (Prowlarr), **Restart LXC: app** (opens the app's restart confirmation via `?restart=1`; only when power actions are enabled).
+  - Verified: 147 backend tests, 64 frontend tests, E2E `e2e12` (stateful Sonarr/Radarr settings mocks; a real Apprise `json://` delivery to a local webhook, including a live "app unreachable" alert with link; export → change → import restoring a deleted app with its working key), regressions e2e11b, e2e11, e2e10, e2e9, e2e8.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -383,7 +391,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Preview, Sync all / per service / per instance, with preview → confirm. Live per-instance progress from job polling (Recyclarr has no output stream, so no SSE terminal), run history with full results, schedule and next run (owned by Recyclarr).
 - Home widget: last sync, result, next run, Sync now. Failed or partial runs become alerts. Custom formats per instance with delete.
 
-**Stage 12: Settings & alerting**
+**Stage 12: Settings & alerting**: ✅ done (kept for reference)
 - App-settings editing for Sonarr/Radarr: Media Management, Download Clients, Indexers, Root Folders, Naming (forms from API field schemas); Profiles & Custom Formats (quality profiles + custom format scores table).
 - Alert rules engine (thresholds + durations: disk > 85%, LXC RAM > 90%, indexer failing > 1 h, import stuck > 30 min, …).
 - **Apprise** targets (Telegram, Discord, email, ntfy; check Notifiarr).
@@ -403,6 +411,8 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
 - Recyclarr: DTO field names come from the v9.0.0 OpenAPI document; re-verify against a live instance. Instances only appear after their first job (no instance-list endpoint).
 - Built-in TRaSH: Sonarr v5's per-profile quality sizes aren't handled (v4 global definitions only). Recyclarr's `reset_unmatched_scores` "except" lists and `min_format_score` overrides aren't exposed. Needs outbound HTTPS to api.github.com and raw.githubusercontent.com from the ArrHub LXC.
+- Stage 12: Sonarr/Radarr settings cover the areas in D39; host/UI/security config, metadata, delay profiles, release profiles and custom-format *specifications* stay in the app (Open native UI). Connections/import-list forms are generic (schema-driven), so a few exotic field types may show as plain text.
+- Apprise delivery needs outbound access from the ArrHub LXC to each service (or to the Apprise API container). Notifiarr: use its Apprise URL (`notifiarr://`) if wanted (D7).
 - Recyclarr results: an instance with problems but no changes shows "No changes" in its header; the problem is visible once expanded (it opens by default). Consider a problem count in the header.
 
 ---

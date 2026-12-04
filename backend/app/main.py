@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .db import init_db
-from .routers import alerts, apps, auth, crossapp, home, integrations, system, trash
+from .routers import alerts, apps, arr_settings, auth, backup, crossapp, home, integrations, notifications, system, trash
 from .services.alerts import run_alerts
 from .services.poller import poller
 from .services.trash.runs import runner as trash_runner
@@ -53,9 +53,12 @@ def create_app(start_background: bool = True) -> FastAPI:
     app.include_router(integrations.router)
     app.include_router(home.router)
     app.include_router(alerts.router)
+    app.include_router(notifications.router)
+    app.include_router(arr_settings.router)
     app.include_router(apps.router)
     app.include_router(crossapp.router)
     app.include_router(trash.router)
+    app.include_router(backup.router)
 
     static = settings.static_dir
     if (static / "index.html").exists():

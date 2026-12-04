@@ -6,13 +6,13 @@ ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to 
 
 All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
 
-> **Build status: Stage 11 of 12.** Done so far: the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, **Proxmox** (node and guest monitoring, charts, opt-in power actions), and **Bazarr / Lingarr** (wanted subtitles, history, providers, translation jobs, on-demand translation, live logs), and **TRaSH Guides sync through Recyclarr** (preview, then confirm; run history; schedule; failure alerts). Later stages are listed in the [Roadmap](#roadmap).
+> **Build status: all 12 stages complete.** ArrHub includes the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, **Proxmox** (node and guest monitoring, charts, opt-in power actions), and **Bazarr / Lingarr** (wanted subtitles, history, providers, translation jobs, on-demand translation, live logs), **TRaSH Guides sync** (built in, or through Recyclarr), **Sonarr/Radarr settings editing**, configurable **alert rules** with **Apprise** delivery, and an **encrypted settings export/import**. See the [Roadmap](#roadmap).
 
 ### Home and Notifications at a glance
 - **Summary strip:** stack health, combined download speed, now playing (Jellyfin + Plex), pending Seerr requests, and the lowest free storage across *arr root folders and Proxmox pools. An item only appears when an app that provides it is configured.
 - **Widgets:** one per enabled app, with key stats, a status dot, version, response time, and the mapped LXC's CPU/RAM when you set a Proxmox ID on the integration. Click **Customize** to drag, resize (S/M/L) or hide widgets. The layout is saved to your account, and **Reset layout** lives in Settings → Home.
 - **Data source:** everything comes from ArrHub's background poller cache, so opening Home never calls your apps directly. Heavy lists (full movie/series libraries, Plex section counts) are re-read at most every 5–10 minutes.
-- **Notifications Center:** collects connection failures, *arr health warnings, blocked or failed imports, failing indexers, missing subtitles, pending requests, disks over 85% and RAM over 90% (node and LXC). It also flags dependencies, e.g. "Radarr can't search: Prowlarr offline". You can acknowledge, snooze (1 h to 1 week) or filter alerts. Resolved alerts stay in History for 14 days. Configurable thresholds and Apprise delivery arrive in Stage 12.
+- **Notifications Center:** collects connection failures, *arr health warnings, blocked or failed imports, failing indexers, missing subtitles, pending requests, disks over 85% and RAM over 90% (node and LXC). It also flags dependencies, e.g. "Radarr can't search: Prowlarr offline". You can acknowledge, snooze (1 h to 1 week) or filter alerts. Resolved alerts stay in History for 14 days. Rules, thresholds and Apprise delivery are configured in *Settings → Notifications*.
 
 ---
 
@@ -90,6 +90,13 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Built-in TRaSH engine:** pick TRaSH quality profiles, optional custom-format groups, score overrides, quality sizes and naming per Sonarr/Radarr; ArrHub applies them itself, daily or on demand, with no Recyclarr needed.
 - **Or Recyclarr:** one switch hands TRaSH syncing to your Recyclarr 9 server instead (Stage 11 views: history, templates, custom formats).
 - Every sync previews first and lists each change before anything is written.
+
+### Settings, alerts and backup
+- **Edit Sonarr/Radarr settings in ArrHub:** media management, naming, root folders, download clients, indexers, import lists, connections and quality profiles with custom-format scores. Every save shows a before/after table first.
+- **Alert rules:** turn rules on or off, set thresholds (disk, RAM) and a "wait" so short blips stay quiet.
+- **Notifications through Apprise** (Telegram, Discord, ntfy, email and 100+ more), built in or via your own Apprise API container, with test, filters and a delivery log.
+- **Encrypted export/import** of everything, with a preview of every change before restoring.
+- Sidebar section order, per-app accent colors, and app actions in the command palette (RSS Sync, Test all indexers, Restart LXC).
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
@@ -317,7 +324,9 @@ To restore, extract the archive into `/opt/arrhub` on a fresh install and run `d
 
 **Proxmox LXC backup:** the simplest option is to back up the whole ArrHub container with Proxmox (*Datacenter → Backup*, or `vzdump 150 --mode snapshot`). It captures Docker, `.env` and `./config` together.
 
-**In-app export:** an encrypted export/import of all ArrHub settings arrives in Stage 12 (*Settings → Backup*).
+**In-app export/import (*Settings → Backup*):** downloads one encrypted `.arrhub` file with *everything* ArrHub is configured with: every app with its address and API key, TRaSH choices, alert rules, notification targets, and your Home/sidebar layout. It's encrypted with a passphrase you choose (at least 12 characters; scrypt + AES-256-GCM), and ArrHub asks for your account password first. Keep the passphrase safe: the file can't be opened without it.
+
+Import shows every change (apps added, changed or removed, settings, targets) before anything is written, then asks for your account password again. It's a full restore: apps that aren't in the file are removed. User accounts, sessions, the audit log and history are not part of the file. Unlike the file-level backup, an export doesn't depend on `ARRHUB_SECRET_KEY`, so you can move your setup to a fresh install.
 
 ## 8. Security model
 
@@ -328,6 +337,9 @@ To restore, extract the archive into `/opt/arrhub` on a fresh install and run `d
 - Secrets are never logged. Every write action is recorded in the **audit log** (Settings → Account & Security) with secrets redacted.
 - Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration. Destructive actions that delete data require typing to confirm; Proxmox power actions use a plain confirmation dialog with the before/after state (owner's choice), with an extra warning when the target is ArrHub's own container.
 - TRaSH sync: **Sync now** runs a preview and writes nothing until you confirm the listed changes. Read-only integrations can be previewed but never synced. Only the engine selected in TRaSH Profiles can sync; the switch is audited. The built-in engine only reaches GitHub for public guide data (no credentials) and verifies every downloaded file's hash. Deleting a custom format by hand requires typing its name.
+- Editing Sonarr/Radarr settings: every save shows a before/after table first; passwords and API keys inside download clients, indexers and connections are never sent to the browser (left blank = unchanged). Read-only integrations can be viewed but not changed.
+- Notifications: Apprise URLs and Apprise API keys are encrypted at rest and never shown again; the delivery log hides addresses. Messages leave your LAN only to the services you add (or to your own Apprise API container).
+- Settings export/import requires your account password, and the file is encrypted with your passphrase. The audit log records exports, imports and refused attempts.
 - The container runs as a **non-root** user (`PUID`/`PGID`).
 
 ## 9. Development
@@ -375,7 +387,7 @@ cd frontend && npm test && npm run build
 | 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | ✅ |
 | 11 | Recyclarr / TRaSH sync (preview → confirm, history, schedule, templates, custom formats, alerts) | ✅ |
 | 11b | Built-in TRaSH engine (guides from GitHub, profile picker, daily sync); Recyclarr optional | ✅ |
-| 12 | App-settings editing, alert rules, Apprise, settings export/import | |
+| 12 | App-settings editing, alert rules, Apprise notifications, encrypted settings export/import, sidebar order and accents, palette app actions | ✅ |
 
 ## License
 MIT. See [LICENSE](LICENSE).

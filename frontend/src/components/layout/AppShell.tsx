@@ -9,7 +9,7 @@ import { Dialog, DialogContent } from "../ui/dialog";
 import { buildNav } from "@/lib/nav";
 import { useCatalog, useLiveIntegrations } from "@/lib/queries";
 import { api } from "@/lib/api";
-import { useAlertCount } from "@/lib/home";
+import { useAlertCount, usePref } from "@/lib/home";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ username }: { username: string }) {
@@ -21,7 +21,9 @@ export function AppShell({ username }: { username: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
-  const sections = useMemo(() => buildNav(catalog.data, integrations.data), [catalog.data, integrations.data]);
+  const sidebar = usePref<{ order: string[] }>("sidebar", { order: [] });
+  const orderKey = (sidebar.value.order ?? []).join(",");
+  const sections = useMemo(() => buildNav(catalog.data, integrations.data, orderKey ? orderKey.split(",") : []), [catalog.data, integrations.data, orderKey]);
   const alertCount = useAlertCount().data?.count ?? 0;
 
   useEffect(() => localStorage.setItem("arrhub-sidebar", collapsed ? "collapsed" : "expanded"), [collapsed]);

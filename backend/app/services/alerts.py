@@ -1,8 +1,10 @@
 """Alert engine: derives alerts from the poller cache and syncs them to the DB.
 
 Each candidate has a stable fingerprint. New fingerprints open an alert, existing ones are
-refreshed, and fingerprints that disappear are resolved (kept as history). Thresholds are
-defaults for now; configurable rules arrive with Settings → Notifications (Stage 12).
+refreshed, and fingerprints that disappear are resolved (kept as history). Alert rules
+(Stage 12) turn kinds of alert on/off, set thresholds and how long a condition must last
+before it becomes an alert. Newly opened (and optionally resolved) alerts go to the
+notification targets (services/notify.py).
 """
 from __future__ import annotations
 
@@ -17,6 +19,65 @@ log = logging.getLogger("arrhub.alerts")
 
 DISK_USED_PCT = 85.0
 RAM_USED_PCT = 90.0
+RULES_KEY = "alerts:rules"
+# id -> (label, description, category, has threshold, default threshold, unit)
+RULE_DEFS: dict[str, dict] = {
+    "app_offline": {"label": "App unreachable or failing", "category": "connection"},
+    "app_health": {"label": "Health warnings reported by apps", "category": "health"},
+    "import_stuck": {"label": "Downloads stuck or blocked on import", "category": "download"},
+    "torrent_errored": {"label": "Errored torrents", "category": "download"},
+    "disk_full": {"label": "Disk or storage pool filling up", "category": "storage", "threshold": DISK_USED_PCT, "unit": "% used"},
+    "host_ram": {"label": "Proxmox node RAM high", "category": "proxmox", "threshold": RAM_USED_PCT, "unit": "% used"},
+    "guest_ram": {"label": "LXC/VM RAM high", "category": "proxmox", "threshold": RAM_USED_PCT, "unit": "% used"},
+    "indexer_failing": {"label": "Indexer failing", "category": "indexer"},
+    "subtitles_missing": {"label": "Missing subtitles", "category": "subtitles"},
+    "subtitle_providers": {"label": "Subtitle providers throttled", "category": "subtitles"},
+    "requests_pending": {"label": "Requests awaiting approval", "category": "requests"},
+    "trash_sync": {"label": "TRaSH sync failed or guides outdated", "category": "trash"},
+    "dependency": {"label": "Search or downloads blocked by another app", "category": "dependency"},
+}
+PREFIX_RULE = [("conn:", "app_offline"), ("health:", "app_health"), ("queue:", "import_stuck"), ("qbit-err:", "torrent_errored"),
+               ("disk:", "disk_full"), ("pve-disk:", "disk_full"), ("pve-ram:", "host_ram"), ("pve-guest-ram:", "guest_ram"),
+               ("indexer:", "indexer_failing"), ("subsprov:", "subtitle_providers"), ("subs:", "subtitles_missing"),
+               ("requests:", "requests_pending"), ("trash-", "trash_sync"), ("dep-", "dependency")]
+# when each condition was first seen (for "must last N minutes"); in memory, so a restart starts over
+_since: dict[str, datetime] = {}
+
+
+def rule_for(fingerprint: str) -> str | None:
+    return next((r for p, r in PREFIX_RULE if fingerprint.startswith(p)), None)
+
+
+def default_rules() -> dict[str, dict]:
+    return {k: {"enabled": True, "duration": 0, **({"threshold": d["threshold"]} if "threshold" in d else {})} for k, d in RULE_DEFS.items()}
+
+
+def load_rules(db) -> dict[str, dict]:
+    rules = default_rules()
+    row = db.get(KeyValue, RULES_KEY)
+    for k, v in ((row.value if row else {}) or {}).items():
+        if k in rules and isinstance(v, dict):
+            rules[k].update({x: v[x] for x in ("enabled", "duration", "threshold") if x in v and (x != "threshold" or "threshold" in rules[k])})
+    return rules
+
+
+def apply_rules(cands: list["Candidate"], rules: dict[str, dict], open_fps: set[str], now: datetime | None = None) -> list["Candidate"]:
+    """Drop disabled kinds; hold back conditions that haven't lasted long enough yet."""
+    now = now or datetime.now(timezone.utc)
+    out, seen = [], set()
+    for c in cands:
+        rid = rule_for(c.fingerprint)
+        rule = rules.get(rid or "", {"enabled": True, "duration": 0})
+        if not rule.get("enabled", True):
+            continue
+        seen.add(c.fingerprint)
+        since = _since.setdefault(c.fingerprint, now)
+        if c.fingerprint in open_fps or now - since >= timedelta(minutes=rule.get("duration") or 0):
+            out.append(c)
+    for fp in list(_since):
+        if fp not in seen:
+            del _since[fp]
+    return out
 HISTORY_DAYS = 14
 SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
 
@@ -44,7 +105,11 @@ def _gb(n: float | None) -> str:
     return f"{(n or 0) / 1024**3:.0f} GB"
 
 
-def evaluate(rows: list[Integration], snapshots: dict, summaries: dict) -> list[Candidate]:
+def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: dict[str, dict] | None = None) -> list[Candidate]:
+    rules = rules or default_rules()
+    DISK_USED_PCT = float(rules["disk_full"].get("threshold", 85.0))  # noqa: N806
+    HOST_RAM = float(rules["host_ram"].get("threshold", 90.0))  # noqa: N806
+    GUEST_RAM = float(rules["guest_ram"].get("threshold", 90.0))  # noqa: N806
     out: list[Candidate] = []
     by_type: dict[str, list[Integration]] = {}
     for r in rows:
@@ -103,14 +168,14 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict) -> list[
         if r.type == "qbittorrent" and s.get("errored"):
             out.append(Candidate(f"qbit-err:{r.id}", "warning", "download", f"{r.name}: {_n(s['errored'], 'torrent')} errored", "", f"{link}/queue", r.id))
         if r.type == "proxmox":
-            if (s.get("mem_pct") or 0) >= RAM_USED_PCT:
+            if (s.get("mem_pct") or 0) >= HOST_RAM:
                 out.append(Candidate(f"pve-ram:{r.id}", "warning", "proxmox", f"{s.get('node')} RAM at {s['mem_pct']:.0f}%", "", link, r.id))
             for st in s.get("storage") or []:
                 if (st.get("used_pct") or 0) >= DISK_USED_PCT:
                     out.append(Candidate(f"pve-disk:{r.id}:{st['id']}", "warning", "storage",
                                          f"Storage {st['id']} is {st['used_pct']:.0f}% full", f"{_gb((st.get('total') or 0) - (st.get('used') or 0))} free", link, r.id))
             for g in (s.get("guests") or {}).values():
-                if g.get("status") == "running" and (g.get("mem_pct") or 0) >= RAM_USED_PCT:
+                if g.get("status") == "running" and (g.get("mem_pct") or 0) >= GUEST_RAM:
                     out.append(Candidate(f"pve-guest-ram:{r.id}:{g['vmid']}", "warning", "proxmox",
                                          f"{g.get('type', 'guest').upper()} {g['vmid']} ({g.get('name')}) RAM at {g['mem_pct']:.0f}%", "", f"{link}/guests", r.id))
 
@@ -131,8 +196,10 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict) -> list[
     return out
 
 
-def sync(candidates: list[Candidate], keep_integrations: set[int] | None = None) -> None:
+def sync(candidates: list[Candidate], keep_integrations: set[int] | None = None) -> list[dict]:
+    """Returns events for notifications: {"event": "opened"|"resolved", candidate fields}."""
     now = datetime.now(timezone.utc)
+    events: list[dict] = []
     seen = {c.fingerprint: c for c in candidates}
     with SessionLocal() as db:
         open_rows = {a.fingerprint: a for a in db.query(Alert).filter(Alert.resolved_at.is_(None)).all()}
@@ -141,9 +208,11 @@ def sync(candidates: list[Candidate], keep_integrations: set[int] | None = None)
             if row is None:
                 db.add(Alert(fingerprint=fp, integration_id=c.integration_id, severity=c.severity, category=c.category,
                              title=c.title, message=c.message, link=c.link, first_seen=now, last_seen=now))
+                events.append(_event("opened", c))
                 continue
             if row.resolved_at is not None:  # recurred: reopen as a fresh occurrence
                 row.first_seen, row.resolved_at, row.acknowledged_at, row.snoozed_until = now, None, None, None
+                events.append(_event("opened", c))
             row.severity, row.title, row.message, row.link, row.last_seen = c.severity, c.title, c.message, c.link, now
         for fp, row in open_rows.items():
             if fp in seen:
@@ -152,8 +221,16 @@ def sync(candidates: list[Candidate], keep_integrations: set[int] | None = None)
             if keep_integrations and row.integration_id in keep_integrations:
                 continue
             row.resolved_at = now
+            events.append({"event": "resolved", "fingerprint": fp, "severity": row.severity, "category": row.category,
+                           "title": row.title, "message": row.message, "link": row.link})
         db.query(Alert).filter(Alert.resolved_at.is_not(None), Alert.resolved_at < now - timedelta(days=HISTORY_DAYS)).delete()
         db.commit()
+    return events
+
+
+def _event(kind: str, c: Candidate) -> dict:
+    return {"event": kind, "fingerprint": c.fingerprint, "severity": c.severity, "category": c.category,
+            "title": c.title, "message": c.message, "link": c.link}
 
 
 async def run_alerts() -> None:
@@ -165,9 +242,15 @@ async def run_alerts() -> None:
         return  # nothing evaluated yet; avoid resolving everything at startup
     # Integrations not yet checked keep their previous alerts untouched.
     pending = {r.id for r in rows} - ready
-    cands = evaluate([r for r in rows if r.id in ready], poller.cache, poller.summaries)
+    with SessionLocal() as db:
+        rules = load_rules(db)
+        open_fps = {a.fingerprint for a in db.query(Alert.fingerprint).filter(Alert.resolved_at.is_(None)).all()}
+    cands = evaluate([r for r in rows if r.id in ready], poller.cache, poller.summaries, rules)
     cands += trash_candidates()
-    sync(cands, keep_integrations=pending)
+    events = sync(apply_rules(cands, rules, open_fps), keep_integrations=pending)
+    if events:
+        from .notify import dispatch
+        await dispatch(events)
 
 
 def trash_candidates(now: datetime | None = None) -> list[Candidate]:
