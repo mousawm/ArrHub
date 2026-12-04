@@ -8,7 +8,7 @@ import { LoginPage, SetupPage } from "@/pages/Auth";
 import { HomePage } from "@/pages/Home";
 import { AppTabPage } from "@/pages/AppTab";
 import { SettingsPage } from "@/pages/settings/SettingsLayout";
-import { TrashPage } from "@/pages/Placeholders";
+import { TrashPage } from "@/pages/trash/TrashPage";
 import { NotificationsPage } from "@/pages/Notifications";
 import { NowPlayingPage } from "@/pages/NowPlayingPage";
 import { TimelinePage } from "@/pages/TimelinePage";
@@ -42,7 +42,7 @@ export default function App() {
       <Route element={<AppShell username={user?.username ?? ""} />}>
         <Route index element={<HomePage />} />
         <Route path="app/:id/*" element={<AppTabPage />} />
-        <Route path="tools/trash" element={<TrashPage />} />
+        <Route path="tools/trash/*" element={<TrashPage />} />
         <Route path="tools/now-playing" element={<NowPlayingPage />} />
         <Route path="timeline" element={<TimelinePage />} />
         <Route path="notifications" element={<NotificationsPage />} />

@@ -9,9 +9,10 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .db import init_db
-from .routers import alerts, apps, auth, crossapp, home, integrations, system
+from .routers import alerts, apps, auth, crossapp, home, integrations, system, trash
 from .services.alerts import run_alerts
 from .services.poller import poller
+from .services.trash.runs import runner as trash_runner
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,7 +25,9 @@ async def lifespan(app: FastAPI):
     if run_alerts not in poller.on_cycle:
         poller.on_cycle.append(run_alerts)
     poller.start()
+    trash_runner.start_scheduler()
     yield
+    await trash_runner.stop()
     await poller.stop()
 
 
@@ -52,6 +55,7 @@ def create_app(start_background: bool = True) -> FastAPI:
     app.include_router(alerts.router)
     app.include_router(apps.router)
     app.include_router(crossapp.router)
+    app.include_router(trash.router)
 
     static = settings.static_dir
     if (static / "index.html").exists():

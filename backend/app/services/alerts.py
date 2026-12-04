@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from ..db import Alert, Integration, SessionLocal
+from ..db import Alert, Integration, KeyValue, SessionLocal
 
 log = logging.getLogger("arrhub.alerts")
 
@@ -166,4 +166,37 @@ async def run_alerts() -> None:
     # Integrations not yet checked keep their previous alerts untouched.
     pending = {r.id for r in rows} - ready
     cands = evaluate([r for r in rows if r.id in ready], poller.cache, poller.summaries)
+    cands += trash_candidates()
     sync(cands, keep_integrations=pending)
+
+
+def trash_candidates(now: datetime | None = None) -> list[Candidate]:
+    """Built-in TRaSH engine (D35): the latest real run failed or was partly applied; guides stale."""
+    from ..db import TrashRun
+    from .trash.guides import store
+    from .trash.runs import engine_choice
+    out: list[Candidate] = []
+    now = now or datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        if engine_choice(db) != "builtin":
+            return out
+        last = (db.query(TrashRun).filter(TrashRun.preview.is_(False), TrashRun.status.notin_(["pending", "running"]))
+                .order_by(TrashRun.created.desc()).first())
+        has_sel = db.query(KeyValue).filter(KeyValue.key.like("trash:sel:%")).first() is not None
+    if last and last.status in ("failed", "partial"):
+        what = "failed" if last.status == "failed" else "was only partly applied"
+        out.append(Candidate(f"trash-builtin:{last.id}", "error" if last.status == "failed" else "warning", "trash",
+                             f"TRaSH sync {what}", f"{last.trigger.title()} run · {', '.join(last.instances or [])}",
+                             f"/tools/trash/history?id={last.id}", None))
+    if has_sel:
+        st = store.status()
+        if not st["available"]:
+            out.append(Candidate("trash-guides", "warning", "trash", "TRaSH Guides not downloaded",
+                                 st.get("last_error") or "ArrHub needs to download the guides from GitHub once.", "/tools/trash", None))
+        elif st.get("last_error") and st.get("fetched_at"):
+            fetched = datetime.fromisoformat(st["fetched_at"])
+            if now - fetched > timedelta(days=3):
+                out.append(Candidate("trash-guides", "warning", "trash", "TRaSH Guides couldn't be updated",
+                                     f"Using the copy from {fetched.date().isoformat()}. {st['last_error']}", "/tools/trash", None))
+    return out
+

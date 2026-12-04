@@ -133,3 +133,22 @@ class Alert(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TrashRun(Base):
+    """One built-in TRaSH preview or sync (D32–D35). Results use the same shape as Recyclarr's."""
+    __tablename__ = "trash_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trigger: Mapped[str] = mapped_column(String(16), default="manual")  # manual | scheduled
+    preview: Mapped[bool] = mapped_column(default=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    service: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    instances: Mapped[list] = mapped_column(JSON, default=list)
+    progress: Mapped[list] = mapped_column(JSON, default=list)
+    results: Mapped[dict] = mapped_column(JSON, default=dict)
+    guide_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    skipped_because: Mapped[str | None] = mapped_column(Text, nullable=True)
+

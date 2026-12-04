@@ -703,6 +703,9 @@ async def recyclarr_sync(iid: int, body: SyncIn, request: Request, db: Session =
     row = _row(db, iid)
     if not body.preview:
         _writable(row)
+        from ..services.trash.runs import engine_choice
+        if engine_choice(db) != "recyclarr":  # D33: only the selected engine syncs
+            raise HTTPException(409, "The TRaSH engine is set to Built-in or Off (Tools → TRaSH Profiles). Switch it to Recyclarr to sync from here.")
     res = await _call(row, "start_sync", body.preview, body.service, body.instances)
     scope = ", ".join(body.instances or []) or body.service or "all instances"
     audit(db, request, user, "trash.preview" if body.preview else "trash.sync", row.name,

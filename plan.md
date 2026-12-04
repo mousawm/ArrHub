@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–11 of 12 complete** (see [§6](#6-stage-tracker)). Next: **Stage 12 – Settings & alerting**.
+- Current status: **Stages 1–11 and 11b complete** (see [§6](#6-stage-tracker)). Next: **Stage 12** (D37–D39).
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -144,6 +144,12 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - `GET /config-templates` → `{items:[{id,service,profileName,profileTrashId,trashUrl}]}`; `GET /config-templates/{id}` → `application/yaml`.
 - `GET /instances/{name}/custom-formats`, `DELETE /instances/{name}/custom-formats/{id}` (204; 502 when Sonarr/Radarr fails). Config itself cannot be written through the API (by design).
 
+**Stage 11b: TRaSH Guides JSON and the Sonarr/Radarr write rules (verified against the TRaSH-Guides/Guides repo and the Recyclarr source):**
+- Data lives in `docs/json/{radarr,sonarr}/`: `cf/*.json` (`trash_id`, `name`, `trash_scores {default, <score set>}`, `includeCustomFormatWhenRenaming`, `specifications[{name, implementation, negate, required, fields:{value}}]`), `cf-groups/*.json` (`default` is the *string* "true"; `custom_formats[{trash_id, required, default}]`; `quality_profiles.include {profile name: profile trash_id}`), `quality-profiles/*.json` (`items` highest-first, groups have `items`; `formatItems {name: cf trash_id}`; `trash_score_set`; `language`; `cutoff`/`minFormatScore`/`cutoffFormatScore`/`minUpgradeFormatScore`), `quality-size/*.json` (`type`, `qualities[{quality, min, preferred, max}]`), `naming/{svc}-naming.json`, `conflicts.json`, `quality-profile-groups/groups.json`.
+- Snapshot (Dec 2026): Radarr 39 profiles / 242 CFs / 40 groups, size sets anime, movie, sqp-streaming, sqp-uhd; Sonarr 23 profiles / 235 CFs / 38 groups, size sets anime, series. **Radarr profiles don't name a size set** (`trash_quality_definition` absent); Sonarr's do. ArrHub suggests anime for anime profiles, none for SQP, otherwise movie/series.
+- Fetch: `GET api.github.com/repos/{repo}/commits/{branch}` → tree → `docs` → `json?recursive=1` (one call, ~630 blobs); only changed blobs are downloaded from `raw.githubusercontent.com/{repo}/{sha}/docs/json/{path}` and checked against the git blob sha (`sha1("blob <len>\0" + data)`). 3 API calls per check, well under the 60/h anonymous limit.
+- Sonarr/Radarr: profile `items` are **lowest-first** in the API (reverse recursively); every CF appears in every profile's `formatItems`; CF `fields` is a list `[{name, value}]`; sizes `PUT /api/v3/qualitydefinition/update` (bulk; per-item PUT fallback), with "unlimited" sent as null above the version limit (Radarr ≥ 5.9.0.9049: max 2000/preferred 1999, else 400/399; Sonarr ≥ 4.0.8.2158: 1000/995, else 400/395); naming `PUT /api/v3/config/naming/{id}`.
+
 ---
 
 ## 5. Decisions log
@@ -179,6 +185,14 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D29 | **Sync = preview, then confirm.** "Sync now" first runs a preview job, shows what would change per instance (custom formats, scores, quality profiles, sizes, naming), and writes nothing until the owner confirms. Recyclarr's own scheduled runs need no confirmation. Preview alone is allowed on read-only integrations (it changes nothing) | ✅ **Approved by owner** (Stage 11) |
 | D30 | **Schedule is owned by Recyclarr** (`settings.yml` → `server.schedule`, default daily `0 0 * * *`, owner wanted daily by default). The API can't change it, so ArrHub shows the schedule, last/next run and alerts on failed or partial runs | ✅ **Approved by owner** (Stage 11) |
 | D31 | **Config stays in Recyclarr's config folder** (the API is read-only for config by design). The guided editor / YAML editor / config import are dropped; ArrHub shows Recyclarr's starter templates (generated from the TRaSH Guides) with Copy, plus config problems from `/diagnostics` | ✅ **Approved by owner** (Stage 11) |
+| D32 | **Built-in TRaSH engine** in ArrHub (no Recyclarr needed); Recyclarr stays available as an option. **Architecture change:** ArrHub downloads the TRaSH Guides data from **GitHub** (the only non-LAN traffic, read-only, guides only), refreshed daily and on demand, keeping the **last good copy cached** in `/config` so it keeps working offline. ArrHub then writes to Sonarr/Radarr through their own APIs | ✅ **Approved by owner** (after Stage 11) |
+| D33 | **One global TRaSH engine switch:** Built-in, Recyclarr or Off (not per instance). Only the selected engine can sync, so the two never overwrite each other | ✅ **Approved by owner** |
+| D34 | Built-in engine manages the **full set**: TRaSH quality profiles (chosen from the guide's profiles), custom formats with scores, quality sizes and naming | ✅ **Approved by owner** |
+| D35 | Built-in updates: **daily auto-apply** of the saved TRaSH selection (no confirmation, like Recyclarr's schedule), with alerts on failure or partial runs. Manual syncs still preview, then confirm | ✅ **Approved by owner** |
+| D36 | Sequencing: **Stage 11b = built-in TRaSH** (verified and pushed on its own), then Stage 12, which reuses its profile/custom-format code | ✅ **Approved by owner** |
+| D37 | Notifications: **Apprise built in** (Python library, Apprise URLs in Settings) **plus an optional external Apprise API** integration | ✅ **Approved by owner** |
+| D38 | Settings export/import: **everything** (integrations with credentials, Home layout, alert rules, notification targets, appearance, TRaSH selection), **passphrase-encrypted**; import shows what will change before applying | ✅ **Approved by owner** |
+| D39 | Sonarr/Radarr settings editing: **all areas**: Media Management + Naming, Root folders, Download clients + Indexers (forms from the app's field schema), Quality profiles + custom-format score table. Every save shows a before/after diff and is audited | ✅ **Approved by owner** |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4) · ✅ **Approved by owner** |
 
 ---
@@ -198,6 +212,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 9 | Proxmox + LXC mapping (power actions) | ✅ (git log "Stage 9") |
 | 10 | Bazarr + Lingarr | ✅ (git log "Stage 10") |
 | 11 | Recyclarr / TRaSH | ✅ |
+| 11b | Built-in TRaSH engine (Recyclarr optional) | ✅ |
 | 12 | App-settings editing + alert rules + Apprise + settings export/import | ⏭ next |
 
 ### 6.1 Done in detail
@@ -312,6 +327,16 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Frontend: Tools → **TRaSH Profiles** opens the Recyclarr app (or a setup guide with a compose example and **Add Recyclarr**, which opens the form via `?add=recyclarr`). Tabs **Status** (scope All/Sonarr/Radarr + instance, Preview changes, Sync now → preview → confirm dialog listing every change with before → after, live progress per instance, result; schedule card in words; config problems), **History** (All/Syncs/Previews/Problems, expandable results, skipped runs explained; failed/partial instances open by default), **Templates** (per service, YAML with Copy/Download), **Custom formats** (per instance, delete requires typing the name). Home widget (last sync, next run, problems, Sync now), command palette "Sync TRaSH now", activity feed `sync` events.
   - Fixes found in testing: `AnimatePresence mode="wait"` in `AppShell` remounted the current page whenever app statuses refreshed, wiping in-page state (it could reset any page); removed, keyed `motion.div` kept. Home widget cards navigated to the app on **any** inner click, so inner links/buttons (e.g. Sync now, Retry) were hijacked; the card now ignores clicks on links/buttons.
 
+- **Stage 11b (built-in TRaSH engine, D32–D36):**
+  - `services/trash/guides.py`: incremental, verified GitHub download into `/config/trash-guides` (staging dir + atomic swap, last good copy kept when GitHub fails), parsed into a per-service catalog.
+  - `services/trash/engine.py`: selection model (profiles with optional groups, extra CFs, score overrides, name override; quality-size set; naming; delete unused), validation incl. TRaSH conflicts, snapshot → plan → apply in Recyclarr's order (CFs, profiles, sizes, naming, deletes). Ports Recyclarr's quality-item organizer and CF matching (stored id, then case-insensitive name). Only CFs ArrHub created or adopted are ever deleted.
+  - `services/trash/runs.py`: `TrashRun` table (last 100), runner with per-instance progress, results in the same normalized shape as Recyclarr's (so the Stage 11 views are reused), daily scheduler (default on, 04:00 local; refreshes the guides first, then applies), alerts for failed/partial runs and stale guides.
+  - Routes `/api/trash/*`: overview, engine (global: builtin / recyclarr / off; pinned on first save), schedule, guides refresh, catalog, per-instance selection + default profile, jobs/results, sync (`for_sync` previews use the sync's scope). All writes audited.
+  - Engine gate: only the selected engine can do real syncs (the Recyclarr route returns 409 otherwise; built-in too). Warnings when Recyclarr's own schedule is still on. The Recyclarr Home widget hides **Sync now** unless Recyclarr is the engine.
+  - Frontend: Tools → TRaSH Profiles with the engine switch (confirm + diff) and tabs **Sync** (preview → confirm → sync, schedule card, guide card), **Profiles** (per instance; editor with profile picker, optional groups, required CFs locked, score overrides, size set, naming with preview, conflicts blocking save), **History**.
+  - Found in testing: the guide's Radarr profiles carry no size set (suggestion fallback added); the preview behind a Sync confirmation counted read-only instances that the sync then skips (fixed with `for_sync`).
+  - Verified: 138 backend tests, 60 frontend tests, E2E `e2e11b` against a fake GitHub serving the real guide JSON and stateful Sonarr/Radarr mocks (sync then re-sync = "already in sync"), regressions e2e11/e2e10.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -377,6 +402,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
 - Recyclarr: DTO field names come from the v9.0.0 OpenAPI document; re-verify against a live instance. Instances only appear after their first job (no instance-list endpoint).
+- Built-in TRaSH: Sonarr v5's per-profile quality sizes aren't handled (v4 global definitions only). Recyclarr's `reset_unmatched_scores` "except" lists and `min_format_score` overrides aren't exposed. Needs outbound HTTPS to api.github.com and raw.githubusercontent.com from the ArrHub LXC.
 - Recyclarr results: an instance with problems but no changes shows "No changes" in its header; the problem is visible once expanded (it opens by default). Consider a problem count in the header.
 
 ---

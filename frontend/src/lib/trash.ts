@@ -55,6 +55,29 @@ export function describeCron(cron: string | null | undefined): string {
   return cron;
 }
 
+// ---- Where runs come from: Recyclarr (per integration) or ArrHub's built-in engine (D32) ----
+export interface SyncSource {
+  /** react-query key prefix invalidated after a run */
+  key: unknown[];
+  start: string;
+  jobs: string;
+  job: (id: string) => string;
+  results: (id: string) => string;
+  /** who applies the changes, for wording */
+  engine: "Recyclarr" | "ArrHub";
+  historyHref: (id: string) => string;
+}
+export const recyclarrSource = (iid: number): SyncSource => ({
+  key: ["app", iid], start: `/api/apps/${iid}/sync`, jobs: `/api/apps/${iid}/sync-jobs?limit=50`,
+  job: (id) => `/api/apps/${iid}/sync-jobs/${id}`, results: (id) => `/api/apps/${iid}/sync-jobs/${id}/results`,
+  engine: "Recyclarr", historyHref: (id) => `/app/${iid}/history?id=${id}`,
+});
+export const builtinSource: SyncSource = {
+  key: ["trash"], start: "/api/trash/sync", jobs: "/api/trash/jobs?limit=50",
+  job: (id) => `/api/trash/jobs/${id}`, results: (id) => `/api/trash/jobs/${id}/results`,
+  engine: "ArrHub", historyHref: (id) => `/tools/trash/history?id=${id}`,
+};
+
 // ---- Preview → confirm → sync (D29) --------------------------------------------------------
 export type FlowPhase = "idle" | "previewing" | "review" | "syncing" | "done";
 export interface FlowState {
@@ -68,7 +91,7 @@ const IDLE: FlowState = { phase: "idle", scope: {}, job: null, results: null, pr
  * with the planned changes; nothing is written until the owner confirms. Jobs are polled every
  * second (Recyclarr's own Retry-After) while pending or running.
  */
-export function useSyncFlow(iid: number) {
+export function useSyncFlow(src: SyncSource) {
   const qc = useQueryClient();
   const [st, setSt] = useState<FlowState>(IDLE);
   const wantConfirm = useRef(false);
@@ -77,27 +100,27 @@ export function useSyncFlow(iid: number) {
 
   const poll = useCallback(async (id: string): Promise<SyncJob> => {
     for (;;) {
-      const j = await api<SyncJob>(`/api/apps/${iid}/sync-jobs/${id}`);
+      const j = await api<SyncJob>(src.job(id));
       if (!alive.current) return j;
       setSt((s) => ({ ...s, job: j }));
       if (isTerminal(j.status)) return j;
       await new Promise((r) => setTimeout(r, 1000));
     }
-  }, [iid]);
+  }, [src]);
 
   const refresh = useCallback(() => {
-    qc.invalidateQueries({ queryKey: ["app", iid] });
+    qc.invalidateQueries({ queryKey: src.key });
     qc.invalidateQueries({ queryKey: ["home"] });
     qc.invalidateQueries({ queryKey: ["activity"] });
-  }, [qc, iid]);
+  }, [qc, src]);
 
   const preview = useCallback(async (scope: Scope, thenConfirm: boolean) => {
     wantConfirm.current = thenConfirm;
     setSt({ ...IDLE, phase: "previewing", scope });
     try {
-      const r = await api<{ id: string }>(`/api/apps/${iid}/sync`, { method: "POST", json: { preview: true, ...scope } });
+      const r = await api<{ id: string }>(src.start, { method: "POST", json: { preview: true, ...scope, ...(thenConfirm ? { for_sync: true } : {}) } });
       const j = await poll(r.id);
-      const res = j.status === "skipped" ? null : await api<JobResults>(`/api/apps/${iid}/sync-jobs/${r.id}/results`);
+      const res = j.status === "skipped" ? null : await api<JobResults>(src.results(r.id));
       if (!alive.current) return;
       const failed = j.status === "failed" || j.status === "interrupted";
       if (thenConfirm && !failed && res?.available && res.total === 0) toast.success("Already in sync", { description: `Nothing to change for ${scopeLabel(scope)}.` });
@@ -108,16 +131,16 @@ export function useSyncFlow(iid: number) {
       if (alive.current) setSt((s) => ({ ...s, phase: "idle", error: appErr(e) }));
       toast.error("Couldn't run the preview", { description: appErr(e) });
     }
-  }, [iid, poll, refresh]);
+  }, [src, poll, refresh]);
 
   const sync = useCallback(async () => {
     const { scope, previewId, results } = st;
     setSt((s) => ({ ...s, phase: "syncing", confirm: false, job: null }));
     try {
-      const r = await api<{ id: string }>(`/api/apps/${iid}/sync`, { method: "POST",
+      const r = await api<{ id: string }>(src.start, { method: "POST",
         json: { preview: false, ...scope, preview_job: previewId, changes: results?.total ?? null } });
       const j = await poll(r.id);
-      const res = j.status === "skipped" ? null : await api<JobResults>(`/api/apps/${iid}/sync-jobs/${r.id}/results`).catch(() => null);
+      const res = j.status === "skipped" ? null : await api<JobResults>(src.results(r.id)).catch(() => null);
       if (!alive.current) return;
       setSt((s) => ({ ...s, phase: "done", results: res }));
       const label = scopeLabel(scope);
@@ -129,7 +152,7 @@ export function useSyncFlow(iid: number) {
       if (alive.current) setSt((s) => ({ ...s, phase: "review", error: appErr(e) }));
       toast.error("Couldn't start the sync", { description: appErr(e) });
     }
-  }, [iid, poll, refresh, st]);
+  }, [src, poll, refresh, st]);
 
   return {
     state: st,

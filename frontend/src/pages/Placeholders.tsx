@@ -17,11 +17,10 @@ const COMPOSE = `services:
     volumes:
       - ./config:/config`;
 
-/** Shown under Tools → TRaSH Profiles when Sonarr/Radarr exist but no Recyclarr integration yet (D28). */
-export function TrashPage() {
+/** TRaSH Profiles with the Recyclarr engine selected but no Recyclarr integration yet (D28, D33). */
+export function RecyclarrSetup() {
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight">TRaSH Profiles</h1>
       <EmptyState icon={Sparkles} title="Connect Recyclarr to sync TRaSH Guides"
         action={<Button variant="primary" asChild><Link to="/settings/integrations?add=recyclarr"><Plus /> Add Recyclarr</Link></Button>}>
         ArrHub uses Recyclarr 9 (or newer), running in its own LXC, to apply TRaSH Guides custom formats, scores and quality profiles to Sonarr and Radarr.

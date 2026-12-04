@@ -86,13 +86,18 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Translate on demand:** from Lingarr's **Library** tab or the **Translated** step of the Media Timeline. Pick a target language; Lingarr finds the source subtitle itself.
 - **Stats, Tasks and live Logs:** translation totals and per-day chart, Lingarr's scheduled jobs, and a live log stream you can pause. The stream is relayed by the ArrHub backend, so your browser never connects to Lingarr directly.
 
+### TRaSH Profiles
+- **Built-in TRaSH engine:** pick TRaSH quality profiles, optional custom-format groups, score overrides, quality sizes and naming per Sonarr/Radarr; ArrHub applies them itself, daily or on demand, with no Recyclarr needed.
+- **Or Recyclarr:** one switch hands TRaSH syncing to your Recyclarr 9 server instead (Stage 11 views: history, templates, custom formats).
+- Every sync previews first and lists each change before anything is written.
+
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
 ## Contents
 1. [Create the ArrHub LXC on Proxmox](#1-create-the-arrhub-lxc-on-proxmox)
 2. [Install and start ArrHub](#2-install-and-start-arrhub)
 3. [Network: static IPs and reachability](#3-network-static-ips-and-reachability)
-4. [Where to find each API key / token](#4-where-to-find-each-api-key--token)
+4. [Where to find each API key / token](#4-where-to-find-each-api-key--token) (and [TRaSH Guides sync](#trash-guides-sync))
 5. [Proxmox API token with minimal permissions](#5-proxmox-api-token-with-minimal-permissions)
 6. [Updating ArrHub](#6-updating-arrhub)
 7. [Backup and restore](#7-backup-and-restore)
@@ -182,6 +187,7 @@ Firewall notes:
 - If the **Proxmox firewall** is enabled on an app's LXC, allow inbound TCP on that app's port from ArrHub's IP (*CT → Firewall → Add*).
 - Check any firewall inside the app's LXC (`ufw`, `nftables`).
 - qBittorrent: if you enabled *Bypass authentication for clients in whitelisted IP subnets*, include ArrHub's IP, or enter the Web UI username and password in ArrHub.
+- Outbound: the built-in TRaSH engine needs HTTPS (443) from ArrHub to `api.github.com` and `raw.githubusercontent.com`. Nothing else in ArrHub calls the internet.
 - Proxmox API: port **8006** on the host, HTTPS with a self-signed certificate by default. Leave **Verify TLS** off unless you installed a trusted certificate.
 
 When a test fails, ArrHub tells you which of these went wrong: **unreachable**, **timed out**, **TLS error**, **invalid credentials**, **API not found** (usually a wrong URL base), or **unexpected response** (wrong app or port).
@@ -203,13 +209,32 @@ Every credential field in ArrHub has a **"Where do I find this?"** tooltip. In s
 | qBittorrent | 8080 | Username / password | Tools → Options → Web UI → Authentication |
 | SABnzbd | 8080 | API key | Config → General → Security → **API Key** (not the NZB key) |
 | Proxmox VE | 8006 | API token | See §5 |
-| Recyclarr 9+ | 7982 | API key | The `RECYCLARR_API_KEY` environment variable you set on the Recyclarr container (32+ characters). See [TRaSH Guides sync](#trash-guides-sync-recyclarr) |
+| Recyclarr 9+ | 7982 | API key | The `RECYCLARR_API_KEY` environment variable you set on the Recyclarr container (32+ characters). See [TRaSH Guides sync](#trash-guides-sync) (only for the Recyclarr engine) |
 
 If an app runs under a sub-path (e.g. behind a reverse proxy at `/sonarr`), put that in **URL base**.
 
-### TRaSH Guides sync (Recyclarr)
+### TRaSH Guides sync
 
-ArrHub applies TRaSH Guides through **Recyclarr 9 or newer**, which runs as a small server in **its own LXC** like your other apps. ArrHub only uses Recyclarr's API.
+**Tools → TRaSH Profiles** has one engine switch for the whole install:
+
+- **Built-in (default):** ArrHub downloads the [TRaSH Guides](https://github.com/TRaSH-Guides/Guides) data from GitHub and applies it to Sonarr/Radarr itself. No extra LXC needed.
+- **Recyclarr:** use your own Recyclarr 9 server (below). Pick this if you already maintain Recyclarr configs.
+- **Off.**
+
+Only the selected engine can sync, so the two never overwrite each other. Switching changes nothing in Sonarr/Radarr.
+
+#### Built-in engine
+1. Open **TRaSH Profiles → Sync** and click **Download now** (ArrHub also does this on its own at startup and daily). It needs outbound HTTPS from the ArrHub LXC to `api.github.com` and `raw.githubusercontent.com`. Only changed files are downloaded, each one checked against GitHub's hash; if GitHub can't be reached, ArrHub keeps using its last good copy.
+2. **Profiles** tab → choose a Sonarr/Radarr → **Choose TRaSH profiles**: add TRaSH quality profiles (optionally rename them), tick optional custom-format groups, override any score, pick the quality-size set and naming. Conflicting formats (per TRaSH) are blocked with a reason.
+3. **Sync** → **Sync now** previews first and lists every change (custom formats, scores, profiles, sizes, naming); nothing is written until you confirm.
+4. **Daily automatic sync** (on by default, 04:00 in ArrHub's time zone) refreshes the guides and applies your saved choices. A failed or partly applied run raises an alert linking to it in **History**.
+
+ArrHub only deletes custom formats it created or adopted, and only if *Remove custom formats ArrHub added that you no longer use* is on. Your own custom formats are never touched. A read-only Sonarr/Radarr integration can be previewed but is left out of syncs.
+
+> If you switch from Recyclarr to Built-in, turn off `server.schedule` in Recyclarr's `settings.yml`, or Recyclarr will keep applying its own config. ArrHub warns you while it's on.
+
+#### Recyclarr engine
+ArrHub can instead apply TRaSH Guides through **Recyclarr 9 or newer**, which runs as a small server in **its own LXC** like your other apps. ArrHub only uses Recyclarr's API.
 
 ```yaml
 services:
@@ -302,7 +327,7 @@ To restore, extract the archive into `/opt/arrhub` on a fresh install and run `d
 - The **backend is the only component that talks to your apps.** API keys and tokens are encrypted at rest (Fernet, key derived from `ARRHUB_SECRET_KEY`) and are **never sent to the browser**. The UI only learns whether a secret is set.
 - Secrets are never logged. Every write action is recorded in the **audit log** (Settings → Account & Security) with secrets redacted.
 - Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration. Destructive actions that delete data require typing to confirm; Proxmox power actions use a plain confirmation dialog with the before/after state (owner's choice), with an extra warning when the target is ArrHub's own container.
-- TRaSH sync: **Sync now** runs a preview and writes nothing until you confirm the listed changes. A read-only Recyclarr integration can still preview (it changes nothing) but can't sync. Deleting a custom format requires typing its name.
+- TRaSH sync: **Sync now** runs a preview and writes nothing until you confirm the listed changes. Read-only integrations can be previewed but never synced. Only the engine selected in TRaSH Profiles can sync; the switch is audited. The built-in engine only reaches GitHub for public guide data (no credentials) and verifies every downloaded file's hash. Deleting a custom format by hand requires typing its name.
 - The container runs as a **non-root** user (`PUID`/`PGID`).
 
 ## 9. Development
@@ -349,6 +374,7 @@ cd frontend && npm test && npm run build
 | 9 | Proxmox and LXC mapping | ✅ |
 | 10 | Bazarr, Lingarr (translation jobs, statistics, trigger translation, live logs) | ✅ |
 | 11 | Recyclarr / TRaSH sync (preview → confirm, history, schedule, templates, custom formats, alerts) | ✅ |
+| 11b | Built-in TRaSH engine (guides from GitHub, profile picker, daily sync); Recyclarr optional | ✅ |
 | 12 | App-settings editing, alert rules, Apprise, settings export/import | |
 
 ## License

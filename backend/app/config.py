@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     tz: str = os.environ.get("TZ", "Asia/Amman")
     # Seerr only knows TMDB poster paths; ArrHub fetches them server-side (browsers never contact TMDB).
     tmdb_image_base: str = "https://image.tmdb.org"
+    # Built-in TRaSH engine (D32): the only non-LAN traffic besides TMDB posters. Only the guide's
+    # JSON files are fetched (GitHub tree listing + raw files); a mirror can be configured here.
+    trash_repo: str = "TRaSH-Guides/Guides"
+    trash_branch: str = "master"
+    github_api: str = "https://api.github.com"
+    github_raw: str = "https://raw.githubusercontent.com"
 
     @property
     def db_path(self) -> Path:

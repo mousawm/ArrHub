@@ -79,7 +79,7 @@ describe("TRaSH history", () => {
       { ...base, id: "a", status: "partial", trigger: "scheduled", preview: false },
       { ...base, id: "b", status: "succeeded", trigger: "manual", preview: true },
     ] };
-    wrap(<SyncHistoryTab app={integration("recyclarr", "Recyclarr", { id: 9 })} />, { "sync-jobs?limit=50": jobs });
+    wrap(<SyncHistoryTab app={integration("recyclarr", "Recyclarr", { id: 9 })} />, { "jobs-list": jobs });
     const rows = within(screen.getByRole("list", { name: "Sync runs" })).getAllByRole("listitem");
     expect(within(rows[0]).getByText("Sync")).toBeInTheDocument();
     expect(within(rows[0]).getByText("Partly applied")).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertOctagon, AlertTriangle, Ban, CalendarClock, CheckCircle2, ChevronDown, CircleDashed, Clipboard, Download, Eye, FileCode2, Info,
@@ -10,7 +10,7 @@ import type { LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
 import {
-  describeCron, scopeLabel, useSyncFlow, type Change, type Diagnostic, type InstanceResult, type Instance, type JobList, type JobResults,
+  describeCron, recyclarrSource, scopeLabel, useSyncFlow, type Change, type SyncSource, type Diagnostic, type InstanceResult, type Instance, type JobList, type JobResults,
   type RecyclarrStatus, type Scope, type Service, type SyncJob, type SyncStatus, type Template,
 } from "@/lib/trash";
 import type { Integration } from "@/lib/types";
@@ -176,100 +176,113 @@ function JobProgress({ job }: { job: SyncJob }) {
   );
 }
 
-// ---- Status / Sync tab --------------------------------------------------------------------
+// ---- Sync card (shared by Recyclarr and the built-in engine) --------------------------------
+export function SyncCard({ src, ro, instances, active, intro, roNote, autoStart, onAutoStarted, extra }: {
+  src: SyncSource; ro: boolean; instances: Instance[]; active?: SyncJob | null; intro: React.ReactNode; roNote?: string;
+  autoStart?: boolean; onAutoStarted?: () => void; extra?: React.ReactNode;
+}) {
+  const flow = useSyncFlow(src);
+  const st = flow.state;
+  const [svc, setSvc] = useState<"all" | Service>("all");
+  const [inst, setInst] = useState<string>("");
+  const scope: Scope = inst ? { instances: [inst] } : svc === "all" ? {} : { service: svc };
+  const choices = instances.filter((i) => svc === "all" || !i.service || i.service === svc);
+  useEffect(() => { if (inst && !choices.some((c) => c.name === inst)) setInst(""); }, [svc, inst, choices]);
+
+  // Home widget / command palette: ?sync=1 starts "Sync now".
+  useEffect(() => {
+    if (autoStart && !ro && st.phase === "idle") {
+      onAutoStarted?.();
+      flow.syncNow({});
+    }
+  }, [autoStart, ro, st.phase, flow, onAutoStarted]);
+
+  const res = st.results;
+  const changes = res?.total ?? 0;
+  return (
+    <Card className="p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-emerald-500" /> Sync TRaSH Guides</h2>
+          <p className="mt-1 text-xs text-muted">{intro}</p>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Segmented label="Which apps" value={svc} onChange={(v) => { setSvc(v); setInst(""); }} options={[
+          { value: "all", label: "All" }, { value: "sonarr", label: "Sonarr" }, { value: "radarr", label: "Radarr" }]} />
+        {choices.length > 0 && (
+          <select aria-label="Instance" value={inst} onChange={(e) => setInst(e.target.value)}
+            className="h-9 rounded-xl border border-border bg-bg px-3 text-sm">
+            <option value="">Every {svc === "all" ? "" : svcName(svc) + " "}instance</option>
+            {choices.map((c) => <option key={c.name} value={c.name}>{c.name}{c.service ? ` (${svcName(c.service)})` : ""}</option>)}
+          </select>
+        )}
+        <div className="ms-auto flex gap-2">
+          <Button variant="secondary" size="sm" disabled={flow.busy} onClick={() => flow.preview(scope)}><Eye /> Preview changes</Button>
+          {!ro && <Button size="sm" disabled={flow.busy} onClick={() => flow.syncNow(scope)}><RefreshCw className={cn(st.phase === "syncing" && "animate-spin")} /> Sync now…</Button>}
+        </div>
+      </div>
+      {ro && <p className="mt-2 text-xs text-faint">{roNote ?? "Read-only: you can preview, but syncing is turned off for this integration."}</p>}
+      {extra}
+      {active && !flow.busy && (
+        <div className="mt-4 rounded-xl border border-border bg-bg-subtle p-3" role="status">
+          <p className="mb-2 text-xs font-medium">{active.trigger === "scheduled" ? "A scheduled sync is running" : active.preview ? "A preview is running" : "A sync is running"} · new runs wait for it</p>
+          <JobProgress job={active} />
+        </div>
+      )}
+      {(st.phase === "previewing" || st.phase === "syncing") && (
+        <div className="mt-4 rounded-xl border border-border bg-bg-subtle p-3" role="status" aria-live="polite">
+          <p className="mb-2 flex items-center gap-2 text-sm font-medium"><Loader2 className="size-4 animate-spin" />
+            {st.phase === "previewing" ? `Previewing ${scopeLabel(st.scope)}…` : `Syncing ${scopeLabel(st.scope)}…`}
+            {st.job?.status === "pending" && <span className="text-xs font-normal text-muted">Waiting for another run to finish</span>}
+          </p>
+          {st.job && <JobProgress job={st.job} />}
+        </div>
+      )}
+      {st.error && st.phase !== "previewing" && <p className="mt-3 text-sm text-err">{st.error}</p>}
+      {res && (st.phase === "review" || st.phase === "done") && (
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold">{st.phase === "review" ? "Preview" : "Sync result"}</h3>
+            {st.job && <SyncStatusPill s={st.job.status} />}
+            <span className="text-xs text-muted">{st.phase === "review" ? (changes ? `${changes} change${changes === 1 ? "" : "s"} would be made` : "Everything is already in sync") : `${changes} change${changes === 1 ? "" : "s"}`}</span>
+            <div className="ms-auto flex gap-2">
+              {st.phase === "review" && changes > 0 && !ro && <Button size="sm" onClick={flow.openConfirm}>Apply {changes} change{changes === 1 ? "" : "s"}…</Button>}
+              <Button size="sm" variant="ghost" onClick={flow.reset}>Dismiss</Button>
+            </div>
+          </div>
+          <ChangesView results={res} preview={st.phase === "review"} />
+        </div>
+      )}
+      <ConfirmDialog open={st.confirm} onOpenChange={(o) => { if (!o) flow.closeConfirm(); }} wide busy={st.phase === "syncing"}
+        title={`Apply ${changes} TRaSH change${changes === 1 ? "" : "s"}?`} confirmLabel="Sync now" onConfirm={flow.confirm}
+        description={<>{src.engine} will change {scopeLabel(st.scope)} exactly as previewed below. Removed custom formats are deleted from Sonarr/Radarr along with their scores.</>}>
+        {res && <div className="max-h-[50vh] overflow-y-auto pe-1"><ChangesView results={res} preview defaultOpen={false} /></div>}
+      </ConfirmDialog>
+    </Card>
+  );
+}
+
+// ---- Status / Sync tab (Recyclarr) ---------------------------------------------------------
 export function TrashOverviewTab({ app }: { app: Integration }) {
   const ro = isReadOnly(app);
   const [params, setParams] = useSearchParams();
   const status = useApp<RecyclarrStatus>(app.id, "status", { refetchMs: 30_000 });
   const insts = useApp<Instance[]>(app.id, "instances");
-  const flow = useSyncFlow(app.id);
-  const st = flow.state;
-  const [svc, setSvc] = useState<"all" | Service>("all");
-  const [inst, setInst] = useState<string>("");
+  const src = useMemo(() => recyclarrSource(app.id), [app.id]);
   const active = status.data?.active;
-  useApp<RecyclarrStatus>(app.id, "status", { refetchMs: 2000, enabled: !!active && !flow.busy });
-
-  const scope: Scope = inst ? { instances: [inst] } : svc === "all" ? {} : { service: svc };
-  const choices = (insts.data ?? []).filter((i) => svc === "all" || !i.service || i.service === svc);
-  useEffect(() => { if (inst && !choices.some((c) => c.name === inst)) setInst(""); }, [svc, inst, choices]);
-
-  // Home widget / command palette: /status?sync=1 starts "Sync now".
-  useEffect(() => {
-    if (params.get("sync") === "1" && !ro && st.phase === "idle") {
-      setParams((p) => { p.delete("sync"); return p; }, { replace: true });
-      flow.syncNow({});
-    }
-  }, [params, ro, st.phase, flow, setParams]);
-
-  const res = st.results;
-  const changes = res?.total ?? 0;
+  useApp<RecyclarrStatus>(app.id, "status", { refetchMs: 2000, enabled: !!active });
   return (
     <div className="grid gap-4 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
-        <Card className="p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-emerald-500" /> Sync TRaSH Guides</h2>
-              <p className="mt-1 text-xs text-muted">Recyclarr applies the TRaSH Guides custom formats, scores, quality profiles and sizes in its config to Sonarr and Radarr. Sync now shows a preview first; nothing changes until you confirm.</p>
-            </div>
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <Segmented label="Which apps" value={svc} onChange={(v) => { setSvc(v); setInst(""); }} options={[
-              { value: "all", label: "All" }, { value: "sonarr", label: "Sonarr" }, { value: "radarr", label: "Radarr" }]} />
-            {choices.length > 0 && (
-              <select aria-label="Instance" value={inst} onChange={(e) => setInst(e.target.value)}
-                className="h-9 rounded-xl border border-border bg-bg px-3 text-sm">
-                <option value="">Every {svc === "all" ? "" : svcName(svc) + " "}instance</option>
-                {choices.map((c) => <option key={c.name} value={c.name}>{c.name}{c.service ? ` (${svcName(c.service)})` : ""}</option>)}
-              </select>
-            )}
-            <div className="ms-auto flex gap-2">
-              <Button variant="secondary" size="sm" disabled={flow.busy} onClick={() => flow.preview(scope)}><Eye /> Preview changes</Button>
-              {!ro && <Button size="sm" disabled={flow.busy} onClick={() => flow.syncNow(scope)}><RefreshCw className={cn(st.phase === "syncing" && "animate-spin")} /> Sync now…</Button>}
-            </div>
-          </div>
-          {ro && <p className="mt-2 text-xs text-faint">Read-only: you can preview, but syncing is turned off for this integration.</p>}
-          {active && !flow.busy && (
-            <div className="mt-4 rounded-xl border border-border bg-bg-subtle p-3" role="status">
-              <p className="mb-2 text-xs font-medium">{active.trigger === "scheduled" ? "A scheduled sync is running" : active.preview ? "A preview is running" : "A sync is running"} · new runs wait for it</p>
-              <JobProgress job={active} />
-            </div>
-          )}
-          {(st.phase === "previewing" || st.phase === "syncing") && (
-            <div className="mt-4 rounded-xl border border-border bg-bg-subtle p-3" role="status" aria-live="polite">
-              <p className="mb-2 flex items-center gap-2 text-sm font-medium"><Loader2 className="size-4 animate-spin" />
-                {st.phase === "previewing" ? `Previewing ${scopeLabel(st.scope)}…` : `Syncing ${scopeLabel(st.scope)}…`}
-                {st.job?.status === "pending" && <span className="text-xs font-normal text-muted">Waiting for another run to finish</span>}
-              </p>
-              {st.job && <JobProgress job={st.job} />}
-            </div>
-          )}
-          {st.error && st.phase !== "previewing" && <p className="mt-3 text-sm text-err">{st.error}</p>}
-          {res && (st.phase === "review" || st.phase === "done") && (
-            <div className="mt-4 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-semibold">{st.phase === "review" ? "Preview" : "Sync result"}</h3>
-                {st.job && <SyncStatusPill s={st.job.status} />}
-                <span className="text-xs text-muted">{st.phase === "review" ? (changes ? `${changes} change${changes === 1 ? "" : "s"} would be made` : "Everything is already in sync") : `${changes} change${changes === 1 ? "" : "s"}`}</span>
-                <div className="ms-auto flex gap-2">
-                  {st.phase === "review" && changes > 0 && !ro && <Button size="sm" onClick={flow.openConfirm}>Apply {changes} change{changes === 1 ? "" : "s"}…</Button>}
-                  <Button size="sm" variant="ghost" onClick={flow.reset}>Dismiss</Button>
-                </div>
-              </div>
-              <ChangesView results={res} preview={st.phase === "review"} />
-            </div>
-          )}
-        </Card>
+        <SyncCard src={src} ro={ro} instances={insts.data ?? []} active={active}
+          intro="Recyclarr applies the TRaSH Guides custom formats, scores, quality profiles and sizes in its config to Sonarr and Radarr. Sync now shows a preview first; nothing changes until you confirm."
+          autoStart={params.get("sync") === "1"} onAutoStarted={() => setParams((p) => { p.delete("sync"); return p; }, { replace: true })} />
       </div>
       <div className="space-y-4">
         <ScheduleCard status={status.data} loading={status.isLoading} app={app} />
         <ProblemsCard items={status.data?.diagnostics} loading={status.isLoading} />
       </div>
-      <ConfirmDialog open={st.confirm} onOpenChange={(o) => { if (!o) flow.closeConfirm(); }} wide busy={st.phase === "syncing"}
-        title={`Apply ${changes} TRaSH change${changes === 1 ? "" : "s"}?`} confirmLabel="Sync now" onConfirm={flow.confirm}
-        description={<>Recyclarr will change {scopeLabel(st.scope)} exactly as previewed below. Removed custom formats are deleted from Sonarr/Radarr along with their scores.</>}>
-        {res && <div className="max-h-[50vh] overflow-y-auto pe-1"><ChangesView results={res} preview defaultOpen={false} /></div>}
-      </ConfirmDialog>
     </div>
   );
 }
@@ -311,18 +324,18 @@ function ProblemsCard({ items, loading }: { items?: Diagnostic[]; loading: boole
   );
 }
 
-// ---- History tab ---------------------------------------------------------------------------
+// ---- History (shared) ----------------------------------------------------------------------
 type HFilter = "all" | "syncs" | "previews" | "problems";
-export function SyncHistoryTab({ app }: { app: Integration }) {
+export function SyncHistory({ src, keepText, errorTitle, emptyText }: { src: SyncSource; keepText: string; errorTitle: string; emptyText: string }) {
   const [params] = useSearchParams();
   const [filter, setFilter] = useState<HFilter>("all");
   const [open, setOpen] = useState<string | null>(params.get("id"));
-  const q = useApp<JobList>(app.id, "sync-jobs?limit=50", { refetchMs: 15_000 });
-  useApp<JobList>(app.id, "sync-jobs?limit=50", { refetchMs: 2000, enabled: !!q.data?.active });
+  const key = [...src.key, "jobs-list"];
+  const q = useQuery({ queryKey: key, queryFn: () => api<JobList>(src.jobs), refetchInterval: (qq) => (qq.state.data?.active ? 2000 : 15_000) });
   const all = q.data?.items ?? [];
   const items = all.filter((j) => filter === "all" || (filter === "syncs" ? !j.preview : filter === "previews" ? j.preview : ["failed", "partial", "interrupted"].includes(j.status)));
   if (q.isLoading) return <Skeleton className="h-80 rounded-2xl" />;
-  if (q.isError) return <EmptyState icon={AlertOctagon} title="Couldn't load Recyclarr's sync history" action={<Button onClick={() => q.refetch()}>Retry</Button>}>{appErr(q.error)}</EmptyState>;
+  if (q.isError) return <EmptyState icon={AlertOctagon} title={errorTitle} action={<Button onClick={() => q.refetch()}>Retry</Button>}>{appErr(q.error)}</EmptyState>;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -330,12 +343,12 @@ export function SyncHistoryTab({ app }: { app: Integration }) {
           { value: "all", label: <>All <span className="text-faint">{all.length}</span></> },
           { value: "syncs", label: "Syncs" }, { value: "previews", label: "Previews" },
           { value: "problems", label: <>Problems <span className="text-faint">{all.filter((j) => ["failed", "partial", "interrupted"].includes(j.status)).length}</span></> }]} />
-        <p className="ms-auto text-xs text-faint">Recyclarr keeps the last 50 runs.</p>
+        <p className="ms-auto text-xs text-faint">{keepText}</p>
       </div>
-      {!items.length ? <EmptyState icon={CalendarClock} title={all.length ? "Nothing matches this filter" : "No runs yet"}>Runs appear here after a preview, a sync, or Recyclarr's scheduled sync.</EmptyState> : (
+      {!items.length ? <EmptyState icon={CalendarClock} title={all.length ? "Nothing matches this filter" : "No runs yet"}>{emptyText}</EmptyState> : (
         <Card className="overflow-hidden">
           <ul className="divide-y divide-border" aria-label="Sync runs">
-            {items.map((j) => <HistoryRow key={j.id} app={app} j={j} open={open === j.id} onToggle={() => setOpen(open === j.id ? null : j.id)} />)}
+            {items.map((j) => <HistoryRow key={j.id} src={src} j={j} open={open === j.id} onToggle={() => setOpen(open === j.id ? null : j.id)} />)}
           </ul>
         </Card>
       )}
@@ -343,9 +356,15 @@ export function SyncHistoryTab({ app }: { app: Integration }) {
   );
 }
 
-function HistoryRow({ app, j, open, onToggle }: { app: Integration; j: SyncJob; open: boolean; onToggle: () => void }) {
+export function SyncHistoryTab({ app }: { app: Integration }) {
+  const src = useMemo(() => recyclarrSource(app.id), [app.id]);
+  return <SyncHistory src={src} keepText="Recyclarr keeps the last 50 runs." errorTitle="Couldn't load Recyclarr's sync history"
+    emptyText="Runs appear here after a preview, a sync, or Recyclarr's scheduled sync." />;
+}
+
+function HistoryRow({ src, j, open, onToggle }: { src: SyncSource; j: SyncJob; open: boolean; onToggle: () => void }) {
   const done = ["succeeded", "partial", "failed", "interrupted"].includes(j.status);
-  const res = useApp<JobResults>(app.id, `sync-jobs/${j.id}/results`, { enabled: open && done });
+  const res = useQuery({ queryKey: [...src.key, "results", j.id], queryFn: () => api<JobResults>(src.results(j.id)), enabled: open && done, staleTime: Infinity });
   const d = duration(j);
   return (
     <li data-job={j.id}>
@@ -360,7 +379,7 @@ function HistoryRow({ app, j, open, onToggle }: { app: Integration; j: SyncJob; 
       </button>
       {open && (
         <div className="border-t border-border bg-bg-subtle/50 px-4 py-3">
-          {j.status === "skipped" ? <p className="text-sm text-muted">Skipped because another run was active when this scheduled sync came due.</p>
+          {j.status === "skipped" ? <p className="text-sm text-muted">{j.skipped_because ?? "Skipped because another run was active when this scheduled sync came due."}</p>
             : !done ? <JobProgress job={j} />
             : res.isLoading ? <Skeleton className="h-24 rounded-xl" />
             : res.isError ? <p className="text-sm text-err">{appErr(res.error)}</p>

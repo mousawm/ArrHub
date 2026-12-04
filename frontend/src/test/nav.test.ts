@@ -31,9 +31,9 @@ describe("buildNav", () => {
     expect(buildNav(catalog, [integration("radarr", "Radarr")]).at(-1)!.tools!.some((t) => t.id === "trash")).toBe(true);
     expect(buildNav(catalog, [integration("radarr", "Radarr", { enabled: false })]).at(-1)!.tools!.some((t) => t.id === "trash")).toBe(false);
   });
-  it("links TRaSH Profiles to Recyclarr and keeps Recyclarr out of its section", () => {
+  it("links TRaSH Profiles to the TRaSH page and keeps Recyclarr out of its section", () => {
     const nav = buildNav(catalog, [integration("radarr", "Radarr"), integration("recyclarr", "Recyclarr", { id: 42 })]);
-    expect(nav.at(-1)!.tools!.find((t) => t.id === "trash")!.href).toBe("/app/42");
+    expect(nav.at(-1)!.tools!.find((t) => t.id === "trash")!.href).toBe("/tools/trash"); // one page for both engines (D33)
     expect(nav.flatMap((s) => s.items).some((i) => i.type === "recyclarr")).toBe(false);
     expect(buildNav(catalog, [integration("recyclarr", "Recyclarr", { id: 42 })]).at(-1)!.tools!.some((t) => t.id === "trash")).toBe(true);
   });

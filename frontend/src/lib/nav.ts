@@ -24,9 +24,8 @@ export function buildNav(catalog: Catalog | undefined, integrations: Integration
 
   const tools: NonNullable<NavSection["tools"]> = [];
   if (enabled.some((i) => i.type === "jellyfin" || i.type === "plex")) tools.push({ id: "now-playing", label: "Now Playing", href: "/tools/now-playing" });
-  const recyclarr = enabled.find((i) => i.type === "recyclarr");
-  if (recyclarr) tools.push({ id: "trash", label: "TRaSH Profiles", href: `/app/${recyclarr.id}` });
-  else if (enabled.some((i) => i.type === "sonarr" || i.type === "radarr")) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
+  // One TRaSH page for both engines (D32/D33); it links to the Recyclarr app when that engine is selected.
+  if (enabled.some((i) => ["sonarr", "radarr", "recyclarr"].includes(i.type))) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
   tools.push({ id: "notifications", label: "Notifications", href: "/notifications" });
   sections.push({ id: "tools", label: "Tools", items: [], tools });
   return sections;

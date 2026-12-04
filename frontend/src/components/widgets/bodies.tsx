@@ -1,5 +1,5 @@
 import { Area, AreaChart, ResponsiveContainer, Tooltip as RTooltip, YAxis } from "recharts";
-import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, CircleDashed, Cpu, Gauge, Loader2, MemoryStick, MonitorPlay, Pause, RefreshCw, Wifi, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, CircleDashed, Cpu, Info, Gauge, Loader2, MemoryStick, MonitorPlay, Pause, RefreshCw, Wifi, XCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import { isReadOnly } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
@@ -7,6 +7,7 @@ import type { LayoutItem, WidgetData } from "@/lib/home";
 import { formatBytes, formatEta, formatNumber, formatSpeed, shortDate } from "@/lib/utils";
 import { Bar, Empty, Pill, Poster, Row, Section, Stat, StatGrid } from "./primitives";
 import { METHOD } from "@/lib/media";
+import { useTrashEngine } from "@/lib/trashBuiltin";
 
 export interface BodyProps { app: Integration; data: WidgetData; size: LayoutItem["size"] }
 
@@ -96,6 +97,7 @@ const SYNC_LABEL: Record<string, [string, "ok" | "warn" | "err" | "muted"]> = {
 
 export function RecyclarrBody({ app, data }: BodyProps) {
   const s = data.summary ?? {};
+  const engine = useTrashEngine();
   const last = s.last_sync as { status: string; trigger: string; finished: string | null; created: string | null; instances: string[] } | null;
   const [label, tone] = last ? SYNC_LABEL[last.status] ?? [last.status, "muted"] : ["None yet", "muted"];
   const Icon = tone === "ok" ? CheckCircle2 : tone === "warn" ? AlertTriangle : tone === "err" ? XCircle : CircleDashed;
@@ -108,7 +110,11 @@ export function RecyclarrBody({ app, data }: BodyProps) {
         <Stat label="Config problems" value={formatNumber(s.problems ?? 0)} tone={s.problems ? "warn" : undefined} />
       </StatGrid>
       {s.active && <p className="mt-3 flex items-center gap-2 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" aria-hidden /> {s.active.preview ? "A preview" : "A sync"} is running</p>}
-      {!isReadOnly(app) && (
+      {engine && engine !== "recyclarr" ? (
+        <Link to="/tools/trash" className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted hover:underline">
+          <Info className="size-3.5" aria-hidden /> TRaSH engine is {engine === "builtin" ? "ArrHub built-in" : "off"}: Recyclarr syncs from ArrHub are paused
+        </Link>
+      ) : !isReadOnly(app) && (
         <Link to={`/app/${app.id}/status?sync=1`} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:bg-fg/[0.05]">
           <RefreshCw className="size-3.5" aria-hidden /> Sync now (preview first)
         </Link>
