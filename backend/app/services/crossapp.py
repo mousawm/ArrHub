@@ -229,10 +229,15 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 if s is None:
                     steps.append(_step("subtitles", "pending", "Subtitles", "Not known to Bazarr yet", app=app_ref(brow)))
                     continue
-                miss = s["missing"]
-                detail = (f"Have {', '.join(s['have'])}" if s["have"] else "No subtitles yet") + (f" · missing {', '.join(miss)}" if miss else "")
-                if s.get("episodes_missing"):
-                    detail += f" · {s['episodes_missing']} episode(s) missing"
+                miss = s["missing"] if s.get("episodes_missing") != 0 else []
+                detail = f"Have {', '.join(s['have'])}" if s["have"] else "No subtitles yet"
+                n, total = s.get("episodes_missing"), s.get("episodes_total")
+                if miss and n:
+                    detail += f" · {n}{f' of {total}' if total else ''} episode(s) missing {', '.join(miss)}"
+                elif miss:
+                    detail += f" · missing {', '.join(miss)}"
+                elif total:
+                    detail += f" · {total}/{total} episodes complete"
                 steps.append(_step("subtitles", "active" if miss else ("done" if s["have"] else "pending"), "Subtitles", detail,
                                    app=app_ref(brow), href=f"/app/{brow.id}"))
             for e in errs:

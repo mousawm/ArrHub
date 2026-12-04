@@ -196,3 +196,23 @@ async def test_proxmox_activity_names_guests():
     a = await c.activity()
     assert [(e["kind"], e["title"]) for e in a] == [("failed", "LXC 106 backed up"), ("power", "LXC 105 (sonarr) started")]
     assert "disk full" in a[0]["detail"]
+
+
+@respx.mock
+async def test_bazarr_series_subtitles_follow_bazarr_counts():
+    base = "http://192.168.1.10:6767/api"
+    en, en_hi, ar = {"name": "English", "code2": "en"}, {"name": "English", "code2": "en", "hi": True}, {"name": "Arabic", "code2": "ar"}
+    eps = [{"sonarrEpisodeId": 1, "monitored": True, "subtitles": [{**en, "path": "/a.en.srt"}, {**ar, "path": "/a.ar.srt"}], "missing_subtitles": []},
+           {"sonarrEpisodeId": 2, "monitored": False, "subtitles": [{**ar, "path": "/b.ar.srt"}], "missing_subtitles": [en]},
+           {"sonarrEpisodeId": 3, "monitored": True, "subtitles": [{**en, "path": "/c.en.srt"}], "missing_subtitles": [en_hi]}]
+    respx.get(f"{base}/episodes").mock(return_value=httpx.Response(200, json={"data": eps}))
+    series = respx.get(f"{base}/series").mock(return_value=httpx.Response(200, json={"data": [
+        {"sonarrSeriesId": 9, "episodeFileCount": 2, "episodeMissingCount": 0}]}))
+    # Bazarr ignores the unmonitored episode and counts the series complete -> so does ArrHub
+    s = await BazarrConnector(cfg(6767)).subtitles_for("series", 9)
+    assert s["missing"] == [] and s["episodes_missing"] == 0 and s["episodes_total"] == 2
+    assert series.calls[0].request.url.params["seriesid[]"] == "9"
+    # One monitored episode still wanted: only its language is reported, with the HI variant kept distinct
+    series.mock(return_value=httpx.Response(200, json={"data": [{"episodeFileCount": 2, "episodeMissingCount": 1}]}))
+    s = await BazarrConnector(cfg(6767)).subtitles_for("series", 9)
+    assert s["missing"] == ["English (HI)"] and s["episodes_missing"] == 1 and s["have"] == ["Arabic", "English"]
