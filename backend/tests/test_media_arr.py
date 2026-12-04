@@ -112,7 +112,7 @@ async def test_app_status_filters_logs_and_detects_update():
     respx.get(f"{S}/update").mock(return_value=httpx.Response(200, json=[{"version": "4.0.2", "installable": True}, {"version": "4.0.1", "installed": True}]))
     st = await son().app_status()
     assert [x["message"] for x in st["logs"]] == ["boom", "meh"]
-    assert st["update"] == {"available": "4.0.2", "installed": "4.0.1"}
+    assert st["update"] == {"available": "4.0.2", "installed": "4.0.1", "mechanism": None, "can_install": True, "blocked_reason": None}
 
 
 @respx.mock

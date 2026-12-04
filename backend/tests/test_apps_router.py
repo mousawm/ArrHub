@@ -157,3 +157,16 @@ def test_seerr_poster_proxy_allowlist(authed, monkeypatch):
     respx.get("https://image.tmdb.org/t/p/w300/abc.jpg").mock(return_value=httpx.Response(200, content=b"\\x89PNG", headers={"content-type": "image/png"}))
     r = authed.get(f"/api/integrations/{se}/image", params={"path": "/t/p/w300/abc.jpg"})
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+@respx.mock
+def test_install_update_blocked_when_read_only(authed):
+    ro = add(authed, type="prowlarr", name="Prowlarr RO", host="10.0.0.7", port=9696, options={"read_only": True})
+    assert authed.post(f"/api/apps/{ro}/update/install").status_code == 403
+    pr = add(authed, type="prowlarr", name="Prowlarr", host="10.0.0.7", port=9696)
+    P = "http://10.0.0.7:9696/api/v1"
+    respx.get(f"{P}/system/status").mock(return_value=httpx.Response(200, json={"version": "2.7.0", "isDocker": False, "packageUpdateMechanism": "builtIn"}))
+    respx.get(f"{P}/update").mock(return_value=httpx.Response(200, json=[{"version": "3.1.0", "installable": True, "installed": False}]))
+    respx.post(f"{P}/command").mock(return_value=httpx.Response(201, json={"id": 4, "name": "ApplicationUpdate", "status": "queued"}))
+    r = authed.post(f"/api/apps/{pr}/update/install")
+    assert r.status_code == 200 and r.json()["to_version"] == "3.1.0"
