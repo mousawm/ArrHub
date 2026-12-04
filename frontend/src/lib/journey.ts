@@ -214,3 +214,91 @@ export function missingSummary(r: MissingResult, arr: string, kind: "movie" | "s
   const s = bits.join("; ");
   return s ? s[0].toUpperCase() + s.slice(1) + "." : "";
 }
+
+// ---- coverage: subtitles (Bazarr) and translations (Lingarr) per episode or movie --------------------------
+export interface SubState { code: string; name: string; state: "have" | "embedded" | "missing"; forced: boolean; hi: boolean }
+export interface TranslationState { job_id: number; target: string; source: string | null; status: string; progress: number | null; error: string | null; updated: string | null }
+export interface CoverageItem { bazarr_id: number | null; subs: SubState[]; lingarr_id: number | null; translations: TranslationState[] }
+export interface Coverage {
+  title: string; items: Record<string, CoverageItem>; languages: { code: string; name: string }[]; errors: AppError[];
+  bazarr: AppRef | null; lingarr: (AppRef & { media_id: number | null; targets: string[]; sources: string[] }) | null;
+}
+
+export function useCoverage(kind: "movie" | "series", iid: number, itemId: number) {
+  return useQuery({
+    queryKey: ["journey-coverage", kind, iid, itemId],
+    queryFn: () => api<Coverage>(`/api/journeys/coverage?type=${kind}&app=${iid}&item=${itemId}`),
+    refetchInterval: 30_000, retry: 1,
+  });
+}
+
+/** One thing that can have subtitles: an episode ("season:episode") or the movie ("movie"). */
+export interface Unit { key: string; label: string; hasFile: boolean; season?: number; episode?: number }
+export const unitOfEpisode = (e: { season: number; episode: number; has_file: boolean }): Unit =>
+  ({ key: `${e.season}:${e.episode}`, label: `S${String(e.season).padStart(2, "0")}E${String(e.episode).padStart(2, "0")}`, hasFile: e.has_file, season: e.season, episode: e.episode });
+
+export type LangState = "have" | "embedded" | "translated" | "translating" | "queued" | "failed" | "missing" | "none";
+/** Where one language stands for one episode: on disk wins, then Lingarr's latest job, then Bazarr's "missing". */
+export function langState(item: CoverageItem | undefined, code: string): { state: LangState; sub?: SubState; tr?: TranslationState } {
+  const sub = item?.subs.find((s) => s.code === code);
+  const tr = item?.translations.find((t) => t.target?.toLowerCase() === code);
+  if (sub && sub.state !== "missing") return { state: sub.state, sub, tr };
+  if (tr?.status === "in_progress") return { state: "translating", sub, tr };
+  if (tr?.status === "pending") return { state: "queued", sub, tr };
+  if (tr?.status === "completed") return { state: "translated", sub, tr }; // done, Bazarr hasn't rescanned yet
+  if (tr && ["failed", "interrupted"].includes(tr.status)) return { state: "failed", sub, tr };
+  if (sub) return { state: "missing", sub, tr };
+  return { state: "none" };
+}
+export const HAS_LANG: LangState[] = ["have", "embedded", "translated"];
+
+/** Lingarr can translate into `code` when it's a target and the episode has an external subtitle in a source language. */
+export function canTranslate(cov: Coverage | undefined, item: CoverageItem | undefined, code: string): boolean {
+  const l = cov?.lingarr;
+  return !!(l && item?.lingarr_id && l.targets.includes(code) && item.subs.some((s) => s.state === "have" && s.code !== code && l.sources.includes(s.code)));
+}
+export function translateSource(cov: Coverage | undefined, item: CoverageItem | undefined, code: string): string | null {
+  const s = item?.subs.find((x) => x.state === "have" && x.code !== code && cov?.lingarr?.sources.includes(x.code));
+  return s?.name ?? null;
+}
+
+/** "S01E03, E07–E10 · S02E01": compact episode ranges for a sentence. */
+export function episodeRanges(units: Unit[], max = 6): string {
+  const by = new Map<number, number[]>();
+  for (const u of units) if (u.season != null && u.episode != null) by.set(u.season, [...(by.get(u.season) ?? []), u.episode]);
+  const parts: string[] = [];
+  for (const [season, eps] of [...by.entries()].sort(([a], [b]) => (a || 1e6) - (b || 1e6))) {
+    const sorted = [...new Set(eps)].sort((a, b) => a - b);
+    const runs: string[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      let j = i;
+      while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+      const e = (n: number) => `E${String(n).padStart(2, "0")}`;
+      runs.push(j > i ? `${e(sorted[i])}–${e(sorted[j])}` : e(sorted[i]));
+      i = j;
+    }
+    parts.push(`S${String(season).padStart(2, "0")}${runs.join(", ")}`);
+  }
+  return parts.length > max ? `${parts.slice(0, max).join(" · ")} · +${parts.length - max} more` : parts.join(" · ");
+}
+
+export type GapKind = "subs" | "translate" | "translating" | "failed";
+export interface Gap { kind: GapKind; lang: { code: string; name: string }; units: Unit[] }
+/** Per language: episodes on disk still missing it, which of those Lingarr can translate, what's in flight, what failed. */
+export function gapsOf(units: Unit[], cov: Coverage | undefined): Gap[] {
+  if (!cov) return [];
+  const out: Gap[] = [];
+  for (const lang of cov.languages) {
+    const on = units.filter((u) => u.hasFile);
+    const st = (u: Unit) => langState(cov.items[u.key], lang.code).state;
+    const missing = on.filter((u) => st(u) === "missing");
+    const translatable = missing.filter((u) => canTranslate(cov, cov.items[u.key], lang.code));
+    const inFlight = on.filter((u) => ["translating", "queued"].includes(st(u)));
+    const failed = on.filter((u) => st(u) === "failed");
+    if (missing.length) out.push({ kind: "subs", lang, units: missing });
+    if (translatable.length) out.push({ kind: "translate", lang, units: translatable });
+    if (inFlight.length) out.push({ kind: "translating", lang, units: inFlight });
+    if (failed.length) out.push({ kind: "failed", lang, units: failed });
+  }
+  return out;
+}

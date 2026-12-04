@@ -2,7 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Timeline, TimelineStep } from "@/lib/crossapp";
-import { currentStage, journeyHref, journeyStages, missingSummary, seasonsOf, shelfOf, stageHint, type Episode, type JourneysData, type LibraryData, type LibraryTitle } from "@/lib/journey";
+import {
+  currentStage, episodeRanges, gapsOf, journeyHref, journeyStages, langState, missingSummary, seasonsOf, shelfOf, stageHint, unitOfEpisode,
+  type Coverage, type Episode, type JourneysData, type LibraryData, type LibraryTitle,
+} from "@/lib/journey";
 import { JourneyPage } from "@/pages/JourneyPage";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { integration } from "./fixtures";
@@ -88,11 +91,42 @@ function setup(path: string, seed: (qc: QueryClient, sonarr: ReturnType<typeof i
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchInterval: false } } });
   const radarr = integration("radarr", "Radarr");
   const sonarr = integration("sonarr", "Sonarr");
-  qc.setQueryData(["integrations"], [radarr, sonarr]);
+  qc.setQueryData(["integrations"], [radarr, sonarr, integration("bazarr", "Bazarr", { id: 90 }), integration("lingarr", "Lingarr", { id: 91 })]);
   seed(qc, sonarr);
   render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={[path]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);
   return { qc, radarr, sonarr };
 }
+
+const cov = (sonarrId = 1): Coverage => ({
+  title: "Severance", errors: [], languages: [{ code: "ar", name: "Arabic" }, { code: "en", name: "English" }],
+  bazarr: { id: 90, name: "Bazarr", type: "bazarr" }, lingarr: { id: 91, name: "Lingarr", type: "lingarr", media_id: 7, targets: ["ar"], sources: ["en"] },
+  items: {
+    "1:1": { bazarr_id: sonarrId, lingarr_id: 70, translations: [], subs: [{ code: "en", name: "English", state: "have", forced: false, hi: false }, { code: "ar", name: "Arabic", state: "embedded", forced: false, hi: false }] },
+    "1:2": { bazarr_id: 2, lingarr_id: 71, translations: [], subs: [{ code: "en", name: "English", state: "have", forced: false, hi: false }, { code: "ar", name: "Arabic", state: "missing", forced: false, hi: false }] },
+    "2:1": { bazarr_id: 3, lingarr_id: 72, subs: [{ code: "en", name: "English", state: "have", forced: false, hi: false }, { code: "ar", name: "Arabic", state: "missing", forced: false, hi: false }],
+      translations: [{ job_id: 9, target: "ar", source: "en", status: "failed", progress: null, error: "Rate limited", updated: null }] },
+    "2:2": { bazarr_id: 4, lingarr_id: null, translations: [], subs: [{ code: "en", name: "English", state: "missing", forced: false, hi: false }, { code: "ar", name: "Arabic", state: "missing", forced: false, hi: false }] },
+  },
+});
+
+describe("coverage helpers", () => {
+  it("knows where each language stands per episode", () => {
+    const c = cov();
+    expect(langState(c.items["1:1"], "ar").state).toBe("embedded");
+    expect(langState(c.items["1:2"], "ar").state).toBe("missing");
+    expect(langState(c.items["2:1"], "ar").state).toBe("failed");
+    expect(langState(undefined, "ar").state).toBe("none");
+  });
+  it("writes compact episode ranges", () => {
+    const u = (season: number, episode: number) => unitOfEpisode({ season, episode, has_file: true });
+    expect(episodeRanges([u(1, 3), u(1, 7), u(1, 8), u(1, 9), u(1, 10), u(2, 1)])).toBe("S01E03, E07–E10 · S02E01");
+  });
+  it("sums up what's missing per language", () => {
+    const units = ["1:1", "1:2", "2:1", "2:2"].map((k) => { const [s, e] = k.split(":").map(Number); return unitOfEpisode({ season: s, episode: e, has_file: true }); });
+    const g = gapsOf(units, cov()).map((x) => `${x.kind}:${x.lang.code}:${x.units.map((u) => u.label).join(",")}`);
+    expect(g).toEqual(["subs:ar:S01E02,S02E02", "translate:ar:S01E02", "failed:ar:S02E01", "subs:en:S02E02"]);
+  });
+});
 
 describe("Media journey page", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -168,6 +202,11 @@ describe("Media journey page", () => {
     };
     qc.setQueryData(["timeline", "/timeline?type=series&tvdb=1&title=Severance"], t);
     qc.setQueryData(["app", sonarr.id, "library/7/episodes"], episodes);
+    qc.setQueryData(["journey-coverage", "series", sonarr.id, 7], {
+      title: "Severance", errors: [], languages: [{ code: "ar", name: "Arabic" }, { code: "en", name: "English" }],
+      bazarr: { id: 90, name: "Bazarr", type: "bazarr" }, lingarr: { id: 91, name: "Lingarr", type: "lingarr", media_id: 7, targets: ["ar"], sources: ["en"] },
+      items: { "1:1": { bazarr_id: 1, lingarr_id: 70, translations: [], subs: [{ code: "en", name: "English", state: "have", forced: false, hi: false }, { code: "ar", name: "Arabic", state: "missing", forced: false, hi: false }] } },
+    } satisfies Coverage);
     });
     const calls: { url: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -190,6 +229,17 @@ describe("Media journey page", () => {
     expect(s2).toHaveTextContent("Downloading 40%");
     expect(s2).toHaveTextContent("No air date yet");
     expect(s2).toHaveTextContent("not monitored");
+
+    // what's missing: video, subtitles per language, what Lingarr can translate, what failed
+    const gaps = within(lib).getByRole("region", { name: "What's missing" });
+    expect(gaps).toHaveTextContent("2 episodes not downloaded · 1 more not aired yet");
+    expect(gaps).toHaveTextContent("Arabic subtitles missing on 1 episode");
+    expect(gaps).toHaveTextContent("S01E01");
+    expect(gaps).toHaveTextContent("Lingarr can translate it into Arabic from English");
+    fireEvent.click(within(lib).getByRole("button", { name: /Season 1/ }));
+    const e1 = within(within(lib).getByRole("list", { name: "Season 1 episodes" })).getByLabelText("S01E01 subtitles");
+    expect(within(e1).getByRole("button", { name: /Arabic: missing\. Options/ })).toBeInTheDocument();
+    expect(within(e1).getByLabelText("English: on disk")).toBeInTheDocument();
 
     fireEvent.click(within(s2).getByRole("button", { name: "Get Severance S02E01" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith(`/api/apps/${sonarr.id}/library/7/missing`))).toBe(true));

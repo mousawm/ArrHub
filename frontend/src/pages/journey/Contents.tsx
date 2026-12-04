@@ -6,7 +6,7 @@ import { CalendarClock, ChevronDown, CircleCheck, CircleX, Download, Lock, Refre
 import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, Timeline } from "@/lib/crossapp";
-import { episodeState, missingSummary, seasonsOf, type Episode, type MissingResult, type Season } from "@/lib/journey";
+import { episodeState, gapsOf, langState, missingSummary, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
@@ -14,8 +14,10 @@ import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatBytes } from "@/lib/utils";
+import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Coverage";
 
 type Kind = "movie" | "series";
 interface Ask { label: string; episode_ids?: number[]; season?: number }
@@ -102,6 +104,12 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const busy = (a: Partial<Ask>) => ask.isPending && ask.variables?.label === a.label;
   const request = (a: Ask, eps: Episode[]) => (eps.length > 1 || !copy.monitored ? setConfirm({ ...a, eps }) : ask.mutate(a));
   const toggle = (n: number) => setOpen((o) => { const x = new Set(o); if (x.has(n)) x.delete(n); else x.add(n); return x; });
+  const cov = useCoverage("series", app.id, copy.item_id);
+  const actions = useCoverageActions(cov.data, "series", copy.item_id, title);
+  const units = useMemo(() => seasons.flatMap((s) => s.episodes.map(unitOfEpisode)), [seasons]);
+  const gaps = useMemo(() => gapsOf(units, cov.data), [units, cov.data]);
+  const [onlyGaps, setOnlyGaps] = useState(false);
+  const hasGap = (e: Episode) => askable(e) || episodeState(e) === "downloading" || hasLangGap(cov.data, unitOfEpisode(e));
 
   if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /><Skeleton className="h-10" /></Card>;
   if (q.isError) {
@@ -116,13 +124,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const allLabel = `everything ${title} is missing`;
   return (
     <Card className="p-5">
-      <Heading app={app} title={title} showApp={showApp}>
-        {!ro && wantAll.length > 0 && (
-          <Button size="sm" onClick={() => request({ label: allLabel, episode_ids: wantAll.map((e) => e.id) }, wantAll)} disabled={busy({ label: allLabel })}>
-            <Search /> Get all missing ({wantAll.length})
-          </Button>
-        )}
-      </Heading>
+      <Heading app={app} title={title} showApp={showApp} />
       <p className="mt-1 text-sm text-muted">
         <span className="font-medium text-fg">{total.have} of {total.episodes}</span> episodes on disk
         {total.missing > 0 && <> · <span className="text-warn">{total.missing} missing</span></>}
@@ -130,12 +132,29 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
         {total.upcoming > 0 && <> · {total.upcoming} not aired yet</>}
         {!copy.monitored && <> · the series isn't monitored</>}
       </p>
+      <div className="mt-4">
+        <WhatsMissing kind="series" units={units} gaps={gaps} cov={cov.data} actions={actions}
+          video={{ units: wantAll.filter((e) => e.aired).map(unitOfEpisode), later: wantAll.filter((e) => !e.aired).length, downloading: total.downloading,
+            action: !ro && wantAll.length > 0 && (
+              <Button size="sm" onClick={() => request({ label: allLabel, episode_ids: wantAll.map((e) => e.id) }, wantAll)} disabled={busy({ label: allLabel })}>
+                <Search /> Get all missing ({wantAll.length})
+              </Button>
+            ) }} />
+      </div>
+      {seasons.length > 0 && (
+        <div className="mt-4 flex items-center justify-end">
+          <Segmented label="Episodes to show" value={onlyGaps ? "gaps" : "all"} onChange={(v) => setOnlyGaps(v === "gaps")} className="text-xs"
+            options={[{ value: "all", label: "All episodes" }, { value: "gaps", label: "Only what's missing" }]} />
+        </div>
+      )}
       {seasons.length === 0 ? <p className="mt-4 text-sm text-muted">{app.name} doesn't list any episodes for this show yet.</p> : (
-        <ul className="mt-4 divide-y divide-border rounded-xl border border-border">
+        <ul className="mt-2 divide-y divide-border rounded-xl border border-border">
           {seasons.map((s) => {
             const want = s.episodes.filter(askable);
             const label = `${title} ${s.season === 0 ? "specials" : `season ${s.season}`}`;
-            const isOpen = open.has(s.season);
+            const shown = onlyGaps ? s.episodes.filter(hasGap) : s.episodes;
+            if (onlyGaps && !shown.length) return null;
+            const isOpen = onlyGaps || open.has(s.season);
             return (
               <li key={s.season}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
@@ -143,6 +162,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
                     <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform", !isOpen && "-rotate-90 rtl:rotate-90")} />
                     <span className="w-20 shrink-0 text-sm font-medium">{s.season === 0 ? "Specials" : `Season ${s.season}`}</span>
                     <Bar value={s.episodes.length ? (100 * s.have) / s.episodes.length : 0} accent={s.missing ? "var(--color-warn)" : "var(--color-ok)"} label={`${label} on disk`} className="hidden max-w-48 sm:block" />
+                    <SeasonLangs units={s.episodes.map(unitOfEpisode)} cov={cov.data} />
                     <SeasonCounts s={s} />
                   </button>
                   {!ro && want.length > 0 && (
@@ -154,7 +174,8 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
                 </div>
                 {isOpen && (
                   <ul className="border-t border-border/70 bg-bg-subtle/30" aria-label={s.season === 0 ? "Specials" : `Season ${s.season} episodes`}>
-                    {s.episodes.map((e) => <EpisodeRow key={e.id} e={e} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
+                    {shown.map((e) => <EpisodeRow key={e.id} e={e} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
+                      badges={<LangBadges unit={unitOfEpisode(e)} cov={cov.data} actions={actions} />}
                       onAsk={() => request({ label: code(e, title), episode_ids: [e.id] }, [e])} />)}
                   </ul>
                 )}
@@ -176,6 +197,10 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
     </Card>
   );
 }
+
+/** An episode on disk still missing a subtitle language (or whose translation failed). */
+const hasLangGap = (cov: Coverage | undefined, u: Unit) =>
+  !!cov && u.hasFile && cov.languages.some((l) => ["missing", "failed"].includes(langState(cov.items[u.key], l.code).state));
 
 const sum = (ss: Season[], k: "have" | "missing" | "downloading" | "upcoming") => ss.reduce((n, s) => n + s[k], 0);
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -200,7 +225,7 @@ function SeasonCounts({ s }: { s: Season }) {
   );
 }
 
-function EpisodeRow({ e, title, canAsk, busy, onAsk }: { e: Episode; title: string; canAsk: boolean; busy: boolean; onAsk: () => void }) {
+function EpisodeRow({ e, title, canAsk, busy, onAsk, badges }: { e: Episode; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
   const st = episodeState(e);
   const date = e.air_date ? new Date(e.air_date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
   return (
@@ -210,6 +235,7 @@ function EpisodeRow({ e, title, canAsk, busy, onAsk }: { e: Episode; title: stri
         <span className="block truncate">{e.title || "TBA"}</span>
         <span className="block text-xs text-faint">{date ?? "No air date yet"}{!e.monitored && !e.has_file ? " · not monitored" : ""}</span>
       </span>
+      {badges}
       {st === "have" && <span className="flex items-center gap-1.5 text-xs text-ok"><CircleCheck className="size-3.5" />{[e.quality, e.size ? formatBytes(e.size) : null].filter(Boolean).join(" · ") || "On disk"}</span>}
       {st === "downloading" && e.download && (
         <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")} title={e.download.messages?.join("\n") || undefined}>
@@ -236,6 +262,10 @@ function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: 
   const q = useApp<MovieDetail>(app.id, `library/${copy.item_id}`, { refetchMs: 60_000 });
   const ask = useGetMissing(app, copy.item_id, "movie");
   const [confirm, setConfirm] = useState(false);
+  const cov = useCoverage("movie", app.id, copy.item_id);
+  const actions = useCoverageActions(cov.data, "movie", copy.item_id, title);
+  const unit: Unit = { key: "movie", label: title, hasFile: !!q.data?.has_file };
+  const gaps = gapsOf([unit], cov.data);
   const ro = isReadOnly(app);
   const d = q.data;
   if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /></Card>;
@@ -267,6 +297,7 @@ function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: 
             <p className="font-medium">On disk{d.file_quality ? ` · ${d.file_quality}` : ""}{d.file_resolution ? ` · ${d.file_resolution}` : ""}{d.size ? ` · ${formatBytes(d.size)}` : ""}</p>
             {d.file_path && <p className="mt-0.5 break-all font-mono text-xs text-muted">{d.file_path}</p>}
           </div>
+          <span className="ms-auto"><LangBadges unit={unit} cov={cov.data} actions={actions} /></span>
         </div>
       ) : (
         <div className={cn("mt-3 flex items-start gap-3 rounded-xl border p-3 text-sm", released ? "border-warn/30 bg-warn/5" : "border-border bg-bg-subtle/40")}>
@@ -282,6 +313,7 @@ function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: 
           </div>
         </div>
       )}
+      {d.has_file && <div className="mt-3"><WhatsMissing kind="movie" units={[unit]} gaps={gaps} cov={cov.data} actions={actions} /></div>}
       <p className="mt-3 text-xs text-faint">
         <Link to={`/app/${app.id}/library?item=${copy.item_id}`} className="hover:text-fg hover:underline">Open in {app.name}</Link>
       </p>

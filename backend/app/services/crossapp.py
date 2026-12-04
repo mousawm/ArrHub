@@ -235,9 +235,10 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                     steps.append(_step("subtitles", "pending", "Subtitles", "Not known to Bazarr yet", app=app_ref(brow)))
                     continue
                 miss = s["missing"]
-                detail = (f"Have {', '.join(s['have'])}" if s["have"] else "No subtitles yet") + (f" · missing {', '.join(miss)}" if miss else "")
-                if s.get("episodes_missing"):
-                    detail += f" · {s['episodes_missing']} episode(s) missing"
+                if s.get("per_language"):  # a series: how many episodes have each language reads better than a merged list
+                    detail = " · ".join(f"{x['name']} {x['have']}/{x['total']}" for x in s["per_language"]) + " episodes"
+                else:
+                    detail = (f"Have {', '.join(s['have'])}" if s["have"] else "No subtitles yet") + (f" · missing {', '.join(miss)}" if miss else "")
                 srch = s.get("searching")
                 if srch:
                     state = "active"
@@ -574,3 +575,46 @@ async def library(rows: list[Integration], kind: str) -> dict[str, Any]:
     out = sorted({id(e): e for e in items.values()}.values(), key=lambda e: e["sort_title"])
     return {"type": kind, "items": out, "errors": errors + [e for e in flight["errors"] if e["type"] == arr_type],
             "stages": flight["stages"], "apps": [app_ref(r) for r in arr_rows]}
+
+
+
+# ---- coverage: per episode (or movie), which subtitle languages and translations it has or misses ----------
+async def coverage(rows: list[Integration], kind: str, iid: int, item_id: int) -> dict[str, Any]:
+    """Bazarr's subtitles and Lingarr's translations for one Sonarr series / Radarr movie, keyed like
+    "season:episode" (or "movie") so the page can lay them over the episode list it already has."""
+    arr_type = "radarr" if kind == "movie" else "sonarr"
+    arr = next((r for r in rows if r.id == iid and r.type == arr_type), None)
+    if not arr:
+        raise ConnectorError("config", f"No enabled {arr_type.title()} with id {iid}")
+    ok, errors = await gather([arr], lambda c: c.get(f"{c.library_path}/{item_id}"))
+    if not ok:
+        raise ConnectorError("unreachable", errors[0]["message"] if errors else f"{arr.name} didn't answer")
+    title = ok[0][1].get("title") or ""
+    baz = [r for r in rows if r.type == "bazarr" and _usable(r, "subtitle_coverage")][:1]
+    ling = [r for r in rows if r.type == "lingarr" and _usable(r, "translation_coverage")][:1]
+    (b_ok, b_err), (l_ok, l_err) = await asyncio.gather(
+        gather(baz, lambda c: c.subtitle_coverage(kind, item_id)),
+        gather(ling, lambda c: c.translation_coverage(kind, item_id, title)))
+    subs = b_ok[0][1] if b_ok else {}
+    tr = l_ok[0][1] if l_ok else None
+    items: dict[str, dict[str, Any]] = {}
+    for k, v in subs.items():
+        items[k] = {"bazarr_id": v["id"], "subs": v["subs"], "lingarr_id": None, "translations": []}
+    for k, v in ((tr or {}).get("items") or {}).items():
+        items.setdefault(k, {"bazarr_id": None, "subs": [], "lingarr_id": None, "translations": []})
+        items[k]["lingarr_id"] = v["lingarr_id"]
+        items[k]["translations"] = v["translations"]
+    names: dict[str, str] = {}
+    for v in items.values():
+        for sub in v["subs"]:
+            names.setdefault(sub["code"], sub["name"])
+    for t in (tr or {}).get("targets") or []:
+        names.setdefault(str(t["code"]).lower(), t.get("name") or t["code"])
+    return {
+        "title": title, "items": items, "errors": b_err + l_err,
+        "languages": [{"code": c, "name": n} for c, n in sorted(names.items(), key=lambda x: x[1].lower())],
+        "bazarr": app_ref(b_ok[0][0]) if b_ok else None,
+        "lingarr": {**app_ref(l_ok[0][0]), "media_id": tr.get("media_id"),
+                    "targets": [str(t["code"]).lower() for t in tr.get("targets") or []],
+                    "sources": [str(t["code"]).lower() for t in tr.get("sources") or []]} if l_ok and tr else None,
+    }

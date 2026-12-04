@@ -38,6 +38,15 @@ async def journey_library(type: Literal["movie", "series"], db: Session = Depend
     return await crossapp.library(_rows(db), type)
 
 
+@router.get("/journeys/coverage")
+async def journey_coverage(type: Literal["movie", "series"], app: int = Query(ge=1), item: int = Query(ge=1), db: Session = Depends(get_db)):
+    from ..connectors.base import ConnectorError
+    try:
+        return await crossapp.coverage(_rows(db), type, app, item)
+    except ConnectorError as e:
+        raise HTTPException(400 if e.kind == "config" else 502, {"message": e.message, "kind": e.kind}) from e
+
+
 @router.get("/timeline")
 async def timeline(type: Literal["movie", "series"], tmdb: int | None = Query(None, ge=1), tvdb: int | None = Query(None, ge=1),
                    imdb: str | None = Query(None, pattern=r"^tt\d{5,10}$"), title: str | None = Query(None, max_length=200),
