@@ -1,4 +1,7 @@
 fastapi==0.165.0
+# fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46.0 changed it and every request fails.
+# Move this together with fastapi.
+opentelemetry-api==1.45.0
 uvicorn[standard]==0.38.0
 httpx==0.28.1
 sqlalchemy==2.0.44

@@ -57,7 +57,8 @@ export function LinkedAppsTab({ app }: { app: Integration }) {
       )}
 
       {items.length === 0 ? (
-        <EmptyState icon={Share2} title="No apps linked">In Prowlarr, go to Settings → Apps to connect Sonarr and Radarr. They'll appear here with their sync status.</EmptyState>
+        <EmptyState icon={Share2} title="No apps linked" action={!ro ? <Button variant="primary" asChild><Link to={`/app/${app.id}/settings?s=applications`}><Plus /> Add an app</Link></Button> : undefined}>
+          Connect Sonarr and Radarr under Settings → Apps. They'll appear here with their sync status.</EmptyState>
       ) : (
         <ul className="grid gap-4 md:grid-cols-2" aria-label="Linked apps">
           {items.map((a) => {

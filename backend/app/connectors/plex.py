@@ -2,6 +2,7 @@ import asyncio
 import re
 from typing import Any
 
+from .plex_settings import PlexSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, event, info_section, ref
 from .media_server import quality_label, stream_totals
 
@@ -16,14 +17,14 @@ def _mc(data: Any) -> dict:
     return (data or {}).get("MediaContainer") or {} if isinstance(data, dict) else {}
 
 
-class PlexConnector(BaseConnector):
+class PlexConnector(PlexSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="plex", name="Plex", description="Plex Media Server.",
         section="requests", default_port=32400, accent="#eab308", icon="tv-2", auth_method="X-Plex-Token header",
         api_version="PMS", docs_url="https://www.plexopedia.com/plex-media-server/api/",
         fields=[FieldSpec(key="token", label="X-Plex-Token", type="password", secret=True,
                           placeholder="20-character token", where_to_find=WHERE)],
-        capabilities=Capabilities(has_sessions=True, has_library=True, has_tasks=True),
+        capabilities=Capabilities(has_sessions=True, has_library=True, has_tasks=True, has_settings=True),
         feature_toggles=[FeatureToggle(key="allow_terminate_session", label="Allow terminating sessions",
                                        help="Stop a user's stream with a message. Requires Plex Pass on the server.", danger=True)],
     )

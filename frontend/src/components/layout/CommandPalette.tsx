@@ -1,6 +1,6 @@
 import { Command } from "cmdk";
 import { useNavigate } from "react-router-dom";
-import { ExternalLink, FlaskConical, GitCommitHorizontal, House, ImageOff, LoaderCircle, LogOut, Moon, Play, Plus, RefreshCw, RotateCw, Settings, Sun, TriangleAlert } from "lucide-react";
+import { ExternalLink, FlaskConical, GitCommitHorizontal, House, ImageOff, LoaderCircle, LogOut, Moon, Play, Plus, RefreshCw, RotateCw, Route, Settings, Sun, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -77,6 +77,7 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
             ))}
             <Command.Group heading="Navigate" className={groupCls}>
               <Row value="Go to Home" onSelect={() => run(() => navigate("/"))}><House /> Go to Home</Row>
+              <Row value="Go to Media journey request download watch" onSelect={() => run(() => navigate("/journey"))}><Route /> Go to Media journey</Row>
               {apps.map((a) => (
                 <Row key={a.id} value={`Go to ${a.name} ${a.type}`} onSelect={() => run(() => navigate(a.href))}>
                   <AppIcon icon={a.icon} accent={a.accent} size="sm" /> <span className="flex-1">{a.name}</span> <StatusDot state={a.state} />

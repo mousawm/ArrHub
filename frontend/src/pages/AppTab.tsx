@@ -74,15 +74,15 @@ type TabComponent = (p: { app: Integration }) => React.ReactNode;
 const TAB_COMPONENTS: Record<string, Partial<Record<string, TabComponent>> | undefined> = {
   sonarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, settings: ArrSettingsTab, logs: ArrLogsTab },
   radarr: { status: ArrStatusTab, queue: ArrQueueTab, "manual-import": ArrManualImportTab, library: ArrLibraryTab, settings: ArrSettingsTab, logs: ArrLogsTab },
-  qbittorrent: { queue: DownloadsTab },
-  seerr: { status: InfoStatusTab, requests: RequestsTab, library: SeerrRecentTab, users: UsersTab },
-  jellyfin: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab, logs: ServerLogsTab },
-  plex: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab },
-  prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, logs: ArrLogsTab },
-  sabnzbd: { queue: DownloadsTab, history: HistoryTab },
+  qbittorrent: { queue: DownloadsTab, settings: ArrSettingsTab },
+  seerr: { status: InfoStatusTab, requests: RequestsTab, library: SeerrRecentTab, users: UsersTab, settings: ArrSettingsTab },
+  jellyfin: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab, settings: ArrSettingsTab, logs: ServerLogsTab },
+  plex: { status: InfoStatusTab, "now-playing": NowPlayingTab, library: LibrariesTab, tasks: TasksTab, settings: ArrSettingsTab },
+  prowlarr: { status: ArrStatusTab, indexers: IndexersTab, stats: StatsTab, apps: LinkedAppsTab, settings: ArrSettingsTab, logs: ArrLogsTab },
+  sabnzbd: { queue: DownloadsTab, history: HistoryTab, settings: ArrSettingsTab },
   proxmox: { status: NodeTab, guests: GuestsTab, tasks: PveTasksTab },
-  bazarr: { status: BazarrStatusTab, wanted: WantedTab, history: SubtitleHistoryTab, tasks: TasksTab, logs: ArrLogsTab },
-  lingarr: { status: InfoStatusTab, jobs: TranslationJobsTab, library: LingarrMediaTab, stats: LingarrStatsTab, tasks: TasksTab, logs: LiveLogsTab },
+  bazarr: { status: BazarrStatusTab, wanted: WantedTab, history: SubtitleHistoryTab, tasks: TasksTab, settings: ArrSettingsTab, logs: ArrLogsTab },
+  lingarr: { status: InfoStatusTab, jobs: TranslationJobsTab, library: LingarrMediaTab, stats: LingarrStatsTab, tasks: TasksTab, settings: ArrSettingsTab, logs: LiveLogsTab },
   recyclarr: { status: TrashOverviewTab, history: SyncHistoryTab, templates: TemplatesTab, "custom-formats": CustomFormatsTab },
 };
 const HEADER_ACTIONS: Partial<Record<string, TabComponent>> = { sonarr: ArrActionsMenu, radarr: ArrActionsMenu, prowlarr: ArrActionsMenu };

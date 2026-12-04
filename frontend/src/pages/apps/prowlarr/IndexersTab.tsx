@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertOctagon, CheckCircle2, CircleOff, FlaskConical, Globe, Loader2, Lock, Radar, Search, ShieldAlert, XCircle } from "lucide-react";
+import { AlertOctagon, CheckCircle2, CircleOff, FlaskConical, Globe, Loader2, Lock, Plus, Radar, Search, Settings2, ShieldAlert, XCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
 import { indexerCounts, type Indexer, type TestOutcome } from "@/lib/prowlarr";
@@ -103,7 +104,10 @@ export function IndexersTab({ app }: { app: Integration }) {
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search indexers" aria-label="Search indexers" className="h-8 ps-9" />
         </div>
-        <Button size="sm" variant="primary" className="ms-auto" onClick={() => test.mutate(null)} disabled={!!testing}>
+        <Button size="sm" variant="ghost" className="ms-auto" asChild>
+          <Link to={`/app/${app.id}/settings?s=indexer`}>{ro ? <Settings2 /> : <Plus />} {ro ? "Indexer settings" : "Add or edit indexers"}</Link>
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => test.mutate(null)} disabled={!!testing}>
           {testingAll ? <Loader2 className="animate-spin" /> : <FlaskConical />} Test all
         </Button>
       </div>

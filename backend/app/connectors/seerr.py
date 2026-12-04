@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any
 
+from .seerr_settings import SeerrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section, ref
 
 WHERE = "In Seerr: Settings → General → API Key (copy the key shown there)."
@@ -17,13 +18,13 @@ def poster(path: str | None, size: str = "w300") -> str | None:
     return f"/t/p/{size}{path}" if path and path.startswith("/") else None
 
 
-class SeerrConnector(BaseConnector):
+class SeerrConnector(SeerrSettingsMixin, BaseConnector):
     meta = ConnectorMeta(
         type="seerr", name="Seerr", description="Media requests for Jellyfin/Plex (formerly Jellyseerr/Overseerr).",
         section="requests", default_port=5055, accent="#6366f1", icon="inbox", auth_method="X-Api-Key header",
         api_version="v1", docs_url="https://docs.seerr.dev/",
         fields=[api_key_field(WHERE)],
-        capabilities=Capabilities(has_requests=True, has_library=True, has_users=True),
+        capabilities=Capabilities(has_requests=True, has_library=True, has_users=True, has_settings=True),
     )
 
     def default_headers(self) -> dict[str, str]:
@@ -199,7 +200,8 @@ class SeerrConnector(BaseConnector):
         for r in rows:
             name = r.get("title") or f"{'Series' if r['type'] == 'tv' else 'Movie'} #{r['id']}"
             tl = ref(r["type"], r.get("title"), r.get("tmdb_id"), r.get("tvdb_id"), None, r.get("year"))
-            out.append(event(r["created_at"], "requested", name, f"by {r.get('requested_by') or 'someone'}", path="requests", timeline=tl))
+            extra = {"image": r.get("poster"), "media_status": r.get("media_status")}
+            out.append(event(r["created_at"], "requested", name, f"by {r.get('requested_by') or 'someone'}", path="requests", timeline=tl) | extra)
             if r["status"] in ("approved", "declined") and r.get("updated_at"):
-                out.append(event(r["updated_at"], r["status"], name, f"by {r.get('modified_by') or 'an admin'}", path="requests", timeline=tl))
+                out.append(event(r["updated_at"], r["status"], name, f"by {r.get('modified_by') or 'an admin'}", path="requests", timeline=tl) | extra)
         return out

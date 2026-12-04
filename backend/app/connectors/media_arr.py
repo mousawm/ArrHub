@@ -75,6 +75,8 @@ class MediaArrConnector(ArrSettingsMixin, ServarrConnector):
                 "messages": messages(r), "protocol": r.get("protocol"), "client": r.get("downloadClient"),
                 "download_id": r.get("downloadId"), "indexer": r.get("indexer"), "output_path": r.get("outputPath"),
                 "added": r.get("added"),
+                "timeline": self._history_ref(r) if hasattr(self, "_history_ref") else None,
+                "image": self.poster(((r.get("series") or r.get("movie") or {}).get("images"))),
             })
         return {"total": data.get("totalRecords", len(items)), "items": items}
 
@@ -307,8 +309,10 @@ class TimelineMixin:
             if not kind or kind == "ignored":
                 continue
             media_id = h.get(self.media_key)
-            out.append(event(h.get("date"), kind, self._history_label(h), _history_detail(kind, h),
-                             path=f"library?item={media_id}" if media_id else None, timeline=self._history_ref(h)))
+            ev = event(h.get("date"), kind, self._history_label(h), _history_detail(kind, h),
+                       path=f"library?item={media_id}" if media_id else None, timeline=self._history_ref(h))
+            ev["image"] = self.poster((h.get("series") or h.get("movie") or {}).get("images"))
+            out.append(ev)
         return out
 
     async def search(self: Any, q: str) -> list[dict]:
