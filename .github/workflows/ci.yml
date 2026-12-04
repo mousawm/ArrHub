@@ -22,7 +22,7 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt ruff
       - run: ruff check app tests --select F,E9
         working-directory: backend
-      - run: pytest -q
+      - run: python -m pytest -q
         working-directory: backend
 
   frontend:
