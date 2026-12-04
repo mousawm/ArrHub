@@ -15,7 +15,8 @@ RUN python -m venv /opt/venv && /opt/venv/bin/pip install -r /tmp/requirements.t
 
 # ---------- Stage 3: runtime ----------
 FROM python:3.13-slim
-ARG ARRHUB_VERSION=0.1.0
+# Release images get the version from the tag (CI); source builds report "dev".
+ARG ARRHUB_VERSION=dev
 LABEL org.opencontainers.image.title="ArrHub" \
       org.opencontainers.image.description="Self-hosted control center for the *arr media stack and Proxmox" \
       org.opencontainers.image.version="${ARRHUB_VERSION}"
@@ -28,7 +29,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PGID=1000 \
     ARRHUB_CONFIG_DIR=/config \
     ARRHUB_STATIC_DIR=/app/static \
-    ARRHUB_PORT=8765
+    ARRHUB_PORT=8765 \
+    ARRHUB_VERSION=${ARRHUB_VERSION}
 
 # python:slim already ships tzdata + ca-certificates; setpriv/usermod come from the base image.
 RUN groupadd -g 1000 arrhub && useradd -u 1000 -g arrhub -d /app -s /usr/sbin/nologin arrhub \

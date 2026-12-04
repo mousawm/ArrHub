@@ -31,7 +31,7 @@ SCRYPT = {"n": 2**15, "r": 8, "p": 1}
 MIN_PASSPHRASE = 12
 MAX_FILE = 5 * 1024 * 1024
 # kv keys never exported (runtime state, logs)
-SKIP_KV_PREFIX = ("notify:log",)
+SKIP_KV_PREFIX = ("notify:log", "update:status", "update:pending", "update:last")
 INTEGRATION_FIELDS = ("type", "name", "host", "port", "url_base", "use_https", "verify_tls", "accent_color", "enabled",
                       "sort_order", "poll_interval", "options", "proxmox_vmid")
 TARGET_FIELDS = ("name", "kind", "summary", "enabled", "min_severity", "categories", "on_resolved")

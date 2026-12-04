@@ -97,6 +97,7 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Notifications through Apprise** (Telegram, Discord, ntfy, email and 100+ more), built in or via your own Apprise API container, with test, filters and a delivery log.
 - **Encrypted export/import** of everything, with a preview of every change before restoring.
 - Sidebar section order, per-app accent colors, and app actions in the command palette (RSS Sync, Test all indexers, Restart LXC).
+- **Update notices** for ArrHub itself, and an optional one-click **Update now** (via Watchtower).
 
 > Project plan, decisions log and stage-by-stage scope: see [plan.md](plan.md).
 
@@ -159,10 +160,11 @@ cp .env.example .env
 sed -i "s|^ARRHUB_SECRET_KEY=.*|ARRHUB_SECRET_KEY=$(openssl rand -base64 48 | tr -d '\n')|" .env
 ```
 
-Build and start:
+Start ArrHub (downloads the published image):
 ```bash
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+Prefer to build from source instead? `docker compose up -d --build` (that copy reports version "dev" and can't tell which release it matches).
 
 Open `http://<arrhub-ip>:8765`. On first run you create the admin account, then land on Home with an **Add your first app** button.
 
@@ -175,6 +177,8 @@ Open `http://<arrhub-ip>:8765`. On first run you create the admin account, then 
 | `PUID` / `PGID` | `1000` | Owner of `./config` on the host; the app runs as this non-root user |
 | `ARRHUB_SECRET_KEY` | (required) | Encrypts stored API keys/tokens at rest. **Keep it safe; if it changes, stored credentials can't be decrypted and you have to re-enter them.** |
 | `ARRHUB_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS behind a reverse proxy |
+| `ARRHUB_TAG` | `latest` | Pin a release (e.g. `1.2.0`) instead of following the latest |
+| `WATCHTOWER_HTTP_API_TOKEN` | (empty) | Only for the optional **Update now** button (see [§6](#6-updating-arrhub)) |
 
 Persistent data lives in `./config` (`arrhub.db`, SQLite). The container has a health check on `/api/health`, so `docker ps` shows `healthy`.
 
@@ -295,16 +299,38 @@ pveum acl modify /vms --users arrhub@pve --roles ArrHubPower
 
 ## 6. Updating ArrHub
 
+ArrHub checks GitHub once a day for a newer release (*Settings → Updates*; you can turn this off). When one is out you see **Update: x.y.z** in the sidebar, the release notes in Settings → Updates, and an "ArrHub update available" alert that also goes to your notification targets. Your data in `./config` and your `.env` are kept across updates.
+
+**Update by hand** (always works):
 ```bash
-cd /opt/arrhub && git pull
-```
-```bash
-docker compose up -d --build
+cd /opt/arrhub && docker compose pull && docker compose up -d
 ```
 ```bash
 docker image prune -f
 ```
-Your data in `./config` and your `.env` are kept across updates.
+
+**Or turn on the Update now button (optional).** A small [Watchtower](https://github.com/nicholas-fedor/watchtower) container (the maintained fork; the original containrrr/watchtower was archived in 2025 and doesn't work with Docker 29) does the update when ArrHub asks it to.
+
+1. Add a token to `.env`:
+```bash
+echo "WATCHTOWER_HTTP_API_TOKEN=$(openssl rand -hex 32)" >> /opt/arrhub/.env
+```
+2. Start ArrHub together with the updater:
+```bash
+cd /opt/arrhub && docker compose --profile updater up -d
+```
+3. In *Settings → Updates*, press **Test connection**, then switch on **Allow updating from ArrHub** (off by default).
+
+From then on, **Update now** downloads the new image, restarts ArrHub (about a minute) and the page reconnects by itself. How it's contained:
+- Watchtower, not ArrHub, gets the Docker socket. It only touches containers labelled `com.centurylinklabs.watchtower.enable=true` (just ArrHub), only when asked (no schedule), and its API isn't published outside the compose network.
+- ArrHub only sends the shared token; the token stays in `.env` and is never stored in the database, shown, logged or exported.
+- Every update start, finish or failure is in the audit log.
+
+**Publishing releases (for the repository owner).** Pushing a tag such as `v1.2.0` runs the tests, builds `ghcr.io/mousawm/arrhub:{1.2.0,1.2,latest}` (amd64 + arm64) and only then creates the GitHub release that running ArrHubs look for:
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+After the first release, make the package public once: GitHub → your profile → *Packages* → **arrhub** → *Package settings* → *Change visibility* → Public (otherwise the LXC can't pull it without logging in).
 
 ## 7. Backup and restore
 
@@ -340,6 +366,7 @@ Import shows every change (apps added, changed or removed, settings, targets) be
 - Editing Sonarr/Radarr settings: every save shows a before/after table first; passwords and API keys inside download clients, indexers and connections are never sent to the browser (left blank = unchanged). Read-only integrations can be viewed but not changed.
 - Notifications: Apprise URLs and Apprise API keys are encrypted at rest and never shown again; the delivery log hides addresses. Messages leave your LAN only to the services you add (or to your own Apprise API container).
 - Settings export/import requires your account password, and the file is encrypted with your passphrase. The audit log records exports, imports and refused attempts.
+- Updates: ArrHub only reads GitHub's public release list. The optional Update now button is off by default and works through a separate Watchtower container (see [§6](#6-updating-arrhub)); ArrHub itself never gets Docker access.
 - The container runs as a **non-root** user (`PUID`/`PGID`).
 
 ## 9. Development
@@ -388,6 +415,7 @@ cd frontend && npm test && npm run build
 | 11 | Recyclarr / TRaSH sync (preview → confirm, history, schedule, templates, custom formats, alerts) | ✅ |
 | 11b | Built-in TRaSH engine (guides from GitHub, profile picker, daily sync); Recyclarr optional | ✅ |
 | 12 | App-settings editing, alert rules, Apprise notifications, encrypted settings export/import, sidebar order and accents, palette app actions | ✅ |
+| 12b | Versioned releases (CI + GHCR images), update notices, opt-in **Update now** via Watchtower | ✅ |
 
 ## License
 MIT. See [LICENSE](LICENSE).

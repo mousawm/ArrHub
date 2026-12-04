@@ -1,5 +1,6 @@
 import { NavLink } from "react-router-dom";
-import { Bell, ChevronsLeft, ChevronsRight, House, MonitorPlay, Settings, Sparkles } from "lucide-react";
+import { ArrowUpCircle, Bell, ChevronsLeft, ChevronsRight, House, MonitorPlay, Settings, Sparkles } from "lucide-react";
+import { useUpdateStatus } from "@/lib/updates";
 import type { NavSection } from "@/lib/nav";
 import { AppIcon } from "../AppIcon";
 import { StatusDot } from "../Status";
@@ -75,6 +76,7 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
       </nav>
 
       <div className="space-y-0.5 border-t border-border px-3 py-3">
+        <UpdateItem collapsed={collapsed} onNavigate={onNavigate} />
         <Item to="/settings" label="Settings" collapsed={collapsed} onNavigate={onNavigate}><Settings className="size-[18px] shrink-0" />{!collapsed && "Settings"}</Item>
         {!mobile && onToggle && (
           <button
@@ -87,5 +89,17 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
         )}
       </div>
     </div>
+  );
+}
+
+/** Shown only when a newer ArrHub release exists (icon + text, never color alone). */
+function UpdateItem({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  const q = useUpdateStatus();
+  if (!q.data?.update_available) return null;
+  const label = `ArrHub ${q.data.latest} available`;
+  return (
+    <Item to="/settings/updates" label={label} collapsed={collapsed} onNavigate={onNavigate}>
+      <ArrowUpCircle className="size-[18px] shrink-0 text-info" />{!collapsed && <span className="truncate">Update: {q.data.latest}</span>}
+    </Item>
   );
 }

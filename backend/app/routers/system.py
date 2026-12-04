@@ -8,7 +8,7 @@ from ..db import AuditLog, KeyValue, User, get_db
 from ..security import get_current_user
 
 router = APIRouter(prefix="/api", tags=["system"])
-VERSION = "0.1.0"
+from ..version import VERSION  # noqa: E402
 
 
 @router.get("/health")

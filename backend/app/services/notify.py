@@ -145,7 +145,8 @@ def wants(t: NotificationTarget, ev: dict) -> bool:
         return False
     if ev["event"] == "resolved" and not t.on_resolved:
         return False
-    if RANK.get(ev["severity"], 2) > RANK.get(t.min_severity, 1):
+    # ArrHub update notices are rare and informational: every target gets them unless its categories exclude them.
+    if ev["category"] != "update" and RANK.get(ev["severity"], 2) > RANK.get(t.min_severity, 1):
         return False
     return not t.categories or ev["category"] in t.categories
 

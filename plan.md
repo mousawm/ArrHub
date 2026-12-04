@@ -3,7 +3,7 @@
 This file is the single source of truth for **what ArrHub is, how it is built, what is done, what was decided, and what comes next**. Update it at the end of every stage.
 
 - Repository: `mousawm/ArrHub` · working branch: `claude/kind-cray-iyc2qh`
-- Current status: **Stages 1–12 complete** (see [§6](#6-stage-tracker)). All stages from the original brief are done; remaining work is the follow-ups in [§7](#7-open-items--follow-ups).
+- Current status: **Stages 1–12 and 12b (self-update) complete** (see [§6](#6-stage-tracker)). All stages from the original brief are done; remaining work is the follow-ups in [§7](#7-open-items--follow-ups).
 - Rule from the owner: **ask before any decision that changes the architecture or design direction.** Build in stages and confirm each works with `docker compose up` before moving on.
 
 ---
@@ -192,6 +192,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D36 | Sequencing: **Stage 11b = built-in TRaSH** (verified and pushed on its own), then Stage 12, which reuses its profile/custom-format code | ✅ **Approved by owner** |
 | D37 | Notifications: **Apprise built in** (Python library, Apprise URLs in Settings) **plus an optional external Apprise API** integration | ✅ **Approved by owner** |
 | D38 | Settings export/import: **everything** (integrations with credentials, Home layout, alert rules, notification targets, appearance, TRaSH selection), **passphrase-encrypted**; import shows what will change before applying | ✅ **Approved by owner** |
+| D40 | ArrHub self-update: **versioned releases** (tag → CI tests → GHCR image → GitHub release), daily **update check** against GitHub releases with an alert/notification, and an **opt-in Update now** button that asks a **Watchtower sidecar** (nickfedor fork, compose profile `updater`, label-enable, HTTP API only) to update ArrHub. ArrHub never gets the Docker socket | ✅ **Approved by owner** (after Stage 12) |
 | D39 | Sonarr/Radarr settings editing: **all areas**: Media Management + Naming, Root folders, Download clients + Indexers (forms from the app's field schema), Quality profiles + custom-format score table. Every save shows a before/after diff and is audited | ✅ **Approved by owner** |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4) · ✅ **Approved by owner** |
 
@@ -214,6 +215,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 11 | Recyclarr / TRaSH | ✅ |
 | 11b | Built-in TRaSH engine (Recyclarr optional) | ✅ |
 | 12 | App-settings editing + alert rules + Apprise + settings export/import | ✅ |
+| 12b | Releases, update notices, opt-in Update now (Watchtower) | ✅ |
 
 ### 6.1 Done in detail
 
@@ -345,6 +347,12 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Frontend: Sonarr/Radarr **Settings** tab (sections, before/after confirm on every save, type-to-confirm deletes); Settings → **Notifications** (rules table, targets with Send test, links address, delivery log) and **Backup**; Appearance: **sidebar section order** (pref `sidebar`) and **per-app accents**; command palette app actions: RSS Sync / Check finished downloads / Sync apps / Run health check per writable app, **Test all indexers** (Prowlarr), **Restart LXC: app** (opens the app's restart confirmation via `?restart=1`; only when power actions are enabled).
   - Verified: 147 backend tests, 64 frontend tests, E2E `e2e12` (stateful Sonarr/Radarr settings mocks; a real Apprise `json://` delivery to a local webhook, including a live "app unreachable" alert with link; export → change → import restoring a deleted app with its working key), regressions e2e11b, e2e11, e2e10, e2e9, e2e8.
 
+- **Stage 12b (self-update, D40):**
+  - `version.py` (version from the image's `ARRHUB_VERSION`, "dev" for source builds; semver compare incl. prereleases). `services/updates.py`: daily + on-demand check of `GET {github_api}/repos/mousawm/arrhub/releases/latest` (last known release kept on failure), alert rule `arrhub_update` (category `update`, sent to every target regardless of severity filter unless its categories exclude it), Watchtower test (unauthenticated call must be refused) and trigger (POST `/v1/update` with the shared bearer token; quick answers within 4 s = wrong token / unreachable / nothing newer; otherwise "started" while the call continues), pending/last outcome resolved at startup. Routes `/api/system/update` (status, `/check`, `/settings`, `/watchtower/test`, `/apply` — off by default, 403/409 guards), all audited; update state excluded from exports.
+  - Packaging: `docker-compose.yml` uses `ghcr.io/mousawm/arrhub:${ARRHUB_TAG:-latest}` (still buildable), label for Watchtower, `watchtower` service in profile `updater` (`--http-api-endpoints update --label-enable --cleanup`). `.github/workflows/ci.yml` (backend ruff + pytest, frontend test + build) and `release.yml` (tag `v*.*.*` → tests → multi-arch image → GitHub release).
+  - Frontend: Settings → **Updates** (version, check, notes, daily switch, Watchtower status/test/setup steps, allow switch with confirm, Update now with before/after confirm, waiting dialog that polls `/api/health` and reloads; a dropped connection counts as "restarting"), sidebar **Update: x.y.z** item.
+  - Verified with the **real** `nickfedor/watchtower` 1.24.3 and a local registry: release found → alert + Apprise message → "nothing newer yet" path → publish 1.2.0 → Update now → Watchtower replaced the container, ArrHub back on 1.2.0 in ~3 s, page reloaded, settings kept (`e2e13`). Found: the fork deprecates `--http-api-update` (now `--http-api-endpoints update`) and answers GET with 405. 150 backend / 64 frontend tests; e2e12 regression.
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -408,6 +416,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Manual Import: no interactive "reprocess" of a single file and no episode auto-suggest by filename when Sonarr can't parse it. Revisit if needed.
 - Docker Hub rate limits (429) hit the sandbox build intermittently. Stage 4 image was built with the prebuilt-frontend fallback; the lockfile is unchanged since Stage 3, whose full build succeeded.
 - Starlette TestClient deprecation warning (`httpx2`). Harmless; revisit when upgrading.
+- Self-update: no release has been published yet (first tag `v1.0.0` pending owner); GHCR package must be made public once. CI workflows not yet observed running on GitHub.
 - Accessibility pass (WCAG AA contrast audit, focus order in dialogs) before release.
 - Recyclarr: DTO field names come from the v9.0.0 OpenAPI document; re-verify against a live instance. Instances only appear after their first job (no instance-list endpoint).
 - Built-in TRaSH: Sonarr v5's per-profile quality sizes aren't handled (v4 global definitions only). Recyclarr's `reset_unmatched_scores` "except" lists and `min_format_score` overrides aren't exposed. Needs outbound HTTPS to api.github.com and raw.githubusercontent.com from the ArrHub LXC.

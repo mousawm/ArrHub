@@ -23,6 +23,7 @@ export const SETTINGS_SECTIONS = [
   { id: "appearance", label: "Appearance" },
   { id: "account", label: "Account & Security" },
   { id: "backup", label: "Backup" },
+  { id: "updates", label: "Updates" },
 ];
 
 function Row({ children, onSelect, value }: { children: ReactNode; onSelect: () => void; value: string }) {

@@ -35,11 +35,12 @@ RULE_DEFS: dict[str, dict] = {
     "requests_pending": {"label": "Requests awaiting approval", "category": "requests"},
     "trash_sync": {"label": "TRaSH sync failed or guides outdated", "category": "trash"},
     "dependency": {"label": "Search or downloads blocked by another app", "category": "dependency"},
+    "arrhub_update": {"label": "ArrHub update available", "category": "update"},
 }
 PREFIX_RULE = [("conn:", "app_offline"), ("health:", "app_health"), ("queue:", "import_stuck"), ("qbit-err:", "torrent_errored"),
                ("disk:", "disk_full"), ("pve-disk:", "disk_full"), ("pve-ram:", "host_ram"), ("pve-guest-ram:", "guest_ram"),
                ("indexer:", "indexer_failing"), ("subsprov:", "subtitle_providers"), ("subs:", "subtitles_missing"),
-               ("requests:", "requests_pending"), ("trash-", "trash_sync"), ("dep-", "dependency")]
+               ("requests:", "requests_pending"), ("trash-", "trash_sync"), ("dep-", "dependency"), ("update:", "arrhub_update")]
 # when each condition was first seen (for "must last N minutes"); in memory, so a restart starts over
 _since: dict[str, datetime] = {}
 
@@ -247,6 +248,8 @@ async def run_alerts() -> None:
         open_fps = {a.fingerprint for a in db.query(Alert.fingerprint).filter(Alert.resolved_at.is_(None)).all()}
     cands = evaluate([r for r in rows if r.id in ready], poller.cache, poller.summaries, rules)
     cands += trash_candidates()
+    from .updates import candidates as update_candidates
+    cands += update_candidates()
     events = sync(apply_rules(cands, rules, open_fps), keep_integrations=pending)
     if events:
         from .notify import dispatch

@@ -7,6 +7,7 @@ import { AppearanceSettings } from "./Appearance";
 import { HomeSettings } from "./HomeSettings";
 import { NotificationSettings } from "./Notifications";
 import { BackupSettings } from "./Backup";
+import { UpdatesSettings } from "./Updates";
 
 export function SettingsPage() {
   return (
@@ -32,6 +33,7 @@ export function SettingsPage() {
             <Route path="home" element={<HomeSettings />} />
             <Route path="notifications" element={<NotificationSettings />} />
             <Route path="backup" element={<BackupSettings />} />
+            <Route path="updates" element={<UpdatesSettings />} />
             <Route path="*" element={<Navigate to="/settings/integrations" replace />} />
           </Routes>
         </div>

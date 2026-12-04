@@ -1,6 +1,8 @@
 services:
   arrhub:
-    image: arrhub:latest
+    # Published releases (recommended): `docker compose pull && docker compose up -d`.
+    # Build from source instead (reports version "dev"): `docker compose up -d --build`.
+    image: ${ARRHUB_IMAGE:-ghcr.io/mousawm/arrhub}:${ARRHUB_TAG:-latest}
     build: .
     container_name: arrhub
     restart: unless-stopped
@@ -14,4 +16,24 @@ services:
       - "${ARRHUB_PORT:-8765}:8765"
     volumes:
       - ./config:/config
+    labels:
+      # Only containers with this label can be updated by the optional Watchtower below.
+      - com.centurylinklabs.watchtower.enable=true
     # Standard bridge network only. ArrHub reaches every app by its LAN IP:port.
+
+  # Optional "Update now" button (Settings → Updates). Off unless you start this profile:
+  #   docker compose --profile updater up -d
+  # Needs WATCHTOWER_HTTP_API_TOKEN in .env. Watchtower gets the Docker socket (ArrHub never does),
+  # only updates labelled containers, only when ArrHub asks (no schedule), and its API port is not
+  # published outside this compose network.
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: watchtower
+    profiles: ["updater"]
+    restart: unless-stopped
+    command: --http-api-endpoints update --label-enable --cleanup
+    environment:
+      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_HTTP_API_TOKEN:-}
+      - TZ=${TZ:-Asia/Amman}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

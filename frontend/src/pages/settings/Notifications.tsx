@@ -20,7 +20,7 @@ interface Target { id: number; name: string; kind: "apprise" | "apprise_api"; su
 interface LogRow { ts: string; target: string; title: string; event: string; ok: boolean; error?: string | null }
 type Severity = "info" | "warning" | "error";
 const SEV_LABEL: Record<Severity, string> = { error: "Errors only", warning: "Warnings and errors", info: "Everything" };
-const CAT_LABEL: Record<string, string> = { connection: "App offline", dependency: "Dependencies", download: "Downloads", health: "App health", indexer: "Indexers", proxmox: "Proxmox", requests: "Requests", storage: "Storage", subtitles: "Subtitles", trash: "TRaSH" };
+const CAT_LABEL: Record<string, string> = { connection: "App offline", dependency: "Dependencies", download: "Downloads", health: "App health", indexer: "Indexers", proxmox: "Proxmox", requests: "Requests", storage: "Storage", subtitles: "Subtitles", trash: "TRaSH", update: "ArrHub updates" };
 const catLabel = (c: string) => CAT_LABEL[c] ?? c.charAt(0).toUpperCase() + c.slice(1);
 
 export function NotificationSettings() {
