@@ -129,6 +129,11 @@ async def image(iid: int, path: str = Query(max_length=300), db: Session = Depen
         elif row.type == "jellyfin":
             resp = await connector.request("GET", path, expect_json=False, params={"maxHeight": 360, "quality": 85},
                                            headers={"Accept": "image/*"})
+        elif row.type in ("sonarr", "radarr"):
+            # /MediaCover/... only accepts a browser login (with Forms auth it redirects to /login);
+            # the API's own mediacover route serves the same files and accepts the API key.
+            api_path = f"{connector.api_prefix}/mediacover/{path.removeprefix('/MediaCover/')}"
+            resp = await connector.request("GET", api_path, expect_json=False, headers={"Accept": "image/*"})
         else:
             resp = await connector.request("GET", path, expect_json=False, headers={"Accept": "image/*"})
     except ConnectorError as e:

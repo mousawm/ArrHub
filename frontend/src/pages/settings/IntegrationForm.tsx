@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type DiffRow } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NO_PASSWORD_MANAGER, SecretInput } from "@/components/ui/secret-input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -176,18 +177,30 @@ export function IntegrationForm({ meta, existing, open, onOpenChange, takenNames
                 return (
                   <Field key={fld.key} id={`cred-${fld.key}`} label={fld.label} optional={!fld.required} error={err} hint={fld.help} where={fld.where_to_find}>
                     <div className="relative">
-                      <Input
-                        id={`cred-${fld.key}`}
-                        type={fld.secret && !showSecret[fld.key] ? "password" : "text"}
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder={stored ? "•••••••• saved. Leave blank to keep it" : fld.placeholder}
-                        value={f.credentials[fld.key] ?? ""}
-                        onChange={(e) => setCred(fld.key, e.target.value)}
-                        onBlur={() => setTouched((t) => ({ ...t, [`cred.${fld.key}`]: true }))}
-                        invalid={!!err}
-                        className={cn(fld.secret && "pe-10 font-mono")}
-                      />
+                      {fld.secret ? (
+                        <SecretInput
+                          id={`cred-${fld.key}`}
+                          revealed={!!showSecret[fld.key]}
+                          placeholder={stored ? "•••••••• saved. Leave blank to keep it" : fld.placeholder}
+                          value={f.credentials[fld.key] ?? ""}
+                          onChange={(e) => setCred(fld.key, e.target.value)}
+                          onBlur={() => setTouched((t) => ({ ...t, [`cred.${fld.key}`]: true }))}
+                          invalid={!!err}
+                          className="pe-10 font-mono"
+                        />
+                      ) : (
+                        <Input
+                          id={`cred-${fld.key}`}
+                          type="text"
+                          {...NO_PASSWORD_MANAGER}
+                          spellCheck={false}
+                          placeholder={fld.placeholder}
+                          value={f.credentials[fld.key] ?? ""}
+                          onChange={(e) => setCred(fld.key, e.target.value)}
+                          onBlur={() => setTouched((t) => ({ ...t, [`cred.${fld.key}`]: true }))}
+                          invalid={!!err}
+                        />
+                      )}
                       {fld.secret && (
                         <button type="button" onClick={() => setShowSecret((s) => ({ ...s, [fld.key]: !s[fld.key] }))} className="absolute inset-y-0 end-0 grid w-9 place-items-center text-faint hover:text-fg" aria-label={showSecret[fld.key] ? `Hide ${fld.label}` : `Show ${fld.label}`}>
                           {showSecret[fld.key] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
