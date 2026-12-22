@@ -88,6 +88,7 @@ def test_cleanup_removes_an_imported_seeded_torrent_with_its_files(authed):
     log = authed.get("/api/brain/log").json()["items"]
     assert log[0]["status"] == "done" and log[0]["automatic"] and log[0]["title"] == "Dune" and log[0]["timeline"]["tmdb"] == 438631
     assert d["totals"]["freed"] == 9 * 1024**3
+    assert w.why(authed) == {}  # removed, so it isn't listed as seeding any more
     from app.db import AuditLog
     with SessionLocal() as db:
         assert db.query(AuditLog).order_by(AuditLog.id.desc()).first().action == "brain.cleanup"
@@ -347,6 +348,16 @@ def test_settings_are_checked_and_nothing_is_automatic_by_default(authed):
 
 def test_brain_needs_a_login(client):
     assert client.get("/api/brain").status_code == 401 and client.post("/api/brain/run").status_code == 401
+    assert client.get("/api/brain/brief").status_code == 401
+
+
+def test_brief_counts_what_is_waiting(authed):
+    assert authed.get("/api/brain/brief").json()["available"] == 0  # no apps yet: nothing to show on Home
+    with SessionLocal() as db:
+        db.add_all([BrainAction(rule="search", fingerprint=f"w{i}", status=st, title="x", created=utcnow()) for i, st in enumerate(["suggested", "suggested", "done"])])
+        db.commit()
+    d = authed.get("/api/brain/brief").json()
+    assert d["enabled"] is True and d["waiting"] == 2 and d["actions"] == 1
 
 
 def test_log_pages(authed):

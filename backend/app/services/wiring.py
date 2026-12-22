@@ -186,7 +186,7 @@ async def _links(rows: list[Integration]) -> tuple[list[Link], list[dict]]:
             link = Link(f"{a.id}:hardlinks", "hardlinks", a, None, "ok" if on else "off", f"{a.name} imports with hardlinks",
                         "" if on else "Imports are copied, so everything that's still seeding takes up its space twice")
             if not on:
-                link.fix_label = "Turn on hardlinks"
+                link.fix_label = f"Turn on hardlinks in {a.name}"
                 link.fix = lambda a=a: _run(a, lambda c: c.settings_config_save("mediamanagement", {"copyUsingHardlinks": True}), 20)
             out.append(_guard(link, a, []))
 

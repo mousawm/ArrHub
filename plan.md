@@ -150,6 +150,10 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 - Fetch: `GET api.github.com/repos/{repo}/commits/{branch}` → tree → `docs` → `json?recursive=1` (one call, ~630 blobs); only changed blobs are downloaded from `raw.githubusercontent.com/{repo}/{sha}/docs/json/{path}` and checked against the git blob sha (`sha1("blob <len>\0" + data)`). 3 API calls per check, well under the 60/h anonymous limit.
 - Sonarr/Radarr: profile `items` are **lowest-first** in the API (reverse recursively); every CF appears in every profile's `formatItems`; CF `fields` is a list `[{name, value}]`; sizes `PUT /api/v3/qualitydefinition/update` (bulk; per-item PUT fallback), with "unlimited" sent as null above the version limit (Radarr ≥ 5.9.0.9049: max 2000/preferred 1999, else 400/399; Sonarr ≥ 4.0.8.2158: 1000/995, else 400/395); naming `PUT /api/v3/config/naming/{id}`.
 
+**Stage 13 endpoints (*unverified* live: from documentation and app source):**
+- TMDB v3: API key as `api_key` or read token as Bearer; `/trending/all/week`, `/movie|tv/popular`, `/discover/movie|tv?with_genres`, `/search/multi`, `/list/{id}`. Trakt: headers `trakt-api-version: 2`, `trakt-api-key: <client id>`; `/users/{u}/lists/{l}/items`, `/users/{u}/watchlist`, `/movies|shows/{chart}`.
+- *arr writes used: history by `downloadId`, `DELETE /queue/{id}?removeFromClient&blocklist`, `/command` searches, `POST /downloadclient`, media management `copyUsingHardlinks`; Prowlarr `POST /applications`.
+
 ---
 
 ## 5. Decisions log
@@ -194,6 +198,11 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | D38 | Settings export/import: **everything** (integrations with credentials, Home layout, alert rules, notification targets, appearance, TRaSH selection), **passphrase-encrypted**; import shows what will change before applying | ✅ **Approved by owner** |
 | D40 | ArrHub self-update: **versioned releases** (tag → CI tests → GHCR image → GitHub release), daily **update check** against GitHub releases with an alert/notification, and an **opt-in Update now** button that asks a **Watchtower sidecar** (nickfedor fork, compose profile `updater`, label-enable, HTTP API only) to update ArrHub. ArrHub never gets the Docker socket | ✅ **Approved by owner** (after Stage 12) |
 | D39 | Sonarr/Radarr settings editing: **all areas**: Media Management + Naming, Root folders, Download clients + Indexers (forms from the app's field schema), Quality profiles + custom-format score table. Every save shows a before/after diff and is audited | ✅ **Approved by owner** |
+| D41 | **Brain** (`services/brain`): seven cross-app rules, each Off / Ask me / Automatic. Defaults: every rule Ask me, player scan Off; cleanup at ratio 1 **or** 168 h, private trackers kept, tag `keep` protected. A torrent is removable only on import evidence from the owning app's history; re-checked right before acting; max 25 automatic actions per rule and run; read-only respected | Decided by Claude on the owner's "make all decisions"; owner may adjust |
+| D42 | **Discover**: TMDB (own key) first, Seerr as fallback; requests go to Seerr if present, else straight to Radarr/Sonarr with the most used profile/folder | Same |
+| D43 | **Lists** (Trakt public lists/watchlists/charts, TMDB lists/charts) live in ArrHub, not as *arr import lists, so they work with Seerr and never bring back a removed title. Trakt uses a Client ID only (no OAuth), so private lists aren't supported | Same |
+| D44 | **Connections**: network scan limited to private ranges ≤ /24 without credentials; keys learned from other apps stay server-side; links are only written after confirm | Same |
+| D45 | No household accounts or request approval in ArrHub: Seerr already does this | Same |
 | D13 | Manual Import pre-selects only fully matched files without *permanent* rejections. Import mode labels: Auto (client decides) / Move / Copy-hardlink. Confirmation shows file → target · quality (no type-to-confirm, since importing isn't destructive) | Done (Stage 4) · ✅ **Approved by owner** |
 
 ---
@@ -216,6 +225,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 | 11b | Built-in TRaSH engine (Recyclarr optional) | ✅ |
 | 12 | App-settings editing + alert rules + Apprise + settings export/import | ✅ |
 | 12b | Releases, update notices, opt-in Update now (Watchtower) | ✅ |
+| 13 | Discover, Lists, Brain, Connections (D41–D45) | ✅ |
 
 ### 6.1 Done in detail
 
@@ -354,6 +364,11 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
   - Frontend: Settings → **Updates** (version, check, notes, daily switch, Watchtower status/test/setup steps, allow switch with confirm, Update now with before/after confirm, waiting dialog that polls `/api/health` and reloads; a dropped connection counts as "restarting"), sidebar **Update: x.y.z** item.
   - Verified with the **real** `nickfedor/watchtower` 1.24.3 and a local registry: release found → alert + Apprise message → "nothing newer yet" path → publish 1.2.0 → Update now → Watchtower replaced the container, ArrHub back on 1.2.0 in ~3 s, page reloaded, settings kept (`e2e13`). Found: the fork deprecates `--http-api-update` (now `--http-api-endpoints update`) and answers GET with 405. 150 backend / 64 frontend tests; e2e12 regression.
 
+- **Stage 13 (Discover, Lists, Brain, Connections, D41–D45):**
+  - Backend: `connectors/arr_automation.py` (writes the Brain and Connections need), `services/kv.py`, `sources.py` (TMDB/Trakt clients, encrypted keys, cache), `catalog.py` (charts, search, library status, requests), `lists.py`, `wiring.py` (links, fixes, learned keys, scan), `services/brain/{rules,engine,log}.py` (new tables `brain_actions`, `brain_memory`). Routers `/api/discover`, `/api/lists`, `/api/brain`, `/api/connect`. New rule: subclass `Rule`, declare `needs` and `params`, implement `propose()` + the action; the UI is generated from it.
+  - Frontend: `pages/discover/*`, `pages/brain/*`, `ConnectionsPage`, Home Brain strip, sidebar entries with waiting badge, palette "Find … to request". Shared `ui/chip.tsx` and `ui/select.tsx`; older pages still carry their own copies.
+  - Verified in a browser against stateful stand-ins (Radarr, Sonarr, qBittorrent, Prowlarr, Bazarr, TMDB, Trakt): scan → add → fix links → request → list sync → Brain on automatic, in dark, light, mobile and right-to-left. **Not yet run against real apps, TMDB or Trakt.**
+
 ### 6.2 Remaining stages: scope checklist (from the original brief)
 
 **Stage 4: Manual Import (Sonarr/Radarr)**: ✅ done (kept for reference)
@@ -411,6 +426,7 @@ Design quality target: Linear / Vercel / Grafana. It should not look like a gene
 ---
 
 ## 7. Open items / follow-ups
+- Stage 13: re-verify against live TMDB, Trakt and real *arr apps (hosts not reachable from the sandbox). SABnzbd isn't covered by the cleanup and storage rules (usenet has no seeding).
 - D1–D4 and D13–D25 approved by the owner (D13, D14, D16, D17, D19, D20, D21 confirmed after Stage 8: keep current behavior).
 - Add **Alembic migrations** before the first schema change to an existing table.
 - Queue "time left" shows `0m` for completed items. Consider "–".

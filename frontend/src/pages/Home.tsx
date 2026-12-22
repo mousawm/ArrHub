@@ -4,7 +4,8 @@ import { toast } from "sonner";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowRight, Check, LayoutGrid, Plus, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, Brain, Check, LayoutGrid, Plus, Radar, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { useBrainBrief } from "@/lib/brain";
 import { useConnectorMap, useLiveIntegrations } from "@/lib/queries";
 import { DEFAULT_HOME_SETTINGS, EMPTY_LAYOUT, resolveLayout, useAlerts, useHome, usePref, useRefreshAll, utc,
   type HomeLayout, type HomeSettings, type LayoutItem, type WidgetSize } from "@/lib/home";
@@ -17,7 +18,7 @@ import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn, formatBytes, timeAgo } from "@/lib/utils";
 
 const SPAN: Record<WidgetSize, string> = { s: "col-span-1", m: "col-span-1 md:col-span-2", l: "col-span-1 md:col-span-2 xl:col-span-4" };
 
@@ -63,7 +64,7 @@ export function HomePage() {
       <div className="space-y-6">
         <Title />
         <EmptyState icon={LayoutGrid} title="Your control center is empty, for now"
-          action={<Button variant="primary" asChild><Link to="/settings/integrations?add=1"><Plus /> Add your first app</Link></Button>}>
+          action={<div className="flex flex-wrap justify-center gap-2"><Button variant="primary" asChild><Link to="/connections"><Radar /> Find my apps</Link></Button><Button asChild><Link to="/settings/integrations?add=1"><Plus /> Add your first app</Link></Button></div>}>
           Add Sonarr, Radarr, your download client, Plex or Jellyfin, and Proxmox. Each app you add shows up here and in the sidebar with live status.
         </EmptyState>
       </div>
@@ -92,6 +93,8 @@ export function HomePage() {
       </div>
 
       <SummaryStrip strip={home.data?.strip} hidden={settings.value.strip_hidden} loading={home.isLoading} />
+
+      {!editing && <BrainStrip />}
 
       {editing && (
         <p className="rounded-xl border border-dashed border-border-strong px-4 py-2.5 text-sm text-muted">
@@ -131,6 +134,23 @@ function SortableWidget({ item, app, editing, metaIcon, data, onSize, onToggleHi
       <WidgetFrame app={app} meta={metaIcon} data={data} item={item} editing={editing} onSize={onSize} onToggleHidden={onToggleHidden}
         drag={editing ? { attributes, listeners } : undefined} />
     </div>
+  );
+}
+
+/** One line about the Brain: what waits for you, and what it did for you lately. */
+function BrainStrip() {
+  const b = useBrainBrief().data;
+  if (!b || !b.enabled || !b.available) return null;
+  const did = [b.actions ? `${b.actions} thing${b.actions === 1 ? "" : "s"} done` : null, b.freed ? `${formatBytes(b.freed)} of finished downloads removed` : null].filter(Boolean).join(", ");
+  return (
+    <Link to="/brain" className="flex items-center gap-3 rounded-2xl border border-border bg-card px-5 py-3.5 shadow-[var(--shadow-card)] transition-colors hover:border-border-strong">
+      <Brain aria-hidden className="size-5 shrink-0 text-muted" />
+      <span className="min-w-0 flex-1 text-sm">
+        <span className="font-medium">{b.waiting ? `The Brain has ${b.waiting} suggestion${b.waiting === 1 ? "" : "s"} for you` : b.auto ? "The Brain is keeping things tidy" : "The Brain is watching your apps"}</span>
+        <span className="block text-xs text-muted">{did ? `${did} in the last ${b.days} days` : `${b.auto} automatic, ${b.ask} ask first`}</span>
+      </span>
+      <ArrowRight className="size-4 shrink-0 text-faint rtl:rotate-180" />
+    </Link>
   );
 }
 

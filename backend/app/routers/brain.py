@@ -1,6 +1,7 @@
 """The Brain: rules, suggestions, the decision log and the seeding board (D41)."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -33,6 +34,11 @@ def overview(db: Session = Depends(get_db)):
     return {**brain.overview(rows), "suggestions": [_action(a, apps) for a in sug]}
 
 
+@router.get("/brief")
+def brief(db: Session = Depends(get_db)):
+    return brain.brief(enabled_rows(db))
+
+
 @router.get("/log")
 def log(rule: str | None = Query(None, max_length=32), status: Literal["done", "failed", "dismissed"] | None = None, before: int | None = Query(None, ge=1),
         limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db)):
@@ -47,10 +53,14 @@ def log(rule: str | None = Query(None, max_length=32), status: Literal["done", "
 
 
 @router.get("/seeding")
-def seeding():
-    """Every finished torrent and why it's still there, as of the last run."""
+def seeding(db: Session = Depends(get_db)):
+    """Every finished torrent and why it's still there, as of the last run, minus the ones removed since."""
     st = brain.state()
-    return {"at": ((st.get("rules") or {}).get("cleanup") or {}).get("at"), "items": st.get("seeding") or []}
+    at, items = ((st.get("rules") or {}).get("cleanup") or {}).get("at"), st.get("seeding") or []
+    gone = set()
+    if at and items:
+        gone = {f for (f,) in db.query(BrainAction.fingerprint).filter(BrainAction.rule == "cleanup", BrainAction.status == "done", BrainAction.created >= datetime.fromisoformat(at))}
+    return {"at": at, "items": [t for t in items if f"cleanup:{t['client_id']}:{t['id']}" not in gone]}
 
 
 class SettingsIn(BaseModel):

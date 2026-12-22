@@ -74,11 +74,19 @@ function payload(type: string, f: FormState) {
   };
 }
 
-export function IntegrationForm({ meta, existing, open, onOpenChange, takenNames }: {
-  meta: ConnectorMeta; existing?: Integration; open: boolean; onOpenChange: (o: boolean) => void; takenNames: string[];
+/** Values already known for a new app (Connections found it), e.g. its address. `username` fills that credential. */
+export type Prefill = Partial<Pick<FormState, "host" | "port" | "use_https" | "url_base">> & { username?: string };
+
+export function IntegrationForm({ meta, existing, open, onOpenChange, takenNames, prefill }: {
+  meta: ConnectorMeta; existing?: Integration; open: boolean; onOpenChange: (o: boolean) => void; takenNames: string[]; prefill?: Prefill;
 }) {
   const otherNames = takenNames.filter((n) => n !== existing?.name);
-  const start = useMemo(() => initial(meta, existing, otherNames), [meta, existing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = useMemo(() => {
+    const f = initial(meta, existing, otherNames);
+    if (existing || !prefill) return f;
+    const { username, ...rest } = prefill;
+    return { ...f, ...rest, credentials: username && "username" in f.credentials ? { ...f.credentials, username } : f.credentials };
+  }, [meta, existing]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<FormState>(start);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [showSecret, setShowSecret] = useState<Record<string, boolean>>({});

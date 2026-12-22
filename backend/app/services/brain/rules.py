@@ -10,7 +10,7 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from ...connectors.base import ConnectorError
@@ -207,7 +207,7 @@ class Cleanup(Rule):
         ratio, need_r, need_h = t.get("ratio") or 0, float(cfg["ratio"]), float(cfg["hours"])
         h = (t["seeding_time"] / 3600) if t.get("seeding_time") is not None else hours_since(t.get("completed"), now) or 0
         checks = [c for c in ((need_r, ratio >= need_r, min(1, ratio / need_r) if need_r else 1), (need_h, h >= need_h, min(1, h / need_h) if need_h else 1)) if c[0]]
-        words = f"ratio {ratio:g}" + (f" of {need_r:g}" if need_r else "") + f", seeded {duration(h)}" + (f" of {duration(need_h)}" if need_h else "")
+        words = f"ratio {ratio:g}" + (f" (goal {need_r:g})" if need_r else "") + f", seeded {duration(h)}" + (f" (goal {duration(need_h)})" if need_h else "")
         if not checks:
             return True, words, 100
         ok = all(c[1] for c in checks) if cfg["match"] == "both" else any(c[1] for c in checks)

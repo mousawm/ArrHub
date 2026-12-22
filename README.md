@@ -4,7 +4,9 @@ A self-hosted control center for a homelab media stack (Sonarr, Radarr, Prowlarr
 
 ArrHub runs as one Docker container inside **its own Proxmox LXC** and talks to every app **over the LAN by IP:port**, through each app's HTTP API. It doesn't need shared Docker networks, container hostnames, or access to another app's files.
 
-All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it under **Settings → Integrations**.
+All configuration happens in the web UI (**Settings**). There are no config files to edit. An app appears in the sidebar and on Home only after you add it, under **Settings → Integrations** or with **Connections → Find my apps**.
+
+On top of managing each app, ArrHub ties them together: **[Discover](#discover-find-it-request-it)** to find and request, the **[Brain](#brain-your-apps-working-as-one)** to handle the chores between apps, and **[Connections](#connections-set-up-in-minutes)** to find and link them.
 
 > **Build status: all 12 stages complete.** ArrHub includes the app shell, authentication, Settings → Integrations, the dynamic sidebar, a live **Home** dashboard (summary strip, per-app widgets, customizable layout), a basic **Notifications Center**, full **Sonarr/Radarr tabs** (status, queue, library, logs, actions), **Manual Import**, the **qBittorrent / SABnzbd** download client tabs, **Prowlarr** (indexers, stats, linked apps), **Seerr** (requests, users) and **Jellyfin / Plex** (Now Playing, libraries, tasks) with a combined **Now Playing** page, the cross-app **Media Timeline** with global search and a Home activity feed, **Proxmox** (node and guest monitoring, charts, opt-in power actions), and **Bazarr / Lingarr** (wanted subtitles, history, providers, translation jobs, on-demand translation, live logs), **TRaSH Guides sync** (built in, or through Recyclarr), **Sonarr/Radarr settings editing**, configurable **alert rules** with **Apprise** delivery, and an **encrypted settings export/import**. See the [Roadmap](#roadmap).
 
@@ -13,6 +15,35 @@ All configuration happens in the web UI (**Settings**). There are no config file
 - **Widgets:** one per enabled app, with key stats, a status dot, version, response time, and the mapped LXC's CPU/RAM when you set a Proxmox ID on the integration. Click **Customize** to drag, resize (S/M/L) or hide widgets. The layout is saved to your account, and **Reset layout** lives in Settings → Home.
 - **Data source:** everything comes from ArrHub's background poller cache, so opening Home never calls your apps directly. Heavy lists (full movie/series libraries, Plex section counts) are re-read at most every 5–10 minutes.
 - **Notifications Center:** collects connection failures, *arr health warnings, blocked or failed imports, failing indexers, missing subtitles, pending requests, disks over 85% and RAM over 90% (node and LXC). It also flags dependencies, e.g. "Radarr can't search: Prowlarr offline". You can acknowledge, snooze (1 h to 1 week) or filter alerts. Resolved alerts stay in History for 14 days. Rules, thresholds and Apprise delivery are configured in *Settings → Notifications*.
+
+---
+
+### Discover: find it, request it
+- **Browse** what's trending, popular and coming to cinemas, filter by genre, or search any movie or show. Every title shows whether you already have it, have part of it, or it's downloading.
+- **Request with one click.** Requests go to Seerr if you have it, otherwise straight to Radarr and Sonarr, with the quality profile and folder you use most (change this in *Discover → Settings*). For shows you can pick seasons. `Ctrl K`, a title, and **Find "…" to request** works from any page.
+- **Lists:** paste a public Trakt list, watchlist or chart, or a TMDB list, and new titles are requested automatically, a few at a time. A preview shows exactly what will be requested before you add the list. Filter by rating and year. Each title is handled once: if you delete it later, the list doesn't bring it back.
+- **Keys:** charts need a free [TMDB API key](https://www.themoviedb.org/settings/api), or Seerr. Trakt lists need a free Trakt Client ID. Without either, searching still works through your own apps. Keys are encrypted and never sent to the browser.
+
+### Brain: your apps, working as one
+The Brain checks every 5 minutes and handles the chores between apps. Each rule is **Off**, **Ask me** (shows what it would do and waits for you) or **Automatic**. Out of the box nothing happens without your OK.
+
+| Rule | What it does | Default limits (all adjustable) |
+|---|---|---|
+| Remove finished torrents | Deletes a torrent and its files once Sonarr/Radarr has imported it and it has seeded enough | Ratio 1 **or** 7 days; private trackers kept |
+| Replace stuck downloads | Gives up on torrents that make no progress, blocklists the release and searches for another | 12 h, or 2 h without metadata |
+| Clear dead imports | Replaces fakes and empty downloads, lets go of ones you already have in better quality | After 3 h |
+| Keep looking for missing titles | Searches a few titles at a time so indexers aren't flooded | 5 per app every 6 h |
+| Find subtitles, then translate | Asks Bazarr first; what still can't be found is translated by Lingarr | Translate after 24 h |
+| Pause downloads when the disk is nearly full | Pauses torrents and resumes the same ones when there's room | Below 25 GB free |
+| Show new imports in your player | Asks Plex/Jellyfin to scan after an import | Off |
+
+- **Safety:** a torrent is only removed if an app's own history says it was imported. Files another torrent still uses are kept, and your library files are never touched. Everything is checked again right before it happens. Read-only apps are never changed, and a rule does at most 25 things per check.
+- **Never touch:** protect torrents by qBittorrent tag (`keep` by default), category or tracker.
+- **Seeding** shows every finished torrent and exactly why it can go or has to stay. **Log** shows everything the Brain did, and why.
+
+### Connections: set up in minutes
+- **Find my apps** scans your own network for known apps and fills in the form for you. It only opens their start pages and never sends a password. When an app you already added knows another app's API key (Bazarr knows Sonarr's and Radarr's), ArrHub can use it, so there's nothing to copy.
+- **How they work together** checks the links between apps: indexers (Prowlarr), download clients, subtitles (Bazarr), requests (Seerr) and hardlinks. **Fix** sets up what's missing after you confirm.
 
 ---
 
@@ -219,7 +250,7 @@ Firewall notes:
 - If the **Proxmox firewall** is enabled on an app's LXC, allow inbound TCP on that app's port from ArrHub's IP (*CT → Firewall → Add*).
 - Check any firewall inside the app's LXC (`ufw`, `nftables`).
 - qBittorrent: if you enabled *Bypass authentication for clients in whitelisted IP subnets*, include ArrHub's IP, or enter the Web UI username and password in ArrHub.
-- Outbound: the built-in TRaSH engine needs HTTPS (443) from ArrHub to `api.github.com` and `raw.githubusercontent.com`. Nothing else in ArrHub calls the internet.
+- Outbound: the built-in TRaSH engine needs HTTPS (443) from ArrHub to `api.github.com` and `raw.githubusercontent.com`, and update checks need `api.github.com`. Discover and lists need `api.themoviedb.org` (with a TMDB key), `api.trakt.tv` (with a Trakt key) and, for posters, `image.tmdb.org` and `artworks.thetvdb.com`. Without a key, the first two are never contacted.
 - Proxmox API: port **8006** on the host, HTTPS with a self-signed certificate by default. Leave **Verify TLS** off unless you installed a trusted certificate.
 
 When a test fails, ArrHub tells you which of these went wrong: **unreachable**, **timed out**, **TLS error**, **invalid credentials**, **API not found** (usually a wrong URL base), or **unexpected response** (wrong app or port).
@@ -388,6 +419,8 @@ Import shows every change (apps added, changed or removed, settings, targets) be
 - Notifications: Apprise URLs and Apprise API keys are encrypted at rest and never shown again; the delivery log hides addresses. Messages leave your LAN only to the services you add (or to your own Apprise API container).
 - Settings export/import requires your account password, and the file is encrypted with your passphrase. The audit log records exports, imports and refused attempts.
 - Updates: ArrHub only reads GitHub's public release list. The optional Update now button is off by default and works through a separate Watchtower container (see [§6](#6-updating-arrhub)); ArrHub itself never gets Docker access.
+- Brain: nothing is automatic until you choose it. Changing a rule that deletes to Automatic asks for confirmation, read-only apps are never written to, and every action is in the Brain's log and the audit log.
+- Find my apps only scans private addresses (at most 256 per range), sends no credentials, and API keys learned from your other apps stay on the server.
 - The container runs as a **non-root** user (`PUID`/`PGID`).
 
 ## 9. Development
@@ -437,6 +470,7 @@ cd frontend && npm test && npm run build
 | 11b | Built-in TRaSH engine (guides from GitHub, profile picker, daily sync); Recyclarr optional | ✅ |
 | 12 | App-settings editing, alert rules, Apprise notifications, encrypted settings export/import, sidebar order and accents, palette app actions | ✅ |
 | 12b | Versioned releases (CI + GHCR images), update notices, opt-in **Update now** via Watchtower | ✅ |
+| 13 | Discover and requests, synced Trakt/TMDB lists, the Brain, Connections | ✅ |
 
 ## License
 MIT. See [LICENSE](LICENSE).

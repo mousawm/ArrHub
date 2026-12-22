@@ -2,10 +2,10 @@ import { buildNav } from "@/lib/nav";
 import { catalog, integration } from "./fixtures";
 
 describe("buildNav", () => {
-  it("shows only Tools (Notifications) when nothing is configured", () => {
+  it("shows only Tools when nothing is configured", () => {
     const nav = buildNav(catalog, []);
     expect(nav.map((s) => s.id)).toEqual(["tools"]);
-    expect(nav[0].tools!.map((t) => t.id)).toEqual(["notifications"]);
+    expect(nav[0].tools!.map((t) => t.id)).toEqual(["connections", "notifications"]);
   });
 
   it("creates sections only for configured apps, in catalog order", () => {
