@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     tz: str = os.environ.get("TZ", "Asia/Amman")
     # Seerr only knows TMDB poster paths; ArrHub fetches them server-side (browsers never contact TMDB).
     tmdb_image_base: str = "https://image.tmdb.org"
+    # Discover and lists (D42): only contacted once the owner adds a TMDB or Trakt key.
+    tmdb_api: str = "https://api.themoviedb.org/3"
+    trakt_api: str = "https://api.trakt.tv"
+    tvdb_image_base: str = "https://artworks.thetvdb.com"
     # Built-in TRaSH engine (D32): the only non-LAN traffic besides TMDB posters. Only the guide's
     # JSON files are fetched (GitHub tree listing + raw files); a mirror can be configured here.
     trash_repo: str = "TRaSH-Guides/Guides"

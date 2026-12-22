@@ -1,6 +1,6 @@
 import { Command } from "cmdk";
 import { useNavigate } from "react-router-dom";
-import { ExternalLink, FlaskConical, GitCommitHorizontal, House, ImageOff, LoaderCircle, LogOut, Moon, Play, Plus, RefreshCw, RotateCw, Route, Settings, Sun, TriangleAlert } from "lucide-react";
+import { Brain, Compass, ExternalLink, FlaskConical, GitCommitHorizontal, House, ImageOff, LoaderCircle, LogOut, Moon, Play, Plus, RefreshCw, RotateCw, Route, Settings, Sun, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -62,7 +62,7 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
         <Command label="Command palette" className="flex flex-col">
           <Command.Input autoFocus value={input} onValueChange={setInput} placeholder="Search media, or jump to an app, setting or action…" className="h-12 w-full border-b border-border bg-transparent px-4 text-[15px] outline-none placeholder:text-faint" />
           <Command.List className="max-h-[50vh] overflow-y-auto p-1 scrollbar-thin">
-            {!(input.trim().length >= 2 && search.data?.groups.length) && <Command.Empty className="px-4 py-8 text-center text-sm text-muted">{searching ? "Searching your apps…" : "No results."}</Command.Empty>}
+            {!(input.trim().length >= 2 && search.data?.groups.length) && <Command.Empty className="px-4 py-8 text-center text-sm text-muted">{searching ? "Searching your apps…" : input.trim().length >= 2 ? "Nothing in your apps." : "No results."}</Command.Empty>}
             {input.trim().length >= 2 && term.trim().length >= 2 && search.data?.groups.map((g) => (
               <Command.Group key={g.app.id} heading={`${g.app.name} · media`} className={groupCls} forceMount>
                 {g.items.map((i, n) => (
@@ -75,8 +75,18 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
                 ))}
               </Command.Group>
             ))}
+            {input.trim().length >= 2 && (
+              <Command.Group heading="Discover" className={groupCls} forceMount>
+                <Command.Item forceMount value={`discover ${input}`} onSelect={() => run(() => navigate(`/discover?q=${encodeURIComponent(input.trim())}`))}
+                  className="flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-fg data-[selected=true]:bg-fg/[0.07] [&>svg]:size-4 [&>svg]:text-muted">
+                  <Compass /> <span className="truncate">Find “{input.trim()}” to request</span>
+                </Command.Item>
+              </Command.Group>
+            )}
             <Command.Group heading="Navigate" className={groupCls}>
               <Row value="Go to Home" onSelect={() => run(() => navigate("/"))}><House /> Go to Home</Row>
+              <Row value="Go to Discover search request movies shows trending lists" onSelect={() => run(() => navigate("/discover"))}><Compass /> Go to Discover</Row>
+              <Row value="Go to Brain automation cleanup rules suggestions" onSelect={() => run(() => navigate("/brain"))}><Brain /> Go to Brain</Row>
               <Row value="Go to Media journey request download watch" onSelect={() => run(() => navigate("/journey"))}><Route /> Go to Media journey</Row>
               {apps.map((a) => (
                 <Row key={a.id} value={`Go to ${a.name} ${a.type}`} onSelect={() => run(() => navigate(a.href))}>

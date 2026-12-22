@@ -168,3 +168,43 @@ class NotificationTarget(Base):
     categories: Mapped[list] = mapped_column(JSON, default=list)  # empty = all
     on_resolved: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BrainAction(Base):
+    """Something the Brain did, wants to do, or was told not to do (D41). One open row per fingerprint."""
+    __tablename__ = "brain_actions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    rule: Mapped[str] = mapped_column(String(32), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(255), index=True)
+    status: Mapped[str] = mapped_column(String(16), index=True)  # suggested | done | failed | dismissed
+    title: Mapped[str] = mapped_column(String(255))
+    action: Mapped[str] = mapped_column(String(255), default="")  # what is done, in words
+    reason: Mapped[str] = mapped_column(Text, default="")         # why
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False)
+    integration_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)        # size, details[], image, media ref
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
+class BrainMemory(Base):
+    """What the Brain has to remember between runs: how long something has been stuck, when it last searched, …"""
+    __tablename__ = "brain_memory"
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    first: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ListItem(Base):
+    """A title a synced list has already dealt with, so removing it from Radarr/Sonarr later never re-adds it (D43)."""
+    __tablename__ = "list_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    list_id: Mapped[str] = mapped_column(String(16), index=True)
+    key: Mapped[str] = mapped_column(String(64), index=True)  # movie:<tmdb> | series:<tmdb>
+    title: Mapped[str] = mapped_column(String(255), default="")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    state: Mapped[str] = mapped_column(String(16))  # requested | exists | failed
+    detail: Mapped[str] = mapped_column(Text, default="")
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

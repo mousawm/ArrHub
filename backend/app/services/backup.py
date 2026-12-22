@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from sqlalchemy.orm import Session
 
 from ..crypto import decrypt_json, encrypt_json
-from ..db import Integration, KeyValue, NotificationTarget
+from ..db import Integration, KeyValue, ListItem, NotificationTarget
 
 FORMAT = "arrhub-export"
 VERSION = 1
@@ -31,13 +31,18 @@ SCRYPT = {"n": 2**15, "r": 8, "p": 1}
 MIN_PASSPHRASE = 12
 MAX_FILE = 5 * 1024 * 1024
 # kv keys never exported (runtime state, logs)
-SKIP_KV_PREFIX = ("notify:log", "update:status", "update:pending", "update:last")
+SKIP_KV_PREFIX = ("notify:log", "update:status", "update:pending", "update:last", "brain:state", "lists:state")
+# not plain settings: secrets are decrypted for the (encrypted) export, and the lists' memory lives in its own table
+CATALOG_KEYS, LIST_MEMORY = "catalog:keys", "lists:handled"
+LIST_FIELDS = ("list_id", "key", "title", "year", "state")
 INTEGRATION_FIELDS = ("type", "name", "host", "port", "url_base", "use_https", "verify_tls", "accent_color", "enabled",
                       "sort_order", "poll_interval", "options", "proxmox_vmid")
 TARGET_FIELDS = ("name", "kind", "summary", "enabled", "min_severity", "categories", "on_resolved")
 KV_LABELS = {
     "trash:engine": "TRaSH engine", "trash:schedule": "TRaSH daily sync", "alerts:rules": "Alert rules",
     "notify:settings": "Notification settings", "system:arrhub_guest": "ArrHub's own container",
+    "discover:settings": "Request settings", CATALOG_KEYS: "TMDB and Trakt keys", "lists:items": "Synced lists", LIST_MEMORY: "Titles synced lists already handled",
+    "brain:settings": "Brain rules",
 }
 
 
@@ -67,7 +72,10 @@ def collect(db: Session, user_id: int) -> dict[str, Any]:
             if len(parts) == 3 and parts[1] == str(user_id):
                 prefs[parts[2]] = row.value
             continue
-        kv[row.key] = row.value
+        kv[row.key] = decrypt_json(row.value.get("enc") or "") if row.key == CATALOG_KEYS else row.value
+    handled = [{k: getattr(x, k) for k in LIST_FIELDS} for x in db.query(ListItem).order_by(ListItem.id).all()]
+    if handled:
+        kv[LIST_MEMORY] = handled
     targets = [{**{k: getattr(t, k) for k in TARGET_FIELDS}, "secret": decrypt_json(t.secret)}
                for t in db.query(NotificationTarget).order_by(NotificationTarget.id).all()]
     return {"integrations": integrations, "settings": kv, "preferences": prefs, "notification_targets": targets}
@@ -202,7 +210,13 @@ def apply(db: Session, user_id: int, payload: dict) -> list[int]:
             continue
         db.delete(row)
     db.flush()
+    db.query(ListItem).delete()
     for k, v in payload["settings"].items():
+        if k == LIST_MEMORY:
+            db.add_all([ListItem(**{f: x.get(f) for f in LIST_FIELDS}) for x in v])
+            continue
+        if k == CATALOG_KEYS:
+            v = {"enc": encrypt_json(v)}
         if not k.startswith("user:") and not k.startswith(SKIP_KV_PREFIX):
             db.add(KeyValue(key=k, value=v))
     for k, v in payload["preferences"].items():

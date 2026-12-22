@@ -1,5 +1,6 @@
 import { NavLink } from "react-router-dom";
-import { ArrowUpCircle, Bell, ChevronsLeft, ChevronsRight, House, MonitorPlay, Route, Settings, Sparkles } from "lucide-react";
+import { ArrowUpCircle, Bell, Brain, Cable, ChevronsLeft, ChevronsRight, Compass, House, MonitorPlay, Route, Settings, Sparkles } from "lucide-react";
+import { useBrainBrief } from "@/lib/brain";
 import { useUpdateStatus } from "@/lib/updates";
 import type { NavSection } from "@/lib/nav";
 import { AppIcon } from "../AppIcon";
@@ -43,7 +44,9 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
       <nav aria-label="Main" className="flex-1 space-y-5 overflow-y-auto px-3 py-2 scrollbar-thin">
         <div className="space-y-0.5">
           <Item to="/" end label="Home" collapsed={collapsed} onNavigate={onNavigate}><House className="size-[18px] shrink-0" />{!collapsed && "Home"}</Item>
+          <Item to="/discover" label="Discover" collapsed={collapsed} onNavigate={onNavigate}><Compass className="size-[18px] shrink-0" />{!collapsed && "Discover"}</Item>
           <Item to="/journey" label="Media journey" collapsed={collapsed} onNavigate={onNavigate}><Route className="size-[18px] shrink-0" />{!collapsed && "Media journey"}</Item>
+          <BrainItem collapsed={collapsed} onNavigate={onNavigate} />
         </div>
         {sections.map((s) => (
           <div key={s.id} className="space-y-0.5" role="group" aria-label={s.label}>
@@ -68,7 +71,7 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
             ))}
             {s.tools?.map((t) => (
               <Item key={t.id} to={t.href} label={t.label} collapsed={collapsed} onNavigate={onNavigate}>
-                {t.id === "trash" ? <Sparkles className="size-[18px] shrink-0 text-emerald-500" /> : t.id === "now-playing" ? <MonitorPlay className="size-[18px] shrink-0" /> : <Bell className="size-[18px] shrink-0" />}
+                {t.id === "trash" ? <Sparkles className="size-[18px] shrink-0 text-emerald-500" /> : t.id === "now-playing" ? <MonitorPlay className="size-[18px] shrink-0" /> : t.id === "connections" ? <Cable className="size-[18px] shrink-0" /> : <Bell className="size-[18px] shrink-0" />}
                 {!collapsed && t.label}
               </Item>
             ))}
@@ -90,6 +93,17 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
         )}
       </div>
     </div>
+  );
+}
+
+/** The Brain, with how many suggestions wait for a decision. */
+function BrainItem({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  const n = useBrainBrief().data?.waiting ?? 0;
+  return (
+    <Item to="/brain" label={n ? `Brain (${n} waiting for you)` : "Brain"} collapsed={collapsed} onNavigate={onNavigate}>
+      <Brain className="size-[18px] shrink-0" />
+      {!collapsed && <><span className="flex-1">Brain</span>{n > 0 && <span className="rounded-full bg-fg/10 px-1.5 text-[11px] font-medium tabular" aria-label={`${n} waiting for you`}>{n > 99 ? "99+" : n}</span>}</>}
+    </Item>
   );
 }
 

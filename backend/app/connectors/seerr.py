@@ -157,6 +157,49 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
                                       ("Declined", c.get("declined")), ("Media items tracked", ab.get("totalMediaItems"))]),
         ], "notices": notices, "_partial": self.partial_errors or None}
 
+    # ---- Discover (D42): Seerr as the catalogue and the way requests go --------------------------------
+    DISCOVER = {"trending": "/discover/trending", "movies_popular": "/discover/movies", "shows_popular": "/discover/tv",
+                "movies_upcoming": "/discover/movies/upcoming", "shows_upcoming": "/discover/tv/upcoming"}
+
+    async def discover(self, chart: str, page: int = 1, genre: int | None = None) -> dict[str, Any]:
+        if chart not in self.DISCOVER:
+            raise ConnectorError("config", f"Seerr has no '{chart}' list")
+        params: dict[str, Any] = {"page": page}
+        if genre and chart in ("movies_popular", "shows_popular"):
+            params["genre"] = str(int(genre))
+        return await self.memoized(f"discover:{chart}:{page}:{genre}", 1800, lambda: self.get(f"/api/v1{self.DISCOVER[chart]}", params=params))
+
+    async def search_titles(self, q: str, page: int = 1) -> dict[str, Any]:
+        from urllib.parse import quote
+        return await self.get(f"/api/v1/search?query={quote(q)}&page={int(page)}")  # Seerr rejects '+' for spaces
+
+    async def title(self, kind: str, tmdb_id: int) -> dict[str, Any]:
+        path = f"/api/v1/{'movie' if kind == 'movie' else 'tv'}/{int(tmdb_id)}"
+        return await self.memoized(f"title:{path}", 300, lambda: self.get(path))
+
+    async def similar_titles(self, kind: str, tmdb_id: int) -> dict[str, Any]:
+        path = f"/api/v1/{'movie' if kind == 'movie' else 'tv'}/{int(tmdb_id)}/recommendations"
+        return await self.memoized(f"similar:{path}", 3600, lambda: self.get(path, params={"page": 1}))
+
+    async def pending(self) -> list[dict[str, Any]]:
+        """Requests waiting for approval (TMDB ids only, no poster lookups)."""
+        data = await self.memoized("pending", 20, lambda: self.get("/api/v1/request", params={"take": 100, "skip": 0, "filter": "pending", "sort": "added"}))
+        return [{"type": r["type"], "tmdb": r["tmdb_id"], "id": r["id"]} for r in (self._request(q) for q in (data or {}).get("results") or []) if r["tmdb_id"]]
+
+    async def create_request(self, kind: str, tmdb_id: int, seasons: list[int] | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {"mediaType": "movie" if kind == "movie" else "tv", "mediaId": int(tmdb_id)}
+        if kind != "movie":
+            body["seasons"] = sorted({int(x) for x in seasons}) if seasons else "all"
+        try:
+            data = await self.request("POST", "/api/v1/request", json=body)
+        except ConnectorError as e:
+            if e.status_code == 409:
+                raise ConnectorError("config", "Seerr already has a request for this title") from e
+            raise
+        for k in [k for k in self.memo if k == "pending" or k.startswith("title:")]:
+            self.memo.pop(k, None)
+        return {"id": (data or {}).get("id"), "status": REQUEST_STATUS.get((data or {}).get("status"), "unknown")}
+
     # ---- cross-app (timeline / search / activity) -----------------------------------------
     async def media_detail(self, kind: str, tmdb_id: int) -> dict[str, Any] | None:
         kind = "tv" if kind in ("tv", "series") else "movie"

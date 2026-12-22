@@ -21,7 +21,7 @@ from pydantic import BaseModel
 log = logging.getLogger("arrhub.connectors")
 
 Section = Literal["media", "indexers", "requests", "infrastructure"]
-ErrorKind = Literal["unreachable", "timeout", "tls", "auth", "not_found", "bad_response", "config", "unknown"]
+ErrorKind = Literal["unreachable", "timeout", "tls", "auth", "not_found", "bad_response", "config", "validation", "unknown"]
 
 ERROR_HINTS: dict[str, str] = {
     "unreachable": "Could not connect. Check the IP/port, that the app is running, and firewall rules between the LXCs.",
@@ -31,6 +31,7 @@ ERROR_HINTS: dict[str, str] = {
     "not_found": "The app answered but the API path was not found. Check the URL base (e.g. /sonarr) and that this is the right app.",
     "bad_response": "The app answered with something unexpected. Is this the right app on this port?",
     "config": "The connection settings are incomplete.",
+    "validation": "The app didn't accept the values it was given.",
     "unknown": "Unexpected error.",
 }
 

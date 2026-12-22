@@ -13,6 +13,9 @@ import { NotificationsPage } from "@/pages/Notifications";
 import { NowPlayingPage } from "@/pages/NowPlayingPage";
 import { TimelinePage } from "@/pages/TimelinePage";
 import { JourneyPage } from "@/pages/JourneyPage";
+import { DiscoverPage } from "@/pages/discover/DiscoverPage";
+import { BrainPage } from "@/pages/brain/BrainPage";
+import { ConnectionsPage } from "@/pages/ConnectionsPage";
 
 export default function App() {
   const auth = useAuth();
@@ -47,6 +50,9 @@ export default function App() {
         <Route path="tools/now-playing" element={<NowPlayingPage />} />
         <Route path="timeline" element={<TimelinePage />} />
         <Route path="journey" element={<JourneyPage />} />
+        <Route path="discover/*" element={<DiscoverPage />} />
+        <Route path="brain/*" element={<BrainPage />} />
+        <Route path="connections" element={<ConnectionsPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="settings/*" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

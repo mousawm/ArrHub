@@ -119,7 +119,7 @@ async def image(iid: int, path: str = Query(max_length=300), db: Session = Depen
     if not row or not rule or not rule.match(path):
         raise HTTPException(404, "Image not available")
     if row.type == "seerr":
-        return await _tmdb_image(path)
+        return await fetch_public_image("tmdb", path)
     connector = get_connector_class(row.type)(connection_config(row))
     try:
         if row.type == "plex":
@@ -146,11 +146,13 @@ async def image(iid: int, path: str = Query(max_length=300), db: Session = Depen
     return Response(resp.content, media_type=ctype, headers={"Cache-Control": "private, max-age=86400"})
 
 
-async def _tmdb_image(path: str) -> Response:
+async def fetch_public_image(source: str, path: str) -> Response:
+    """A poster from TMDB or TheTVDB, fetched server-side. Callers check `path` against an allow-list first."""
     import httpx
 
     from ..config import get_settings
-    base = get_settings().tmdb_image_base.rstrip("/")
+    s = get_settings()
+    base = (s.tmdb_image_base if source == "tmdb" else s.tvdb_image_base).rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
             resp = await c.get(base + path)
