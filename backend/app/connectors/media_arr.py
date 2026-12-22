@@ -10,6 +10,7 @@ import time
 from typing import Any, ClassVar
 
 from .arr import ServarrConnector
+from .arr_automation import ArrAutomationMixin
 from .arr_settings import ArrSettingsMixin
 from .base import ConnectorError, event, ref
 
@@ -29,7 +30,7 @@ def messages(r: dict) -> list[str]:
     return out
 
 
-class MediaArrConnector(ArrSettingsMixin, ServarrConnector):
+class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
     kind: ClassVar[str]               # "series" | "movie"
     library_path: ClassVar[str]
     editor_ids_key: ClassVar[str]

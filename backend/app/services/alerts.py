@@ -35,12 +35,13 @@ RULE_DEFS: dict[str, dict] = {
     "requests_pending": {"label": "Requests awaiting approval", "category": "requests"},
     "trash_sync": {"label": "TRaSH sync failed or guides outdated", "category": "trash"},
     "dependency": {"label": "Search or downloads blocked by another app", "category": "dependency"},
+    "brain": {"label": "The Brain couldn't do something, or a list won't sync", "category": "brain"},
     "arrhub_update": {"label": "ArrHub update available", "category": "update"},
 }
 PREFIX_RULE = [("conn:", "app_offline"), ("health:", "app_health"), ("queue:", "import_stuck"), ("qbit-err:", "torrent_errored"),
                ("disk:", "disk_full"), ("pve-disk:", "disk_full"), ("pve-ram:", "host_ram"), ("pve-guest-ram:", "guest_ram"),
                ("indexer:", "indexer_failing"), ("subsprov:", "subtitle_providers"), ("subs:", "subtitles_missing"),
-               ("requests:", "requests_pending"), ("trash-", "trash_sync"), ("dep-", "dependency"), ("update:", "arrhub_update")]
+               ("requests:", "requests_pending"), ("trash-", "trash_sync"), ("dep-", "dependency"), ("update:", "arrhub_update"), ("brain-", "brain")]
 # when each condition was first seen (for "must last N minutes"); in memory, so a restart starts over
 _since: dict[str, datetime] = {}
 
@@ -250,6 +251,7 @@ async def run_alerts() -> None:
     cands += trash_candidates()
     from .updates import candidates as update_candidates
     cands += update_candidates()
+    cands += brain_candidates({r.id for r in rows})
     events = sync(apply_rules(cands, rules, open_fps), keep_integrations=pending)
     if events:
         from .notify import dispatch
@@ -286,3 +288,21 @@ def trash_candidates(now: datetime | None = None) -> list[Candidate]:
                                      f"Using the copy from {fetched.date().isoformat()}. {st['last_error']}", "/tools/trash", None))
     return out
 
+
+def brain_candidates(enabled: set[int], now: datetime | None = None) -> list[Candidate]:
+    """Actions of the Brain that failed in the last day, and lists that can't sync (D41, D43)."""
+    from ..db import BrainAction
+    from . import lists
+    now = now or datetime.now(timezone.utc)
+    out: list[Candidate] = []
+    with SessionLocal() as db:
+        failed = db.query(BrainAction).filter(BrainAction.status == "failed", BrainAction.created >= now - timedelta(days=1)).order_by(BrainAction.id.desc()).limit(50).all()
+    failed = [a for a in failed if a.integration_id is None or a.integration_id in enabled]
+    if failed:
+        out.append(Candidate("brain-failed", "warning", "brain", f"The Brain couldn't finish {_n(len(failed), 'thing')}", f"{failed[0].title}: {failed[0].error}", "/brain/log", None))
+    st = lists.state()
+    for x in lists.load():
+        s = st.get(x["id"]) or {}
+        if x.get("enabled") and s and not s.get("ok"):
+            out.append(Candidate(f"brain-list:{x['id']}", "warning", "brain", f"List “{x['name']}” can't sync", s.get("error") or "", "/discover/lists", None))
+    return out

@@ -136,13 +136,16 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
                 "tags": [t_.strip() for t_ in (x.get("tags") or "").split(",") if t_.strip()],
                 "added": _iso(x.get("added_on")), "completed": _iso(x.get("completion_on")), "save_path": x.get("save_path"),
                 "tracker": urlparse(x.get("tracker") or "").hostname, "uploaded": x.get("uploaded"), "downloaded": x.get("downloaded"),
+                "content_path": x.get("content_path"), "seeding_time": x.get("seeding_time"), "last_activity": _iso(x.get("last_activity")),
+                # only reported by qBittorrent 5+; see is_private() for older versions
+                "private": x.get("private") if isinstance(x.get("private"), bool) else None,
             })
         return {
             "client": "qbittorrent",
             "speed": {"dl": t.get("dl_info_speed"), "ul": t.get("up_info_speed"), "dl_limit": t.get("dl_rate_limit") or 0,
                       "ul_limit": t.get("up_rate_limit") or 0},
             "alt_speed": (r["alt"].text.strip() == "1") if r["alt"] is not None else None,
-            "paused": None, "speed_limit_pct": None,
+            "paused": None, "speed_limit_pct": None, "connection": t.get("connection_status"),
             "categories": sorted((r["categories"] or {}).keys()) if isinstance(r["categories"], dict) else [],
             "items": items, "_partial": self.partial_errors or None,
         }
@@ -163,6 +166,31 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         if action == "delete":
             data["deleteFiles"] = "true" if delete_files else "false"
         await self.request("POST", f"/api/v2/torrents/{endpoint}", expect_json=False, data=data)
+
+    async def is_private(self, torrent_hash: str) -> bool | None:
+        """Whether a torrent comes from a private tracker, for versions that don't say so in the torrent list:
+        qBittorrent disables DHT for private torrents and says why. None when that can't be told."""
+        if not HASH_RE.match(torrent_hash or ""):
+            return None
+
+        async def load() -> bool | None:
+            await self._session()
+            rows = await self.get("/api/v2/torrents/trackers", params={"hash": torrent_hash.lower()})
+            dht = next((r for r in rows or [] if "[DHT]" in str(r.get("url"))), None)
+            # the message is translated, so any message counts: DHT has none for public torrents
+            return None if dht is None else bool(str(dht.get("msg") or "").strip())
+        try:
+            return await self.memoized(f"private:{torrent_hash.lower()}", 86400, load)
+        except ConnectorError:
+            return None
+
+    async def free_space(self) -> int | None:
+        """Free bytes on the disk qBittorrent downloads to."""
+        async def load() -> int | None:
+            await self._session()
+            data = await self.get("/api/v2/sync/maindata", params={"rid": 0})
+            return ((data or {}).get("server_state") or {}).get("free_space_on_disk")
+        return await self.memoized("free_space", 60, load)
 
     async def client_action(self, action: str, value: Any = None) -> dict[str, Any]:
         await self._session()

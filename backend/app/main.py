@@ -9,8 +9,10 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .db import init_db
-from .routers import alerts, apps, arr_settings, auth, backup, crossapp, home, integrations, notifications, system, trash, updates
+from .routers import (alerts, apps, arr_settings, auth, backup, brain, connect, crossapp, discover, home, integrations, lists, notifications, system, trash,
+                      updates)
 from .services.alerts import run_alerts
+from .services.brain.engine import engine as brain_engine
 from .services.poller import poller
 from .services.trash.runs import runner as trash_runner
 from .services.updates import finish_pending, scheduler as update_scheduler
@@ -29,7 +31,9 @@ async def lifespan(app: FastAPI):
     trash_runner.start_scheduler()
     finish_pending()
     update_scheduler.start()
+    brain_engine.start()
     yield
+    await brain_engine.stop()
     await update_scheduler.stop()
     await trash_runner.stop()
     await poller.stop()
@@ -64,6 +68,10 @@ def create_app(start_background: bool = True) -> FastAPI:
     app.include_router(trash.router)
     app.include_router(updates.router)
     app.include_router(backup.router)
+    app.include_router(discover.router)
+    app.include_router(lists.router)
+    app.include_router(brain.router)
+    app.include_router(connect.router)
 
     static = settings.static_dir
     if (static / "index.html").exists():
