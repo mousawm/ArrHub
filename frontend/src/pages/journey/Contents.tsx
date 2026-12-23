@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, ChevronDown, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
-import type { ArrCopy, MediaRef, Timeline } from "@/lib/crossapp";
+import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
 import { parseTitleParam, titleParam } from "@/lib/discover";
 import { episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
@@ -39,7 +39,7 @@ export function LibraryContents({ t, kind }: { t: Timeline; kind: Kind }) {
         if (!app) return null;
         return kind === "series"
           ? <SeriesContents key={c.id} app={app} copy={c} title={title} showApp={copies.length > 1} />
-          : <MovieContents key={c.id} app={app} copy={c} title={title} showApp={copies.length > 1} />;
+          : <MovieContents key={c.id} app={app} copy={c} title={title} coming={t.steps.find((s) => s.upgrade && s.app?.id === c.id)} showApp={copies.length > 1} />;
       })}
     </section>
   );
@@ -103,6 +103,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const regular = seasons.filter((s) => s.season > 0);
   const all = regular.flatMap((s) => s.episodes);
   const total = { have: sum(regular, "have"), missing: sum(regular, "missing"), downloading: sum(regular, "downloading"), upcoming: sum(regular, "upcoming"), episodes: all.length };
+  const upgrading = all.filter((e) => e.has_file && e.download).length;
   const wantAll = all.filter(askable);
   const busy = (a: Partial<Ask>) => ask.isPending && ask.variables?.label === a.label;
   const request = (a: Ask, eps: Episode[]) => (eps.length > 1 || !copy.monitored ? setConfirm({ ...a, eps }) : ask.mutate(a));
@@ -132,6 +133,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
         <span className="font-medium text-fg">{total.have} of {total.episodes}</span> episodes on disk
         {total.missing > 0 && <> · <span className="text-warn">{total.missing} missing</span></>}
         {total.downloading > 0 && <> · <span className="text-sky-500">{total.downloading} downloading</span></>}
+        {upgrading > 0 && <> · <span className="text-sky-500">{upgrading} upgrading</span></>}
         {total.upcoming > 0 && <> · {total.upcoming} not aired yet</>}
         {!copy.monitored && <> · the series isn't monitored</>}
       </p>
@@ -228,6 +230,10 @@ function SeasonCounts({ s }: { s: Season }) {
   );
 }
 
+/** How the new file for something that's on disk already is doing. */
+const upgradeLabel = (attention: boolean, waiting: boolean, progress?: number | null) =>
+  (attention ? "Upgrade needs attention" : waiting ? "Upgrade waiting" : `Upgrading ${Math.round(progress ?? 0)}%`);
+
 function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
   const st = episodeState(e);
   const date = e.air_date ? new Date(e.air_date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
@@ -240,6 +246,10 @@ function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode
       </span>
       {badges}
       {st === "have" && <span className="flex items-center gap-1.5 text-xs text-ok"><CircleCheck className="size-3.5" />{[e.quality, e.size ? formatBytes(e.size) : null].filter(Boolean).join(" · ") || "On disk"}</span>}
+      {st === "have" && e.download && (
+        <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")}><CircleArrowUp className="size-3.5" />
+          {upgradeLabel(e.download.attention, e.download.state === "importPending" || ["queued", "paused", "delay"].includes(e.download.status ?? ""), e.download.progress)}</span>
+      )}
       {st === "downloading" && e.download && (
         <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")}>
           {e.download.attention ? <TriangleAlert className="size-3.5" /> : <Download className="size-3.5" />}
@@ -251,7 +261,7 @@ function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode
       {canAsk && askable(e) && (
         <Button size="sm" variant="ghost" onClick={onAsk} disabled={busy} aria-label={`Get ${code(e, title)}`}><Search /> Get</Button>
       )}
-      {st === "downloading" && e.download?.attention && <Reasons reasons={e.download.reasons} app={app} tone="warn" className="basis-full sm:ps-[3.25rem]" />}
+      {e.download?.attention && <Reasons reasons={e.download.reasons} app={app} tone="warn" className="basis-full sm:ps-[3.25rem]" />}
     </li>
   );
 }
@@ -262,7 +272,7 @@ interface MovieDetail {
   file_resolution?: string | null; file_path?: string | null; in_cinemas?: string | null; digital_release?: string | null; physical_release?: string | null; profile?: string | null;
 }
 
-function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: ArrCopy; title: string; showApp: boolean }) {
+function MovieContents({ app, copy, title, showApp, coming }: { app: Integration; copy: ArrCopy; title: string; showApp: boolean; coming?: TimelineStep }) {
   const q = useApp<MovieDetail>(app.id, `library/${copy.item_id}`, { refetchMs: 60_000 });
   const ask = useGetMissing(app, copy.item_id, "movie");
   const [details, setDetails] = useState(false);
@@ -302,6 +312,7 @@ function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: 
           <div className="min-w-0">
             <p className="font-medium">On disk{d.file_quality ? ` · ${d.file_quality}` : ""}{d.file_resolution ? ` · ${d.file_resolution}` : ""}{d.size ? ` · ${formatBytes(d.size)}` : ""}</p>
             {d.file_path && <p className="mt-0.5 break-all font-mono text-xs text-muted">{d.file_path}</p>}
+            {coming && <p className={cn("mt-1 flex items-center gap-1.5 text-xs", coming.state === "failed" ? "text-warn" : "text-sky-500")}><CircleArrowUp className="size-3.5 shrink-0" />{upgradeLabel(coming.state === "failed", coming.state === "waiting", coming.progress)}{coming.upgrade?.new ? ` · ${coming.upgrade.new}` : ""}</p>}
           </div>
           <span className="ms-auto"><LangBadges unit={unit} cov={cov.data} actions={actions} /></span>
         </div>

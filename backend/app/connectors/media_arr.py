@@ -86,6 +86,8 @@ class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
                 "messages": messages(r), "protocol": r.get("protocol"), "client": r.get("downloadClient"),
                 "download_id": r.get("downloadId"), "indexer": r.get("indexer"), "output_path": r.get("outputPath"),
                 "added": r.get("added"), "episode_id": r.get("episodeId"),
+                # already on disk: this download would replace the file
+                "has_file": bool(r.get("episodeHasFile") or (r.get("episode") or r.get("movie") or {}).get("hasFile")),
                 "timeline": self._history_ref(r) if hasattr(self, "_history_ref") else None,
                 "image": self.poster(((r.get("series") or r.get("movie") or {}).get("images")), r.get(getattr(self, "media_key", "") or "")),
             })
@@ -259,6 +261,12 @@ def _history_detail(kind: str, h: dict) -> str:
     return h.get("sourceTitle") or ""
 
 
+def _replaced(h: dict) -> dict:
+    """Of a deleted file: whether an upgrade took its place, and what quality it was."""
+    return {"upgrade": str((h.get("data") or {}).get("reason") or "").lower() == "upgrade",
+            "quality": ((h.get("quality") or {}).get("quality") or {}).get("name")}
+
+
 class TimelineMixin:
     """History / lookup ops used by the Media Timeline, global search and activity feed."""
 
@@ -287,6 +295,8 @@ class TimelineMixin:
             ev["download_id"] = h.get("downloadId")
             if kind == "failed":
                 ev["reasons"] = explain_all([ev["detail"]], self.meta.name)
+            if kind == "deleted":
+                ev.update(_replaced(h))
             ev["indexer"] = (h.get("data") or {}).get("indexer")
             ev["client"] = (h.get("data") or {}).get("downloadClientName") or (h.get("data") or {}).get("downloadClient")
             out.append(ev)
@@ -319,6 +329,10 @@ class TimelineMixin:
         q = await self.queue()
         return [i for i in q["items"] if i.get("media_id") == item_id]
 
+    async def files_for(self: Any, item: dict) -> dict[int, dict]:
+        """What's on disk for a title, by episode id (Sonarr) or movie id (Radarr): {"quality", "size"}."""
+        raise NotImplementedError
+
     async def activity(self: Any, limit: int = 25) -> list[dict]:
         data = await self.get(f"{self.api_prefix}/history", params={"page": 1, "pageSize": limit, "sortKey": "date",
                                                                    "sortDirection": "descending", **self.activity_extra})
@@ -334,6 +348,8 @@ class TimelineMixin:
             ev["media_id"], ev["episode_id"] = media_id, h.get("episodeId")
             if kind == "failed":
                 ev["reasons"] = explain_all([ev["detail"]], self.meta.name)
+            if kind == "deleted":
+                ev.update(_replaced(h))
             out.append(ev)
         return out
 

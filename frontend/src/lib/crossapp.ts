@@ -17,6 +17,8 @@ export interface TimelineStep {
   reasons?: Reason[];
   /** Downloaded but not imported: where to import it by hand. */
   manual_import?: string | null;
+  /** There's a file already, and this download would replace it. */
+  upgrade?: { have: string | null; size: number | null; new: string | null; new_size: number | null } | null;
   /** What the step can be acted on with, without opening the app it belongs to. */
   /** The steps this one stands for, when a season pack is shown once. */
   group?: TimelineStep[];
