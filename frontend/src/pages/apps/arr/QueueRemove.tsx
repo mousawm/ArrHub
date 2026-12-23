@@ -34,7 +34,6 @@ export function QueueRemoveDialog({ app, items, blocklist = false, onClose, onDo
       diff={[{ field: "In queue", from: `${items.length} item${items.length === 1 ? "" : "s"}`, to: "removed" },
         ...(opts.remove_from_client ? [{ field: "Download client", from: "kept", to: "deleted (with data)" }] : []),
         ...(opts.blocklist ? [{ field: "Release", from: "allowed", to: "blocklisted" }] : [])]}
-      confirmText={items.length === 1 ? items[0].media_title : `remove ${items.length}`}
       confirmLabel="Remove" onConfirm={() => remove.mutate()}>
       <div className="space-y-3 rounded-xl border border-border p-3">
         <OptRow id="o-client" label="Remove from download client" help="Deletes the download and its files from the client." checked={opts.remove_from_client} onChange={(v) => setOpts((o) => ({ ...o, remove_from_client: v }))} />

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AlertOctagon, CheckCircle2, History, MoreHorizontal, RotateCcw, Search, Trash2, XCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
-import { deleteConfirmText, type HistoryItem } from "@/lib/downloads";
+import type { HistoryItem } from "@/lib/downloads";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -91,7 +91,7 @@ export function HistoryTab({ app }: { app: Integration }) {
       {deleting && (
         <ConfirmDialog open onOpenChange={(o) => !o && setDeleting(null)} destructive title={`Delete "${deleting.name}" from history?`}
           diff={[{ field: "History entry", from: "present", to: "deleted" }, { field: "Files on disk", from: "present", to: deleteFiles ? "deleted" : "kept" }]}
-          confirmText={deleteConfirmText(1, deleteFiles)} confirmLabel="Delete" busy={act.isPending}
+          confirmLabel="Delete" busy={act.isPending}
           onConfirm={() => act.mutate({ action: "history_delete", ids: [deleting.id], delete_files: deleteFiles, labels: [deleting.name] }, {
             onSuccess: () => { toast.success("Deleted from history"); setDeleting(null); },
             onError: (e) => toast.error("Couldn't delete", { description: appErr(e) }),

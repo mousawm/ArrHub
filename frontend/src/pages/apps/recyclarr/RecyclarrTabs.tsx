@@ -500,7 +500,7 @@ export function CustomFormatsTab({ app }: { app: Integration }) {
             </ul>
           </Card>
         )}
-      <ConfirmDialog open={!!del} onOpenChange={(o) => { if (!o) setDel(null); }} destructive confirmText={del?.name} busy={m.isPending}
+      <ConfirmDialog open={!!del} onOpenChange={(o) => { if (!o) setDel(null); }} destructive busy={m.isPending}
         title={`Delete ${del?.name}?`} confirmLabel="Delete custom format" onConfirm={() => del && m.mutate(del)}
         diff={del ? [{ field: inst, from: del.name, to: "Deleted, with its scores in every profile" }] : undefined}
         description="This deletes the custom format in Sonarr/Radarr. It can't be undone from ArrHub." />

@@ -8,6 +8,7 @@ import { qk } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { JourneyPage } from "@/pages/JourneyPage";
 import { catalog, integration } from "./fixtures";
+import { hold } from "./hold";
 
 const sonarr = integration("sonarr", "Sonarr"), radarr = integration("radarr", "Radarr"), seerr = integration("seerr", "Seerr"), qbit = integration("qbittorrent", "qBittorrent"), lingarr = integration("lingarr", "Lingarr");
 const ref = (a: Integration) => ({ id: a.id, name: a.name, type: a.type });
@@ -58,9 +59,8 @@ describe("Acting on a title without leaving its journey", () => {
     expect(screen.queryByText("P.mkv")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Blocklist & search again/ }));
     const box = await screen.findByRole("alertdialog");
-    await user.type(within(box).getByRole("textbox"), "remove 2");
     const before = timelines();
-    await user.click(within(box).getByRole("button", { name: "Remove" }));
+    await hold(within(box).getByRole("button", { name: "Hold to remove" }));
     await waitFor(() => expect(sent).toEqual([{ path: `/api/apps/${sonarr.id}/queue/remove`, body: expect.objectContaining({ ids: [1, 2], blocklist: true, skip_redownload: false }) }]));
     await waitFor(() => expect(timelines()).toBeGreaterThan(before));
     stayed();

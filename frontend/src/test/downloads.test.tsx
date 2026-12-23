@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DownloadsTab } from "@/pages/apps/downloads/DownloadsTab";
-import { deleteConfirmText, filterItems, groupCounts, parseHms, type DownloadItem, type DownloadsData } from "@/lib/downloads";
+import { filterItems, groupCounts, parseHms, type DownloadItem, type DownloadsData } from "@/lib/downloads";
 import { integration } from "./fixtures";
 
 const t = (over: Partial<DownloadItem>): DownloadItem => ({ id: "a".repeat(40), name: "Dune.2021.2160p", state: "downloading", group: "downloading", label: "Downloading",
@@ -17,9 +17,7 @@ describe("download helpers", () => {
     expect(filterItems(items, "all", "tv-sonarr", "").map((i) => i.name)).toEqual(["Show.S01"]);
     expect(filterItems(items, "downloading", "all", "dune")).toHaveLength(1);
   });
-  it("requires typing only when files will be deleted (D3/D14)", () => {
-    expect(deleteConfirmText(1, false)).toBeUndefined();
-    expect(deleteConfirmText(3, true)).toBe("remove 3");
+  it("reads h:mm:ss as seconds", () => {
     expect(parseHms("1:02:03")).toBe(3723);
   });
 });
@@ -53,16 +51,15 @@ describe("Downloads tab", () => {
     expect(screen.queryByRole("button", { name: /Actions for/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
-  it("asks to type 'remove 1' only when deleting files", async () => {
+  it("has to be held down, with or without the files", async () => {
     const user = userEvent.setup();
     renderTab(false);
     await user.click(screen.getByRole("button", { name: /Actions for Dune/ }));
     await user.click(await screen.findByRole("menuitem", { name: /Remove/ }));
     const dlg = await screen.findByRole("alertdialog");
-    expect(within(dlg).getByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(within(dlg).getByRole("button", { name: "Hold to remove" })).toBeEnabled();
     await user.click(within(dlg).getByRole("switch", { name: /Also delete downloaded files/ }));
-    expect(within(dlg).getByRole("button", { name: "Remove" })).toBeDisabled();
-    await user.type(within(dlg).getByLabelText("Type remove 1 to confirm"), "remove 1");
-    expect(within(dlg).getByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(within(dlg).getByRole("button", { name: "Hold to remove" })).toBeEnabled();
+    expect(within(dlg).queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

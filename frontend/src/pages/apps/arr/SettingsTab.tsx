@@ -298,7 +298,7 @@ function RootFolders({ app, ro }: { app: Integration; ro: boolean }) {
       <ConfirmDialog open={adding} onOpenChange={setAdding} busy={add.isPending} title={`Add a root folder to ${app.name}?`} confirmLabel="Add"
         onConfirm={() => add.mutate()} diff={[{ field: "Root folders", from: `${q.data.length}`, to: `${q.data.length + 1} (+ ${path.trim()})` }]}
         description={`${app.name} checks that the folder exists and that it can write to it.`} />
-      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} busy={remove.isPending} destructive confirmText={del?.path}
+      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} busy={remove.isPending} destructive
         title="Remove this root folder?" confirmLabel="Remove" onConfirm={() => del && remove.mutate(del.id)}
         description={`${app.name} stops using ${del?.path}. No files are deleted, but series/movies in it can't be added there any more.`} />
     </Card>
@@ -363,7 +363,7 @@ function Providers({ app, kind, ro }: { app: Integration; kind: ProviderKind; ro
       </ul>
       {adding && <AddProvider app={app} kind={kind} onPick={(t) => { setAdding(false); setEdit(t); }} onClose={() => setAdding(false)} />}
       {edit && <ProviderEditor app={app} kind={kind} orig={edit} tags={q.data.tags} ro={ro} onClose={() => setEdit(null)} />}
-      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} busy={remove.isPending} destructive confirmText={del?.name ?? ""}
+      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} busy={remove.isPending} destructive
         title={`Remove ${del?.name}?`} confirmLabel="Remove" onConfirm={() => del && remove.mutate(del)}
         description={`${app.name} deletes this ${L.one} and its settings. Your media and downloads are not touched.`} />
     </Card>
@@ -566,7 +566,7 @@ function Profiles({ app, ro }: { app: Integration; ro: boolean }) {
           </form>
         </DialogContent>
       </Dialog>
-      <ConfirmDialog open={del} onOpenChange={setDel} busy={remove.isPending} destructive confirmText={p.name} title={`Delete ${p.name}?`} confirmLabel="Delete"
+      <ConfirmDialog open={del} onOpenChange={setDel} busy={remove.isPending} destructive title={`Delete ${p.name}?`} confirmLabel="Delete"
         onConfirm={() => remove.mutate()} description={`${app.name} refuses if any series, movie or list still uses this profile. Move them to another profile first.`} />
     </div>
   );

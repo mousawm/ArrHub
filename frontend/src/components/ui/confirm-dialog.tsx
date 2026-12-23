@@ -1,16 +1,16 @@
 import * as AD from "@radix-ui/react-alert-dialog";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Button } from "./button";
-import { Input } from "./input";
+import { HoldButton } from "./hold-button";
 
 export interface DiffRow { field: string; from: ReactNode; to: ReactNode }
 
 /**
- * Confirmation for write actions. Shows an optional before/after diff; destructive actions
- * require typing `confirmText` exactly.
+ * Confirmation for write actions. Shows an optional before/after diff. Destructive actions
+ * have to be held down to confirm; `hold={false}` is for the ones that don't delete anything.
  */
 export function ConfirmDialog({
-  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, confirmText, onConfirm, busy, children, wide,
+  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, hold = destructive, onConfirm, busy, children, wide,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -19,16 +19,14 @@ export function ConfirmDialog({
   diff?: DiffRow[];
   confirmLabel?: string;
   destructive?: boolean;
-  confirmText?: string;
+  hold?: boolean;
   onConfirm: () => void;
   busy?: boolean;
   children?: ReactNode;
   wide?: boolean;
 }) {
-  const [typed, setTyped] = useState("");
-  const ok = !confirmText || typed === confirmText;
   return (
-    <AD.Root open={open} onOpenChange={(o) => { if (!o) setTyped(""); onOpenChange(o); }}>
+    <AD.Root open={open} onOpenChange={onOpenChange}>
       <AD.Portal>
         <AD.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
         <AD.Content className={`fixed start-1/2 top-1/2 z-50 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-md"} -translate-y-1/2 ltr:-translate-x-1/2 rtl:translate-x-1/2 rounded-2xl border border-border-strong bg-elevated p-6 shadow-2xl`}>
@@ -55,17 +53,11 @@ export function ConfirmDialog({
             </div>
           )}
           {children && <div className="mt-4">{children}</div>}
-          {confirmText && (
-            <div className="mt-4 space-y-2">
-              <p className="text-sm">Type <span className="rounded-md bg-fg/10 px-1.5 py-0.5 font-mono text-[13px]">{confirmText}</span> to confirm.</p>
-              <Input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={`Type ${confirmText} to confirm`} autoFocus />
-            </div>
-          )}
           <div className="mt-6 flex justify-end gap-2">
             <AD.Cancel asChild><Button variant="ghost">Cancel</Button></AD.Cancel>
-            <Button variant={destructive ? "danger" : "primary"} disabled={!ok || busy} onClick={onConfirm}>
-              {confirmLabel}
-            </Button>
+            {hold ? <HoldButton label={confirmLabel} disabled={busy} onConfirm={onConfirm} /> : (
+              <Button variant={destructive ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button>
+            )}
           </div>
         </AD.Content>
       </AD.Portal>

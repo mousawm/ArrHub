@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { AlertOctagon, ArrowDown, ArrowDownUp, ArrowUp, ChevronRight, Gauge, Inbox, MoreHorizontal, Pause, Play, RefreshCw, Radio, Search, Snail, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
-import { GROUPS, GROUP_TONE, deleteConfirmText, filterItems, groupCounts, isPaused, parseHms, type DownloadItem, type DownloadsData } from "@/lib/downloads";
+import { GROUPS, GROUP_TONE, filterItems, groupCounts, isPaused, parseHms, type DownloadItem, type DownloadsData } from "@/lib/downloads";
 import { useHome } from "@/lib/home";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -338,7 +338,7 @@ export function DownloadsTab({ app }: { app: Integration }) {
           description={<ul className="mt-1 max-h-28 space-y-0.5 overflow-auto text-xs">{deleting.slice(0, 6).map((i) => <li key={i.id} className="truncate">• {i.name}</li>)}{deleting.length > 6 && <li>…and {deleting.length - 6} more</li>}</ul>}
           diff={[{ field: `In ${app.name}`, from: `${deleting.length} item${deleting.length === 1 ? "" : "s"}`, to: "removed" },
             { field: "Files on disk", from: "present", to: deleteFiles ? "deleted" : "kept" }]}
-          confirmText={deleteConfirmText(deleting.length, deleteFiles)} confirmLabel="Remove" onConfirm={confirmDelete}>
+          confirmLabel="Remove" onConfirm={confirmDelete}>
           <div className="flex items-start justify-between gap-3 rounded-xl border border-border p-3">
             <div><Label htmlFor="delfiles">Also delete downloaded files</Label><p className="text-xs text-faint">{isQb ? "Seeding stops and the data is removed from disk." : "Partially downloaded files are removed."} If Sonarr/Radarr hasn't imported it yet, it will be lost.</p></div>
             <Switch id="delfiles" checked={deleteFiles} onCheckedChange={setDeleteFiles} />

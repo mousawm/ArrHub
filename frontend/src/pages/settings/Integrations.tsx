@@ -194,7 +194,7 @@ function Row({ app, meta, onEdit }: { app: Integration; meta?: ConnectorMeta; on
       </Card>
       <ConfirmDialog open={confirmDelete} onOpenChange={setConfirmDelete} destructive title={`Remove ${app.name}?`}
         description="Its connection settings and stored credentials will be deleted. It disappears from the sidebar and Home. This can't be undone."
-        confirmText={app.name} confirmLabel="Remove integration" onConfirm={() => del.mutate()} busy={del.isPending} />
+        confirmLabel="Remove integration" onConfirm={() => del.mutate()} busy={del.isPending} />
     </li>
   );
 }

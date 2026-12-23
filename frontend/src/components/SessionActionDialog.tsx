@@ -29,7 +29,7 @@ export function SessionActionDialog({ pending, onClose }: { pending: PendingSess
   const { stream: s, action } = pending;
   const isMsg = action === "message";
   return (
-    <ConfirmDialog open onOpenChange={(o) => { if (!o) { setMessage(""); onClose(); } }} destructive={!isMsg} busy={m.isPending}
+    <ConfirmDialog open onOpenChange={(o) => { if (!o) { setMessage(""); onClose(); } }} destructive={!isMsg} hold={false} busy={m.isPending}
       title={isMsg ? `Send a message to ${s.user}?` : `Stop ${s.user}'s stream?`}
       description={<>{s.title}{s.subtitle ? ` · ${s.subtitle}` : ""} on {s.device ?? "their device"} ({pending.serverName})</>}
       diff={isMsg ? undefined : [{ field: "Playback", from: s.state, to: "stopped" }]}
