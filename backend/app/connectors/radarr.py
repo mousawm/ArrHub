@@ -33,6 +33,7 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
     history_extra: dict = {}
     activity_extra = {"includeMovie": "true"}
     media_key = "movieId"
+    exclusion_param = "addImportExclusion"
     SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "metadata", "host", "ui")
     SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
     SETTINGS_RESOURCES = ("delayprofile", "remotepathmapping", "exclusions", "tag")

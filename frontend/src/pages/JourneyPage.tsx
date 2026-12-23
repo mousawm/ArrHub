@@ -23,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn, timeAgo } from "@/lib/utils";
 import { LibraryView } from "./journey/Library";
 import { LibraryContents } from "./journey/Contents";
+import { DeleteTitle } from "./journey/DeleteTitle";
 import { SearchMissing } from "./journey/SearchMissing";
 import { StepActions } from "./journey/StepActions";
 import { STAGE_ICON, STATE, TABS, tabOf, type JourneyTab } from "./journey/shared";
@@ -289,6 +290,8 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const stages = useMemo(() => (t ? journeyStages(t, r.type) : []), [t, r.type]);
   const now = currentStage(stages);
   const back = (useLocation().state as { back?: string } | null)?.back; // the list as it was left, filters included
+  const list = back != null ? `/journey${back}` : from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey";
+  const navigate = useNavigate();
   const rail = useRef<HTMLOListElement>(null);
   useEffect(() => { // on a phone the steps scroll sideways: start at the one that matters
     const at = rail.current?.children[now] as HTMLElement | undefined, box = rail.current?.parentElement;
@@ -309,7 +312,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const hint = s && !((s.state === "failed" || (s.key === "download" && s.state === "waiting")) && s.steps.some((x) => x.state === s.state && x.reasons?.some((w) => w.fix))) ? stageHint(s, names) : "";
   return (
     <div className="space-y-5">
-      <Link to={back != null ? `/journey${back}` : from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
+      <Link to={list} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
         <ArrowLeft className="size-4 rtl:rotate-180" /> {from === "movies" ? "All movies" : from === "shows" ? "All shows" : "All journeys"}
       </Link>
       <Card className="flex flex-wrap gap-4 p-4 sm:flex-nowrap sm:gap-5 sm:p-5">
@@ -324,7 +327,10 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
         </div>
         <div className="flex w-full flex-row-reverse items-center justify-between gap-2 sm:w-auto sm:flex-col sm:items-end sm:justify-start">
           <Button variant="ghost" size="sm" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh"><RefreshCw className={cn(q.isFetching && "animate-spin")} /></Button>
-          {timelineHref(r) && <Button variant="secondary" size="sm" asChild><Link to={timelineHref(r)!}><GitCommitHorizontal /> Full timeline</Link></Button>}
+          <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end">
+            {timelineHref(r) && <Button variant="secondary" size="sm" asChild><Link to={timelineHref(r)!}><GitCommitHorizontal /> Full timeline</Link></Button>}
+            <DeleteTitle r={{ ...t.ref, type: r.type }} title={title} onDeleted={() => navigate(list)} />
+          </div>
         </div>
       </Card>
 

@@ -19,6 +19,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
     history_extra = {"includeEpisode": "true"}
     activity_extra = {"includeSeries": "true", "includeEpisode": "true"}
     media_key = "seriesId"
+    exclusion_param = "addImportListExclusion"
     SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "host", "ui")
     SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
     SETTINGS_RESOURCES = ("delayprofile", "releaseprofile", "remotepathmapping", "importlistexclusion", "tag")

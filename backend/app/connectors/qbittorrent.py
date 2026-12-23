@@ -316,6 +316,12 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         raise ConnectorError("config", f"Unsupported client action '{action}'")
 
     # ---- cross-app (timeline / search / activity) -----------------------------------------
+    async def everything(self) -> list[dict[str, Any]]:
+        """Every torrent, with where its files are."""
+        return [{"id": i["id"], "name": i["name"], "label": i["label"], "progress": i["progress"], "size": i["size"], "history": False,
+                 "path": i["content_path"] if i["content_path"] and i["content_path"].rstrip("/") != (i["save_path"] or "").rstrip("/") else None}
+                for i in (await self.downloads())["items"]]
+
     async def find_download(self, download_id: str) -> dict[str, Any] | None:
         d = await self.downloads()
         return next((i for i in d["items"] if i["id"] == (download_id or "").lower()), None)

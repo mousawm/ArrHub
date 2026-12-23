@@ -14,9 +14,10 @@ from ..reasons import explain, explain_all, reason
 from .arr import ServarrConnector, messages
 from .arr_automation import ArrAutomationMixin
 from .arr_settings import ArrSettingsMixin
-from .base import ConnectorError, event, how_far, ref
+from .base import ConnectorError, event, how_far, ref, same_title
 
 MAX_FILE_LOOKUPS = 20  # titles whose files are looked up for the queue page
+HASH_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 POSTER_RE = re.compile(r"/MediaCover/(\d+)/poster(?:-\d+)?\.jpg")
 
 
@@ -317,6 +318,57 @@ class TimelineMixin:
             ev["client"] = (h.get("data") or {}).get("downloadClientName") or (h.get("data") or {}).get("downloadClient")
             out.append(ev)
         return sorted(out, key=lambda e: e["ts"] or "")
+
+    # ---- deleting a title everywhere (services/removal.py) ----
+    async def owned(self: Any, r: dict) -> dict | None:
+        """The title with exactly these ids as it is now: its files, and every download it ever asked for."""
+        self.memo.pop("library", None)
+        it = next((x for x in await self.library() if same_title(r, {"tmdb": x.get("tmdb_id"), "tvdb": x.get("tvdb_id"), "imdb": x.get("imdb_id")}, self.kind)), None)
+        if not it:
+            return None
+        hist, queue = await self.get(self.history_path, params={self.history_param: it["id"]}), await self.queue_for(it["id"])
+        try:
+            bin_ = (await self.get(f"{self.api_prefix}/config/mediamanagement") or {}).get("recycleBin") or None
+        except ConnectorError:
+            bin_ = None
+        return {"id": it["id"], "title": it.get("title"), "year": it.get("year"), "path": it.get("path"), "size": it.get("size"), "recycle_bin": bin_,
+                "ids": {"tmdb": it.get("tmdb_id"), "tvdb": it.get("tvdb_id"), "imdb": it.get("imdb_id")},
+                "importing": any(q.get("tracked_state") == "importing" for q in queue),
+                "downloads": list(dict.fromkeys(d for d in (h.get("downloadId") for h in [*(hist or []), *({"downloadId": q.get("download_id")} for q in queue)]) if d))}
+
+    async def titles_of_download(self: Any, download_id: str) -> set[tuple[str, int]]:
+        """Which titles a download brought something for."""
+        did = download_id.upper() if HASH_RE.match(download_id) else download_id  # torrents are kept in capitals, SABnzbd's ids as they are
+        data = await self.get(f"{self.api_prefix}/history", params={"page": 1, "pageSize": 500, "downloadId": did})
+        found = {h.get(self.media_key) for h in (data or {}).get("records") or [] if (h.get("downloadId") or "").lower() == did.lower()}
+        queue = await self.memoized("queue-titles", 10, self.queue)  # asked for every download of a title, one after the other
+        found |= {q.get("media_id") for q in queue["items"] if (q.get("download_id") or "").lower() == did.lower()}
+        return {(self.kind, i) for i in found if i}
+
+    async def remove_title(self: Any, item_id: int, exclude: bool) -> None:
+        """Delete a title with its folder, and keep import lists from adding it again if asked."""
+        path = (await self.get(f"{self.library_path}/{int(item_id)}") or {}).get("path")
+        await self.request("DELETE", f"{self.library_path}/{int(item_id)}", expect_json=False, timeout=60,
+                           params={"deleteFiles": "true", self.exclusion_param: str(bool(exclude)).lower()})
+        for k in [k for k in self.memo if k in ("library", "movies", "series") or k.startswith("files:")]:
+            self.memo.pop(k, None)
+        # it answers before the files are gone, and only its log says when that didn't work
+        for _ in range(self.FOLDER_CHECKS):
+            if not path or not await self._folder_there(path):
+                return
+            await asyncio.sleep(1)
+        raise ConnectorError("bad_response", f"{self.meta.name} took it out of the library, but {path} is still on the disk. It may still be deleting it, or it isn't allowed to.")
+
+    FOLDER_CHECKS = 20
+
+    async def _folder_there(self: Any, path: str) -> bool:
+        clean = path.rstrip("/\\")
+        parent = clean[:max(clean.rfind("/"), clean.rfind("\\")) + 1]
+        try:
+            data = await self.get(f"{self.api_prefix}/filesystem", params={"path": parent, "includeFiles": "false"})
+        except ConnectorError:
+            return False  # it can't be checked, so there's nothing to say about it
+        return any((d.get("path") or "").rstrip("/\\") == clean for d in (data or {}).get("directories") or [])
 
     async def searching_for(self: Any, item_id: int, wanted: bool) -> dict | None:
         """A search command Sonarr/Radarr is running (or has queued) right now that covers this item.

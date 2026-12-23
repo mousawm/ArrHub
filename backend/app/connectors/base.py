@@ -390,6 +390,15 @@ def ref(type_: str, title: str | None, tmdb: Any = None, tvdb: Any = None, imdb:
     return out if (out["tmdb"] or out["tvdb"] or out["imdb"] or title) else None
 
 
+def same_title(want: dict[str, Any], have: dict[str, Any], kind: str) -> bool:
+    """Whether two sets of ids name the same title. The first id both have decides, and without one it's a no: a name is
+    not enough to delete something. TVDB goes first for series, as their TMDB ids are mapped by hand and can differ."""
+    for k in ("tvdb", "tmdb", "imdb") if kind == "series" else ("tmdb", "imdb"):
+        if want.get(k) and have.get(k):
+            return str(want[k]) == str(have[k])
+    return False
+
+
 def event(ts: Any, kind: str, title: str, detail: str = "", path: str | None = None, timeline: dict | None = None,
           external: str | None = None) -> dict[str, Any]:
     """Activity/timeline event. `path` is relative to the integration's ArrHub tab (e.g. 'queue?id=…');
