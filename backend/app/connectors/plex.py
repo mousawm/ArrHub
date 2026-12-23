@@ -218,7 +218,9 @@ class PlexConnector(PlexSettingsMixin, BaseConnector):
             hit = next((m for m in items if (m.get("title") or "").lower() == r["title"].lower() and (not r.get("year") or m.get("year") in (None, r["year"]))), None)
         if not hit:
             return None
-        return {"id": hit.get("ratingKey"), "title": hit.get("title"), "added": hit.get("addedAt"), "play_count": hit.get("viewCount"),
+        part = (((hit.get("Media") or [{}])[0]).get("Part") or [{}])[0]
+        return {"file": {"path": part.get("file"), "size": part.get("size"), "stub": False},
+                "id": hit.get("ratingKey"), "title": hit.get("title"), "added": hit.get("addedAt"), "play_count": hit.get("viewCount"),
                 "last_viewed": hit.get("lastViewedAt"), "external": self._external(await self._machine(), hit.get("ratingKey"))}
 
     async def search(self, q: str) -> list[dict[str, Any]]:
