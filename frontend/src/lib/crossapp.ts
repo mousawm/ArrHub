@@ -13,6 +13,8 @@ export type StepState = "done" | "active" | "waiting" | "failed" | "pending" | "
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
+  /** A download: the release, its id, and how its download client says it's doing when that's shown in the same place. */
+  release?: string | null; download_id?: string | null; via?: TimelineStep;
   /** Downloaded: Sonarr/Radarr is taking it in, or is about to. */
   importing?: boolean;
   /** Why it's a problem, or why it's taking long. */
@@ -20,11 +22,11 @@ export interface TimelineStep {
   /** Downloaded but not imported: where to import it by hand. */
   manual_import?: string | null;
   /** There's a file already, and this download would replace it. */
-  upgrade?: { have: string | null; size: number | null; new: string | null; new_size: number | null } | null;
+  upgrade?: { have: string | null; size: number | null; file?: string | null; new: string | null; new_size: number | null } | null;
   /** What the step can be acted on with, without opening the app it belongs to. */
   /** The steps this one stands for, when a season pack is shown once. */
   group?: TimelineStep[];
-  request_id?: number | null; queue?: QueueRef & { download_id: string | null; delayed: boolean };
+  request_id?: number | null; queue?: QueueRef & { download_id: string | null; delayed: boolean; quality?: string | null; size?: number | null };
   download?: { id: string; name: string; paused: boolean }; failed_jobs?: { id: number; target: string }[];
   /** Lingarr step: lets the Timeline start a translation for this title (D27). */
   translate?: { integration_id: number; media_type: "Movie" | "Show"; media_id: number; title: string; targets: { code: string; name: string }[]; done: string[] };

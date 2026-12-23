@@ -1,10 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import type { TimelineStep } from "@/lib/crossapp";
-import { cardSteps, currentStage, journeyStages, journeySummary, shownSteps, upgradeText, whereLabel } from "@/lib/journey";
-import { UpgradeNote } from "@/components/UpgradeNote";
+import { cardSteps, currentStage, downloadLabel, journeyStages, journeySummary, shownSteps, swapOf, whereLabel } from "@/lib/journey";
+import { DownloadFiles } from "@/components/DownloadFiles";
 
 const GB = 1024 ** 3;
-const up = { have: "WEBDL-1080p", size: 4 * GB, new: "Bluray-2160p", new_size: 20 * GB };
+const up = { have: "WEBDL-1080p", size: 4 * GB, file: "Old.1080p.mkv", new: "Bluray-2160p", new_size: 20 * GB };
 const sonarr = { id: 1, name: "Sonarr", type: "sonarr" };
 const step = (n: number, over: Partial<TimelineStep> = {}): TimelineStep => ({ key: "downloading", state: "active", title: "In queue", detail: "", ts: null, app: sonarr, href: null, external: null,
   queue: { id: n, media_title: "Show", label: `S01E0${n}`, release: "Show.S01", download_id: "P", delayed: false }, ...over });
@@ -12,16 +12,25 @@ const summary = (steps: TimelineStep[]) => journeySummary(journeyStages({ apps_c
   step(0, { key: "available", state: "done", queue: undefined }), step(0, { key: "imported", state: "done", queue: undefined }), ...steps] }, "series"));
 
 describe("Upgrades", () => {
-  it("names the file it replaces and what comes in its place", () => {
-    render(<UpgradeNote step={step(1, { upgrade: up })} />);
-    expect(screen.getByText("You already have it in WEBDL-1080p · 4.0 GB. This is Bluray-2160p · 20.0 GB, and replaces it once it's imported.")).toBeInTheDocument();
-    expect(upgradeText(step(1, { upgrade: { have: null, size: null, new: null, new_size: null } }))).toBe("You already have it. The new file replaces it once it's imported.");
-    expect(upgradeText(step(1))).toBe("");
+  it("shows the file on disk against the new one", () => {
+    render(<DownloadFiles step={step(1, { upgrade: up, release: "New.2160p" })} />);
+    const said = (label: string) => screen.getByText(label).closest("div")!.textContent;
+    expect(said("On disk")).toBe("On diskWEBDL-1080p · 4.0 GBOld.1080p.mkv");
+    expect(said("New file")).toBe("New fileBluray-2160p · 20.0 GBNew.2160p");
+    expect(swapOf(step(1, { upgrade: { have: null, size: null, new: null, new_size: null } }))).toEqual({ have: "Quality unknown", file: null, next: "Quality unknown" });
+    expect(swapOf(step(1))).toBeNull();
+  });
+  it("only names the release of a first download", () => {
+    const { container } = render(<DownloadFiles step={step(1, { release: "New.2160p" })} />);
+    expect(container.textContent).toBe("New.2160p");
   });
   it("counts the episodes a season pack replaces", () => {
     const u = { ...up, new_size: null };
-    expect(upgradeText(shownSteps([step(1, { upgrade: u }), step(2, { upgrade: u }), step(3)])[0])).toBe("You already have 2 of these 3 episodes in WEBDL-1080p. This is Bluray-2160p, and replaces them once it's imported.");
-    expect(upgradeText(shownSteps([step(1, { upgrade: u }), step(2, { upgrade: u })])[0])).toMatch(/^You already have all 2 episodes/);
+    expect(swapOf(shownSteps([step(1, { upgrade: u }), step(2, { upgrade: u }), step(3)])[0])).toEqual({ have: "2 of these 3 episodes · WEBDL-1080p", file: null, next: "Bluray-2160p" });
+    expect(swapOf(shownSteps([step(1, { upgrade: u }), step(2, { upgrade: u })])[0])?.have).toBe("All 2 episodes · WEBDL-1080p");
+  });
+  it("names the new quality on an episode's row", () => {
+    expect(downloadLabel({ upgrade: true, to: "Bluray-2160p", progress: 21 })).toBe("Upgrade to Bluray-2160p: downloading 21%");
   });
   it("says it in the one-line answer", () => {
     expect(summary([step(1, { upgrade: up })])).toEqual({ lead: "Ready to watch", rest: "Upgrade: in progress" });

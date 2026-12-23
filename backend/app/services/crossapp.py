@@ -123,9 +123,14 @@ def _upgrades(evs: list[dict]) -> list[dict]:
             was = removed.pop(unit)
             if _together(was["ts"], e["ts"]):
                 out.remove(was)
-                e = {**e, "kind": "upgraded", "detail": " · ".join(b for b in (f"Replaced the {was['quality'] + ' ' if was.get('quality') else 'old '}file", e.get("detail")) if b)}
+                e = {**e, "kind": "upgraded", "detail": _swapped(was.get("quality"), e.get("detail") or "")}
         out.append(e)
     return out
+
+
+def _swapped(old: str | None, new: str) -> str:
+    """The file that was there and the one that took its place. `new` starts with its quality."""
+    return f"{old} → {new}" if old and new else " · ".join(b for b in (f"Replaced the {old + ' ' if old else 'old '}file", new) if b)
 
 
 def clear_activity_cache() -> None:
@@ -247,7 +252,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 st = DOWNLOAD_STATE.get(d.get("group") or "", "waiting")
                 steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
                                    _client_says(d, st), None, app_ref(crow),
-                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": [*(d.get("reasons") or []), *(d.get("in_line") or [])], **_client_ref(d, st)}))
+                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": [*(d.get("reasons") or []), *(d.get("in_line") or [])], "release": d.get("name"), "download_id": did, **_client_ref(d, st)}))
                 break
 
     # 4) Bazarr: subtitles
@@ -423,7 +428,7 @@ async def _mark_upgrades(c: Any, item: dict, hist: list[dict], queue: list[dict]
         f = files.get(q.get("episode_id") or q.get("media_id"))
         if f or q.get("has_file"):
             f = f or {}
-            q["upgrade"] = {"have": f.get("quality"), "size": f.get("size"), "new": q.get("quality"),
+            q["upgrade"] = {"have": f.get("quality"), "size": f.get("size"), "file": f.get("file"), "new": q.get("quality"),
                             "new_size": None if q.get("episode_id") else q.get("size")}  # a season pack lists its whole size for every episode
 
 
@@ -454,8 +459,6 @@ def _client_says(d: dict, state: str) -> str:
     seeds, others = d.get("seeds_total"), d.get("peers_total")
     if state in ("active", "waiting") and isinstance(seeds, int) and isinstance(others, int) and (seeds > 0 or others > 0):
         bits.append(f"{max(seeds, 0)} {'seeder' if seeds == 1 else 'seeders'}, {max(others, 0)} still downloading it")
-    if d.get("name"):
-        bits.append(d["name"])
     return " · ".join(bits)
 
 
@@ -550,15 +553,14 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
         else:
             state, label = "active", f"In queue · {st}"
         out.append(_step("downloading", state, label,
-                         f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}",
-                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "importing": _importing(q), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [], "upgrade": q.get("upgrade"),
-                                "queue": {**{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
+                         f"{q.get('progress') or 0:.0f}%",
+                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"release": q.get("release") or q.get("label"), "progress": q.get("progress"), "importing": _importing(q), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [], "upgrade": q.get("upgrade"),
+                                "queue": {"quality": q.get("quality"), "size": None if q.get("episode_id") else q.get("size"), **{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
     if imports:
         last = imports[-1]
         extra = f" · {len(imports)} files" if len(imports) > 1 else ""
         old = next((h for h in reversed(hist) if h["kind"] == "deleted" and h.get("upgrade") and h["title"] == last["title"] and _together(h["ts"], last["ts"])), None)
-        was = f" · replaced {'the ' + old['quality'] if old['quality'] else 'an older'} file" if old else ""
-        out.append(_step("imported", "done", "Imported as an upgrade" if old else "Imported", (last["detail"] or "") + was + extra, last["ts"], ref_, href))
+        out.append(_step("imported", "done", "Imported as an upgrade" if old else "Imported", (_swapped(old["quality"], last["detail"] or "") if old else last["detail"] or "") + extra, last["ts"], ref_, href))
     elif (item.get("has_file") or (item.get("have") or 0) > 0) and (not queue or any(q.get("upgrade") for q in queue)):
         out.append(_step("imported", "done", "On disk", "Imported before history was kept", None, ref_, href))
     elif not queue and not grabs and not searching:
@@ -790,10 +792,11 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
                 state, what = "active", ""
             upgrade = bool(q.get("has_file") or (q.get("episode_id") is None and q.get("media_id") in on_disk))
             have = quality.get(q.get("media_id")) if upgrade and q.get("episode_id") is None else None
+            swap = _swapped(have, q["quality"]) if have and q.get("quality") else have and f"you have {have}"
             keys = _ref_keys(tl)
             union(keys)
             entries.append((keys[0], {"stage": "downloading", "upgrade": upgrade, "state": state, "ts": q.get("added") or now.isoformat(),
-                                      "detail": " · ".join(b for b in (what, q.get("label"), q.get("client"), have and f"you have {have}") if b),
+                                      "detail": " · ".join(b for b in (what, q.get("episode_id") and q.get("label"), swap, q.get("client")) if b),
                                       "what": " · ".join(b for b in (what, q.get("client")) if b),  # for several at once, where one episode's name would mislead
                                       "title": q.get("media_title"), "image": image_url(row, q.get("image")), "app": app_ref(row),
                                       "progress": q.get("progress"), "importing": _importing(q), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": short(q.get("reasons")), "ref": tl, **link(row, f"queue?id={q['id']}")}))

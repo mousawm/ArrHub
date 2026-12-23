@@ -71,7 +71,8 @@ async def app_status(iid: int, db: Session = Depends(get_db)):
 
 @router.get("/{iid}/queue")
 async def queue(iid: int, db: Session = Depends(get_db)):
-    return await _call(_row(db, iid), "queue")
+    row = _row(db, iid)
+    return await _call(row, "queue_view" if row.type in ("sonarr", "radarr") else "queue")
 
 
 @router.get("/{iid}/library")

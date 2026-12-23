@@ -81,8 +81,6 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
         b = r["badges"] if isinstance(r["badges"], dict) else {}
         health = (r["health"] or {}).get("data") if isinstance(r["health"], dict) else None
         notices = [{"tone": "warn", "text": f"{h.get('object')}: {h.get('issue')}" if h.get("object") else str(h.get("issue"))} for h in health or [] if isinstance(h, dict)]
-        if b.get("providers"):
-            notices.append({"tone": "warn", "text": f"{b['providers']} subtitle provider{'s are' if b['providers'] != 1 else ' is'} throttled. See Providers below."})
         if b.get("sonarr_signalr") not in (None, "", "LIVE") and s.get("sonarr_version"):
             notices.append({"tone": "info", "text": f"Bazarr's live connection to Sonarr is {str(b['sonarr_signalr']).lower()}; changes reach Bazarr on its next sync."})
         if b.get("radarr_signalr") not in (None, "", "LIVE") and s.get("radarr_version"):
@@ -94,7 +92,6 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
                                             ("Sonarr live sync", b.get("sonarr_signalr")), ("Radarr live sync", b.get("radarr_signalr"))]),
             info_section("Wanted", [("Episodes missing subtitles", b.get("episodes"), "warn" if b.get("episodes") else "ok"),
                                     ("Movies missing subtitles", b.get("movies"), "warn" if b.get("movies") else "ok"),
-                                    ("Health issues", b.get("status"), "warn" if b.get("status") else "ok"),
                                     ("Throttled providers", b.get("providers"), "warn" if b.get("providers") else "ok")]),
         ], "notices": notices, "_partial": self.partial_errors or None}
 

@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
 import { parseTitleParam, titleParam } from "@/lib/discover";
-import { downloadLabel, episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
+import { downloadLabel, episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, shownSteps, swapOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
@@ -39,7 +39,7 @@ export function LibraryContents({ t, kind }: { t: Timeline; kind: Kind }) {
         if (!app) return null;
         return kind === "series"
           ? <SeriesContents key={c.id} app={app} copy={c} title={title} showApp={copies.length > 1} />
-          : <MovieContents key={c.id} app={app} copy={c} title={title} coming={t.steps.find((s) => s.upgrade && s.app?.id === c.id)} showApp={copies.length > 1} />;
+          : <MovieContents key={c.id} app={app} copy={c} title={title} coming={shownSteps(t.steps).find((s) => s.queue && s.app?.id === c.id)} showApp={copies.length > 1} />;
       })}
     </section>
   );
@@ -232,7 +232,7 @@ function SeasonCounts({ s }: { s: Season }) {
 
 const episodeDownload = (d: NonNullable<Episode["download"]>, upgrade: boolean) => downloadLabel({
   attention: d.attention, waiting: d.state === "importPending" || ["queued", "paused", "delay"].includes(d.status ?? ""),
-  importing: d.state === "importPending" || d.state === "importing" || (d.progress ?? 0) >= 100, progress: d.progress, upgrade,
+  importing: d.state === "importPending" || d.state === "importing" || (d.progress ?? 0) >= 100, progress: d.progress, upgrade, to: d.quality,
 });
 
 function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
@@ -264,6 +264,23 @@ function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode
       )}
       {e.download?.attention && <Reasons reasons={e.download.reasons} app={app} tone="warn" className="basis-full sm:ps-[3.25rem]" />}
     </li>
+  );
+}
+
+/** The file on its way. On an upgrade it's right under the file it replaces, and laid out the same. */
+function NewFile({ step }: { step: TimelineStep }) {
+  const failed = step.state === "failed", swap = swapOf(step), Icon = failed ? TriangleAlert : swap ? CircleArrowUp : Download;
+  const what = swap?.next ?? [step.queue?.quality, step.queue?.size ? formatBytes(step.queue.size) : null].filter(Boolean).join(" · ");
+  return (
+    <div className={cn("mt-2 flex items-start gap-3 rounded-xl border p-3 text-sm", !swap && "mt-3", failed ? "border-warn/30 bg-warn/5" : "border-sky-500/30 bg-sky-500/5")}>
+      <Icon className={cn("mt-0.5 size-4 shrink-0", failed ? "text-warn" : "text-sky-500")} />
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">{[swap ? "New file" : "On its way", what].filter(Boolean).join(" · ")}</p>
+        {step.release && <p className="mt-0.5 break-all font-mono text-xs text-muted">{step.release}</p>}
+        <p className="mt-1 text-xs text-muted"><span className={failed ? "text-warn" : "text-sky-500"}>{downloadLabel({ ...step, attention: failed, waiting: step.state === "waiting", upgrade: false })}</span> · {swap ? "replaces the file above" : "in your library"} once it's imported</p>
+        {step.state === "active" && !step.importing && step.progress != null && <Bar value={step.progress} accent="#0ea5e9" label="New file progress" className="mt-2" />}
+      </div>
+    </div>
   );
 }
 
@@ -301,7 +318,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
   return (
     <Card className="p-5">
       <Heading app={app} title={title} showApp={showApp}>
-        {!ro && !d.has_file && (
+        {!ro && !d.has_file && !coming && (
           <Button size="sm" onClick={go} disabled={ask.isPending}>
             <Search /> {released ? "Search for it now" : "Monitor it"}
           </Button>
@@ -313,11 +330,10 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
           <div className="min-w-0">
             <p className="font-medium">On disk{d.file_quality ? ` · ${d.file_quality}` : ""}{d.file_resolution ? ` · ${d.file_resolution}` : ""}{d.size ? ` · ${formatBytes(d.size)}` : ""}</p>
             {d.file_path && <p className="mt-0.5 break-all font-mono text-xs text-muted">{d.file_path}</p>}
-            {coming && <p className={cn("mt-1 flex items-center gap-1.5 text-xs", coming.state === "failed" ? "text-warn" : "text-sky-500")}><CircleArrowUp className="size-3.5 shrink-0" />{downloadLabel({ ...coming, attention: coming.state === "failed", waiting: coming.state === "waiting", upgrade: true })}{coming.upgrade?.new ? ` · ${coming.upgrade.new}` : ""}</p>}
           </div>
           <span className="ms-auto"><LangBadges unit={unit} cov={cov.data} actions={actions} /></span>
         </div>
-      ) : (
+      ) : coming ? <NewFile step={coming} /> : (
         <div className={cn("mt-3 flex items-start gap-3 rounded-xl border p-3 text-sm", released ? "border-warn/30 bg-warn/5" : "border-border bg-bg-subtle/40")}>
           {released ? <CircleX className="mt-0.5 size-4 shrink-0 text-warn" /> : <CalendarClock className="mt-0.5 size-4 shrink-0 text-muted" />}
           <div>
@@ -331,6 +347,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
           </div>
         </div>
       )}
+      {d.has_file && coming?.upgrade && <NewFile step={coming} />}
       {d.has_file && <div className="mt-3"><WhatsMissing kind="movie" units={[unit]} gaps={gaps} cov={cov.data} actions={actions} /></div>}
       <p className="mt-3 text-xs text-faint">
         <button type="button" onClick={() => setDetails(true)} className="hover:text-fg hover:underline">Details and more actions</button>

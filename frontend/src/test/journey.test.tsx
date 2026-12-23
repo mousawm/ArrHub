@@ -28,7 +28,7 @@ describe("journey stages", () => {
     const now = currentStage(s);
     expect(s[now].key).toBe("download");
     expect(s[now].state).toBe("active");
-    expect(stageHint(s[now], names)).toMatch(/Downloading in qBittorrent/);
+    expect(stageHint(s[now], names)).toBe("Radarr puts it in your library once qBittorrent has downloaded it.");
   });
   it("fills in steps that must have happened and ends when it's ready to watch", () => {
     const s = journeyStages({ apps_considered: apps, steps: [step("requested", "pending", "Not requested"), step("added", "done"),
@@ -49,18 +49,18 @@ describe("journey stages", () => {
     expect(journeySummary(s)).toEqual({ lead: "Ready to watch", rest: "Search & grab: waiting" });
   });
   it("shows what's queued for a show that has other episodes already, and says a season pack once", () => {
-    const pack = [1, 2, 3].map((n) => step("downloading", "waiting", "Queued in download client", { detail: "0% · Pack", app: { id: 1, name: "Sonarr", type: "sonarr" },
+    const pack = [1, 2, 3].map((n) => step("downloading", "waiting", "Queued in download client", { detail: "0%", release: "Pack", app: { id: 1, name: "Sonarr", type: "sonarr" },
       queue: { id: n, media_title: "Show", label: `S01E0${n} · Name`, release: "Pack", download_id: "P", delayed: false } }));
-    const client = step("downloading", "waiting", "Queued in qBittorrent", { detail: "0% of 52.7 GB" });
+    const client = step("downloading", "waiting", "Queued in qBittorrent", { detail: "0% of 52.7 GB", download_id: "P" });
     const s = journeyStages({ apps_considered: ["sonarr", "qbittorrent", "jellyfin"], steps: [step("added", "done"), step("grabbed", "done"), ...pack, client, step("imported", "done"), step("available", "done")] }, "series");
     const now = s[currentStage(s)];
     expect([now.key, now.state, now.implied]).toEqual(["download", "waiting", false]);
     expect(journeySummary(s, 4)).toEqual({ lead: "Ready to watch", rest: "Download: waiting (3 episodes) · 4 episodes still missing" });
     const shown = shownSteps(now.steps);
-    expect(shown.map((x) => x.detail)).toEqual(["3 episodes (S01E01–E03) · 0% · Pack", "0% of 52.7 GB"]);
+    expect(shown.map((x) => x.detail)).toEqual(["3 episodes (S01E01–E03) · 0% of 52.7 GB"]);
     expect(shown[0].group).toHaveLength(3);
     pack[1].state = "failed"; // one that's different speaks for itself
-    expect(shownSteps(now.steps).map((x) => x.state)).toEqual(["waiting", "failed", "waiting"]);
+    expect(shownSteps(now.steps).map((x) => x.state)).toEqual(["waiting", "failed"]);
   });
   it("puts a show that is downloading an episode at the download step", () => {
     const s = journeyStages({ apps_considered: ["sonarr", "qbittorrent"], steps: [step("added", "done", "In Sonarr"), step("grabbed", "pending", "Waiting for a release"),
