@@ -201,7 +201,8 @@ function RuleCard({ r }: { r: Rule }) {
           </div>
           <div className="flex items-center gap-2">
             <Segmented label={r.label} value={r.mode} onChange={setMode} options={MODES} />
-            {r.fields.length > 0 && <Button size="icon-sm" variant="ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Settings for ${r.label}`}><ChevronDown className={cn("transition-transform", open && "rotate-180")} /></Button>}
+            {r.fields.length > 0 ? <Button size="icon-sm" variant="ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Settings for ${r.label}`}><ChevronDown className={cn("transition-transform", open && "rotate-180")} /></Button>
+              : <span className="size-8 shrink-0" aria-hidden />}
           </div>
         </div>
         {open && <RuleSettings key={JSON.stringify(r.params)} r={r} />}
