@@ -67,7 +67,7 @@ function Overview({ d }: { d: BrainState }) {
           <Stat label="Waiting for you" value={formatNumber(t.waiting)} tone={t.waiting ? "warn" : undefined} />
           <Stat label={`Done in ${t.days} days`} value={formatNumber(t.actions)} />
           <Stat label="Downloads removed" value={formatBytes(t.freed)} />
-          <Stat label="Searches and requests" value={formatNumber((t.by_rule.search ?? 0) + (t.by_rule.lists ?? 0))} />
+          <Stat label="Searches and requests" value={formatNumber((t.by_rule.search ?? 0) + (t.by_rule.search_all ?? 0) + (t.by_rule.lists ?? 0))} />
         </StatGrid>
       </Card>
       {d.enabled && d.notes.length > 0 && (

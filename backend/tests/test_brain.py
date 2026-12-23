@@ -367,3 +367,46 @@ def test_log_pages(authed):
     a = authed.get("/api/brain/log", params={"limit": 3}).json()
     b = authed.get("/api/brain/log", params={"limit": 3, "before": a["next"]}).json()
     assert [x["title"] for x in a["items"] + b["items"]] == ["4", "3", "2", "1", "0"] and b["next"] is None
+
+
+@respx.mock
+def test_search_all_missing_runs_on_a_schedule(authed):
+    w = World(authed)
+    w.missing = [{"id": 1, "title": "M1", "year": 2000, "tmdbId": 1, "isAvailable": True}]
+
+    def sent():
+        return [json.loads(c.request.content)["name"] for c in w.command.calls]
+    poller.summaries[w.radarr] = {"missing": 0}
+    w.run(authed, "search_all")
+    assert sent() == []                                  # nothing missing
+    poller.summaries[w.radarr] = {"missing": 12}
+    w.run(authed, "search_all", every_days=3)
+    w.run(authed, "search_all", every_days=3)
+    assert sent() == ["MissingMoviesSearch"]
+    log = authed.get("/api/brain/log").json()["items"]
+    assert log[0]["title"] == "12 movies missing in Radarr"
+    w.run(authed, "search", batch=5)                     # no small searches on top of the big one
+    assert sent() == ["MissingMoviesSearch"]
+    age("search-all:", hours=71)
+    w.run(authed, "search_all", every_days=3)
+    assert len(sent()) == 1
+    w.run(authed, "search", batch=5)                     # a day later the small ones go on
+    assert sent() == ["MissingMoviesSearch", "MoviesSearch"]
+    age("search-all:", hours=73)
+    w.run(authed, "search_all", every_days=3)
+    assert sent()[2:] == ["MissingMoviesSearch"]
+
+
+@respx.mock
+def test_search_all_missing_waits_when_it_should(authed):
+    w = World(authed)
+    poller.summaries[w.radarr] = {"missing": 12}
+    assert next(r for r in authed.get("/api/brain").json()["rules"] if r["id"] == "search_all")["mode"] == "off"
+    w.queue = [{"id": i, "movieId": i, "movie": {"title": "x"}, "downloadId": str(i), "status": "downloading"} for i in range(3)]
+    w.run(authed, "search_all", max_queue=2)
+    w.queue_down = True
+    w.run(authed, "search_all", max_queue=5)
+    assert not w.command.called
+    w.queue_down = False
+    d = w.run(authed, "search_all", mode="ask", max_queue=5)
+    assert not w.command.called and [s["title"] for s in d["suggestions"]] == ["12 movies missing in Radarr"]

@@ -455,8 +455,10 @@ class Search(Rule):
                 ctx.note(self.id, f"{a.name} already has {len(queue)} downloads, so nothing new is searched for", a)
                 continue
             run_key = f"search-run:{a.id}"
-            last = Memory.get(run_key)
+            last, sweep = Memory.get(run_key), Memory.get(f"search-all:{a.id}")
             if last and (hours_since(last.last, ctx.now) or 0) < every * 0.98:
+                continue
+            if sweep and (hours_since(sweep.last, ctx.now) or 0) < SWEEP_REST_H:
                 continue
             try:
                 units = await ctx.call(a, lambda c: c.wanted_units(bool(cfg["upgrades"])), 40)
@@ -493,7 +495,50 @@ class Search(Rule):
                         f"{_count(total, 'search', 'searches')} still open in {a.name}; these waited longest.", run, a.id, {"details": names, "app": a.name}, once=True)
 
 
-# ---- 5. subtitles, then translation ---------------------------------------------------------------------------
+# ---- 5. look for everything at once, now and then ---------------------------------------------------------------
+SWEEP_REST_H = 24  # the app is still working through a full search: no small ones on top. After that it knows what was searched.
+
+
+class SearchAll(Rule):
+    id = "search_all"
+    label = "Search all missing"
+    summary = "Has Radarr and Sonarr search for every missing movie and episode at once, on a schedule. Sends a lot of requests to your indexers."
+    needs = [("sonarr", "radarr")]
+    default_mode = "off"
+    params = [
+        Param("every_days", "Every", "number", 7, "days", 1, 90, 1, "Some indexers limit how many searches you can do in a day."),
+        Param("max_queue", "Skip while an app has more than", "number", 20, "downloads", 1, 1000, 1),
+    ]
+
+    async def propose(self, ctx: Context, cfg: dict[str, Any]) -> list[Proposal]:
+        out = []
+        every = max(1, int(cfg["every_days"])) * 24
+        for a in ctx.of("sonarr", "radarr"):
+            queue = (await ctx.queues()).get(a.id)
+            missing = (poller.summaries.get(a.id) or {}).get("missing")
+            if queue is None or read_only(a) or not missing:
+                continue
+            key = f"search-all:{a.id}"
+            last = Memory.get(key)
+            if last and (hours_since(last.last, ctx.now) or 0) < every:
+                continue
+            if len(queue) > int(cfg["max_queue"]):
+                ctx.note(self.id, f"{a.name} already has {len(queue)} downloads, so it isn't asked to search for everything", a)
+                continue
+            out.append(self._proposal(ctx, a, key, missing, last))
+        return out
+
+    def _proposal(self, ctx: Context, a: Integration, key: str, missing: int, last: Any) -> Proposal:
+        async def run() -> None:
+            await ctx.call(a, lambda c: c.run_action("search_missing"))
+            Memory.put(key, {})
+            poller.poke(a.id)
+        # one suggestion a day at most: saying no today doesn't mean never
+        return Proposal(self.id, f"search_all:{a.id}:{ctx.now:%Y%m%d}", f"{_count(missing, 'movie' if a.type == 'radarr' else 'episode')} missing in {a.name}", "Search for all of them now",
+                        f"The last full search was {duration(hours_since(last.last, ctx.now))} ago." if last else "The Brain hasn't searched for everything here yet.", run, a.id, {"app": a.name})
+
+
+# ---- 6. subtitles, then translation ---------------------------------------------------------------------------
 class Subtitles(Rule):
     id = "subtitles"
     label = "Find subtitles, then translate"
@@ -592,7 +637,7 @@ class Subtitles(Rule):
                         f"Bazarr hasn't found {lang['name']} subtitles for {duration(hours_since(mem.first, ctx.now))}.", run, ling.id, {"app": ling.name}, once=True)
 
 
-# ---- 6. tell the player about new files ---------------------------------------------------------------------------
+# ---- 7. tell the player about new files ---------------------------------------------------------------------------
 class Scan(Rule):
     id = "scan"
     label = "Show new imports in your player"
@@ -630,7 +675,7 @@ class Scan(Rule):
                         "Imported since the last scan.", run, m.id, {"details": names[:20], "app": m.name}, once=True)
 
 
-# ---- 7. don't let the disk fill up ----------------------------------------------------------------------------------
+# ---- 8. don't let the disk fill up ----------------------------------------------------------------------------------
 class Storage(Rule):
     id = "storage"
     label = "Pause downloads when the disk is nearly full"
@@ -680,4 +725,4 @@ class Storage(Rule):
                         "Pause until there's room" if pause else "Resume", f"{low[0] / GB:.0f} GB free at {low[2]} ({low[1]}).", run, client.id, {"app": client.name})
 
 
-RULES: dict[str, Rule] = {r.id: r for r in (Cleanup(), Stuck(), Imports(), Search(), Subtitles(), Scan(), Storage())}
+RULES: dict[str, Rule] = {r.id: r for r in (Cleanup(), Stuck(), Imports(), SearchAll(), Search(), Subtitles(), Scan(), Storage())}
