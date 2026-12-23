@@ -168,6 +168,11 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
         return {"ok": True}
 
     # ---- cross-app (timeline / search / activity) -----------------------------------------
+    async def everything(self) -> list[dict[str, Any]]:
+        """Every job, in the queue or in the history."""
+        return [*({"id": i["id"], "name": i["name"], "label": i["label"], "progress": i["progress"], "size": i["size"], "history": False, "path": None} for i in (await self.downloads())["items"] if i["id"]),
+                *({"id": i["id"], "name": i["name"], "label": i["status"], "progress": 100.0, "size": None, "history": True, "path": None} for i in (await self.history())["items"] if i["id"])]
+
     async def find_download(self, download_id: str) -> dict[str, Any] | None:
         d = await self.downloads()
         hit = next((i for i in d["items"] if i["id"] == download_id), None)

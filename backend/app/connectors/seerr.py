@@ -257,6 +257,25 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
                 "requests": sorted(reqs, key=lambda r: r["created_at"] or ""), "external": f"/{kind}/{int(tmdb_id)}",
                 "imdb": (d.get("externalIds") or {}).get("imdbId"), "tvdb": (d.get("externalIds") or {}).get("tvdbId")}
 
+    async def media_record(self, kind: str, tmdb_id: int) -> dict[str, Any]:
+        """What Seerr keeps about a title: its record, who asked for it, and the title's other ids."""
+        try:
+            d = await self.get(f"/api/v1/{'movie' if kind == 'movie' else 'tv'}/{int(tmdb_id)}")
+        except ConnectorError as e:
+            if e.kind != "not_found":
+                raise
+            d = {}
+        mi, ids = d.get("mediaInfo") or {}, d.get("externalIds") or {}
+        reqs = mi.get("requests") or []
+        return {"id": mi.get("id") if MEDIA_STATUS.get(mi.get("status")) != "blocklisted" else None, "requests": len(reqs),
+                "requested_by": [(q.get("requestedBy") or {}).get("displayName") for q in reqs], "tvdb": ids.get("tvdbId"), "imdb": ids.get("imdbId")}
+
+    async def remove_media(self, media_id: int) -> None:
+        """Forget a title with all its requests. It can be requested again."""
+        await self.request("DELETE", f"/api/v1/media/{int(media_id)}", expect_json=False)
+        for k in [k for k in self.memo if k == "pending" or k.startswith("title:")]:
+            self.memo.pop(k, None)
+
     async def search(self, q: str) -> list[dict[str, Any]]:
         from urllib.parse import quote
         data = await self.get(f"/api/v1/search?query={quote(q)}&page=1")

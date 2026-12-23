@@ -3,7 +3,7 @@ from typing import Any
 
 from ..reasons import explain_all, reason
 from .jellyfin_settings import JellyfinSettingsMixin
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref, same_title
 from .media_server import is_lan, quality_label, stream_totals
 
 WHERE = "In Jellyfin: Dashboard → Advanced → API Keys → '+' to create a key named ArrHub."
@@ -242,6 +242,26 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
         return {"file": {"path": hit.get("Path") or src.get("Path"), "size": src.get("Size"), "stub": hit.get("LocationType") == "Virtual" or bool(hit.get("IsPlaceHolder"))},
                 "id": hit.get("Id"), "title": hit.get("Name"), "added": hit.get("DateCreated"), "play_count": ud.get("PlayCount"),
                 "played": ud.get("Played"), "external": f"/web/#/details?id={hit.get('Id')}"}
+
+    async def owned(self, r: dict) -> list[dict[str, Any]]:
+        """Every entry of the title with exactly these ids. Looks through the whole library: its name here can be another one."""
+        data = await self.get("/Items", params={"Recursive": "true", "IncludeItemTypes": "Series" if r["type"] == "series" else "Movie", "Fields": "ProviderIds,Path"})
+        hits = [it for it in (data or {}).get("Items") or [] if it.get("Id") and same_title(r, self._ids(it), r["type"])]
+        if not hits:
+            return []
+        more = await self.get("/Items", params={"Ids": ",".join(it["Id"] for it in hits), "Fields": "Path,MediaSources"})
+        size = {it.get("Id"): sum(s.get("Size") or 0 for s in it.get("MediaSources") or []) for it in (more or {}).get("Items") or []}
+        return [{"id": it["Id"], "title": it.get("Name"), "path": it.get("Path"), "size": size.get(it["Id"]) or None} for it in hits]
+
+    async def remove_item(self, item_id: str) -> None:
+        """Delete an entry together with its files."""
+        if not ID_RE.match(item_id or ""):
+            raise ConnectorError("config", "Invalid item id")
+        await self.request("DELETE", f"/Items/{item_id}", expect_json=False, timeout=110)
+
+    async def path_gone(self, path: str) -> None:
+        """Have it look at one path again, instead of waiting for the next scan of everything."""
+        await self.request("POST", "/Library/Media/Updated", expect_json=False, json={"Updates": [{"Path": path, "UpdateType": "Deleted"}]})
 
     async def search(self, q: str) -> list[dict[str, Any]]:
         out = []
