@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, TypedDict
 
+from .redact import mask_secrets
+
 
 class Reason(TypedDict):
     why: str | None   # plain words; None when only the app's own message is known
@@ -100,7 +102,7 @@ _PATHS = re.compile(r"(?<!\w)(?:[A-Za-z]:)?[/\\][^\s\"']+")  # a file called "Ti
 
 
 def reason(why: str | None, fix: str | None = None, said: str | None = None) -> Reason:
-    return {"why": why, "fix": fix, "said": said}
+    return {"why": why, "fix": fix, "said": mask_secrets(said)}
 
 
 def explain(message: Any, app: str = "The app") -> Reason:

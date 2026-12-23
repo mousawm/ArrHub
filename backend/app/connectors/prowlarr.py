@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from ..reasons import Reason, explain, reason
+from ..redact import mask_secrets
 from .arr import ServarrConnector, iso, summarize_health
 from .arr_settings import ArrSettingsMixin
 from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
@@ -160,8 +161,8 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
             payload = payload.get("validationFailures") or payload.get("message") or payload.get("errorMessage") or []
         if isinstance(payload, list):
             msgs = [str(f.get("errorMessage") or f.get("message") or "") if isinstance(f, dict) else str(f) for f in payload]
-            return [m for m in msgs if m]
-        text = str(payload or "").strip()
+            return [mask_secrets(m) for m in msgs if m]
+        text = mask_secrets(str(payload or "").strip())
         return [text[:500]] if text else []
 
     async def indexer_test(self, ids: list[int] | None) -> list[dict[str, Any]]:
@@ -243,7 +244,7 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
         syncs = [c for c in r["commands"] or [] if c.get("name") == "ApplicationIndexerSync"]
         last = max(syncs, key=lambda c: c.get("queued") or "", default=None)
         return {"items": apps, "last_sync": self._command(last) if last else None,
-                "health": [{"type": h.get("type"), "source": h.get("source"), "message": h.get("message")} for h in r["health"] or []
+                "health": [{"type": h.get("type"), "source": h.get("source"), "message": mask_secrets(h.get("message"))} for h in r["health"] or []
                            if (h.get("source") or "").startswith("Application")]}
 
     async def application_test(self, app_id: int) -> dict[str, Any]:

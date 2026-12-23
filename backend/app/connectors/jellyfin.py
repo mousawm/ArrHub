@@ -2,6 +2,7 @@ import re
 from typing import Any
 
 from ..reasons import explain_all, reason
+from ..redact import mask_secrets
 from .jellyfin_settings import JellyfinSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref, same_title
 from .media_server import is_lan, quality_label, stream_totals
@@ -170,7 +171,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
             out.append({"id": t.get("Id"), "name": t.get("Name"), "category": t.get("Category"), "description": t.get("Description"),
                         "state": (t.get("State") or "Idle").lower(), "progress": t.get("CurrentProgressPercentage"),
                         "last": {"status": (last.get("Status") or "").lower() or None, "started": last.get("StartTimeUtc"), "ended": last.get("EndTimeUtc"),
-                                 "error": last.get("ErrorMessage"),
+                                 "error": mask_secrets(last.get("ErrorMessage")),
                                  "reasons": self._task_failed(last)} if last else None,
                         "triggers": len(t.get("Triggers") or []), "runnable": True})
         return sorted(out, key=lambda x: (x["category"] or "", x["name"] or ""))
@@ -216,7 +217,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
             raise ConnectorError("config", "Invalid log file name")
         resp = await self.get("/System/Logs/Log", params={"name": name}, expect_json=False)
         lines = resp.text.splitlines()
-        return {"name": name, "lines": lines[-400:], "truncated": len(lines) > 400, "total_lines": len(lines)}
+        return {"name": name, "lines": [mask_secrets(x) for x in lines[-400:]], "truncated": len(lines) > 400, "total_lines": len(lines)}
 
     # ---- cross-app (timeline / search / activity) -----------------------------------------
     @staticmethod
