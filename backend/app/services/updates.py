@@ -30,13 +30,16 @@ SETTINGS_KEY = "update:settings"  # {auto_check, allow_apply}
 PENDING_KEY = "update:pending"    # an update ArrHub asked Watchtower for
 LAST_KEY = "update:last"          # outcome of the last update
 CHECK_EVERY = timedelta(hours=24)
-PENDING_TIMEOUT = timedelta(minutes=15)
+PENDING_TIMEOUT = timedelta(minutes=10)  # the page and the call to Watchtower stop waiting then too
 NOTES_MAX = 20_000
 DEFAULTS = {"auto_check": True, "allow_apply": False}
 
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+STARTED = now()  # when this ArrHub started
 
 
 def _kv(db, key: str) -> dict:
@@ -107,6 +110,7 @@ async def check(db=None) -> dict:
 
 
 def status(db) -> dict:
+    _expire_pending(db)
     st = _kv(db, STATUS_KEY)
     rel = st.get("release")
     latest = rel["version"] if rel else None
@@ -118,7 +122,7 @@ def status(db) -> dict:
         "update_available": bool(latest and not is_dev(VERSION) and is_newer(latest, VERSION)),
         "checked_at": st.get("checked_at"), "error": st.get("error"), "repo": repo(), **cfg,
         "watchtower": {"configured": bool(wt["token"] and wt["url"]), "host": urlparse(wt["url"]).netloc if wt["url"] else None},
-        "pending": pending, "last": _kv(db, LAST_KEY) or None,
+        "pending": pending, "last": _last(db),
     }
 
 
@@ -214,16 +218,36 @@ def finish_pending() -> None:
         p = _kv(db, PENDING_KEY)
         if not p:
             return
-        started = datetime.fromisoformat(p["started_at"])
         if VERSION != p.get("from") or (p.get("to") and VERSION == p["to"]):
             _put(db, LAST_KEY, {"from": p.get("from"), "to": VERSION, "ok": True, "at": now().isoformat(timespec="seconds")})
             _put(db, PENDING_KEY, None)
             audit(db, None, None, "update.done", "ArrHub", {"from": p.get("from"), "to": VERSION, "by": p.get("by")})
-        elif now() - started > PENDING_TIMEOUT:
-            _put(db, LAST_KEY, {"from": p.get("from"), "to": p.get("to"), "ok": False, "at": now().isoformat(timespec="seconds"),
-                                "error": "ArrHub restarted on the same version. Check Watchtower's log."})
-            _put(db, PENDING_KEY, None)
-            audit(db, None, None, "update.failed", "ArrHub", {"from": p.get("from"), "to": p.get("to")})
+        else:
+            _expire_pending(db)
+
+
+def _expire_pending(db) -> None:
+    """Give up on an update that didn't arrive in time, so that another one can be started."""
+    from ..audit import audit
+    p = _kv(db, PENDING_KEY)
+    if not p:
+        return
+    started = datetime.fromisoformat(p["started_at"])
+    if now() - started <= PENDING_TIMEOUT:
+        return
+    what = "ArrHub restarted on the same version." if STARTED > started else f"The new version didn't arrive within {PENDING_TIMEOUT.seconds // 60} minutes."
+    _put(db, LAST_KEY, {"from": p.get("from"), "to": p.get("to"), "ok": False, "at": now().isoformat(timespec="seconds"),
+                        "error": f"{what} Check Watchtower's log."})
+    _put(db, PENDING_KEY, None)
+    audit(db, None, None, "update.failed", "ArrHub", {"from": p.get("from"), "to": p.get("to")})
+
+
+def _last(db) -> dict | None:
+    """How the last update went. A failed one is old news once ArrHub got to that version another way, such as by hand."""
+    last = _kv(db, LAST_KEY) or None
+    if last and not last.get("ok") and last.get("to") and not is_dev(VERSION) and not is_newer(last["to"], VERSION):
+        return None
+    return last
 
 
 class Scheduler:
@@ -251,10 +275,6 @@ class Scheduler:
                     from .alerts import run_alerts
                     await run_alerts()
                     log.info("Checked for ArrHub updates")
-                with SessionLocal() as db:
-                    p = _kv(db, PENDING_KEY)
-                    if p and now() - datetime.fromisoformat(p["started_at"]) > PENDING_TIMEOUT:
-                        finish_pending()
             except Exception:  # noqa: BLE001 - never let the loop die
                 log.exception("Update check failed")
             await asyncio.sleep(3600)

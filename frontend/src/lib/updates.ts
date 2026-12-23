@@ -12,7 +12,8 @@ export interface UpdateStatus {
 
 export const UPDATE_KEY = ["update-status"];
 export const useUpdateStatus = () =>
-  useQuery({ queryKey: UPDATE_KEY, queryFn: () => api<UpdateStatus>("/api/system/update"), staleTime: 30 * 60_000, refetchInterval: 60 * 60_000 });
+  useQuery({ queryKey: UPDATE_KEY, queryFn: () => api<UpdateStatus>("/api/system/update"), staleTime: 30 * 60_000,
+    refetchInterval: (q) => (q.state.data?.pending ? 10_000 : 60 * 60_000) }); // during an update, notice soon when ArrHub gives up on it
 
 /** Poll /api/health until ArrHub answers with `version` (it restarts during an update). */
 export async function waitForVersion(version: string | null, from: string, signal: AbortSignal, timeoutMs = 10 * 60_000): Promise<string> {
