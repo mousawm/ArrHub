@@ -117,6 +117,58 @@ describe("Discover", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add and request 1" }));
     await waitFor(() => expect(calls.find((c) => c.key === "POST /api/lists")?.body).toMatchObject({ source: "tmdb:movies_popular", limit: 10 }));
   });
+  const list = (over = {}) => ({ id: "ab", kind: "trakt_list", value: "mona/best", name: "Best sci-fi", mode: "manual", enabled: true, needs: "trakt", last: null, next: null, syncing: false, handled: {}, media: "both", limit: 10, every_hours: 12, min_rating: 0, min_year: null, ...over });
+  const listState = (lists: unknown[]) => ({ lists, keys: { tmdb: true, trakt: true }, provider: "tmdb", targets: { movie: target, series: target }, suggestions: [{ source: "tmdb-chart:movies_popular", label: "Popular movies", from: "TMDB" }] });
+  it("adds a list to pick from, opens it, and requests only what you click", async () => {
+    let added: unknown[] = [];
+    const calls = server({ "GET /api/lists": () => listState(added), "GET /api/discover/state": state(),
+      "POST /api/lists/preview": { name: "Popular movies", kind: "tmdb_chart", value: "x", items: [{ ...title(), verdict: "next", note: null }], counts: { next: 1, later: 0, have: 0, handled: 0, skip: 0 }, errors: [] },
+      "POST /api/lists": () => { added = [list()]; return added[0]; },
+      "GET /api/lists/ab/titles": { ...page([title(), title({ tmdb: 2, title: "Dune", status: { state: "available", app, item_id: 1, progress: null } })]), total: 2 },
+      "POST /api/discover/request": { via: "direct", app, state: "requested", message: "Added to Radarr" } });
+    show("/discover/lists", <DiscoverPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add list" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Popular movies" }));
+    await within(dialog).findByRole("button", { name: "Add and request 1" });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "I'll pick" }));
+    expect(within(dialog).queryByLabelText("New titles per sync")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Requested first")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add list" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Request Arrival" }));
+    expect(calls.find((c) => c.key === "POST /api/lists")?.body).toMatchObject({ mode: "manual" });
+    expect(screen.getByRole("heading", { name: "Best sci-fi" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request Dune" })).not.toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.key === "POST /api/discover/request").map((c) => c.body)).toEqual([expect.objectContaining({ tmdb: 329865 })]));
+  });
+  it("offers picking on a manual list, and syncing on an automatic one", async () => {
+    server({ "GET /api/lists": listState([list(), list({ id: "cd", name: "Popular", mode: "auto" })]) });
+    show("/discover/lists", <DiscoverPage />);
+    expect(await screen.findByRole("button", { name: "Pick titles from Best sci-fi" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Sync now" })).toHaveLength(1);
+    expect(screen.getAllByRole("switch").map((x) => x.getAttribute("aria-label"))).toEqual(["Pause Popular"]);
+  });
+  it("isn't blocked by a number whose field is hidden", async () => {
+    const calls = server({ "GET /api/lists": listState([list({ mode: "auto" })]) });
+    show("/discover/lists", <DiscoverPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Best sci-fi/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("New titles per sync"), { target: { value: "" } });
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "I'll pick" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.find((c) => c.key === "PUT /api/lists/ab")?.body).toMatchObject({ mode: "manual", limit: 10 }));
+  });
+  it("asks for the key a list needs", async () => {
+    server({ "GET /api/lists": { ...listState([list()]), keys: { tmdb: true, trakt: false } }, "GET /api/discover/state": state() });
+    show("/discover/lists/ab", <DiscoverPage />);
+    expect(await screen.findByLabelText("Trakt Client ID")).toBeInTheDocument();
+  });
+  it("says so when a list no longer exists", async () => {
+    server({ "GET /api/lists": listState([]), "GET /api/discover/state": state() });
+    show("/discover/lists/gone", <DiscoverPage />);
+    expect(await screen.findByText("This list is gone")).toBeInTheDocument();
+  });
 });
 
 describe("Connections", () => {

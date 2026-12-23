@@ -125,7 +125,7 @@ function Shelf({ id, label, s, open }: { id: string; label: string; s: DiscoverS
 // ---- one long list ---------------------------------------------------------------------------------
 type Pages = ReturnType<typeof useChart>;
 
-function Grid({ q, s, open, empty }: { q: Pages; s: DiscoverState; open: (p: string) => void; empty: string }) {
+export function Grid({ q, s, open, empty }: { q: Pages; s: DiscoverState; open: (p: string) => void; empty: string }) {
   const items = flat(q.data?.pages);
   if (q.isLoading) return <div className={GRID}>{Array.from({ length: 12 }, (_, i) => <Skeleton key={i} className="aspect-[2/3] rounded-2xl" />)}</div>;
   if (q.isError && !items.length) return <EmptyState icon={TriangleAlert} title="Couldn't load titles" action={<Button onClick={() => q.refetch()}><RefreshCw /> Retry</Button>}>{appErr(q.error)}</EmptyState>;

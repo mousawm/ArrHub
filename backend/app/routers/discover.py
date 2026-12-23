@@ -21,7 +21,7 @@ def enabled_rows(db: Session) -> list[Integration]:
     return db.query(Integration).filter(Integration.enabled.is_(True)).order_by(Integration.sort_order, Integration.id).all()
 
 
-def _fail(e: Exception) -> HTTPException:
+def fail(e: Exception) -> HTTPException:
     if isinstance(e, ConnectorError):
         return HTTPException(502, {"message": e.message, "kind": e.kind})
     if isinstance(e, TimeoutError):
@@ -50,7 +50,7 @@ async def chart(name: str, page: int = Query(1, ge=1, le=500), genre: int | None
     try:
         data = await catalog.chart(rows, name, page, genre)
     except READ_ERRORS as e:
-        raise _fail(e) from e
+        raise fail(e) from e
     items, errors = await catalog.annotate(data["items"], rows)
     return {**data, "id": name, "label": catalog.CHART_LABELS[name], "items": items, "errors": errors}
 
@@ -61,7 +61,7 @@ async def search(q: str = Query(min_length=2, max_length=100), page: int = Query
     try:
         data = await catalog.search(rows, q.strip(), page)
     except READ_ERRORS as e:
-        raise _fail(e) from e
+        raise fail(e) from e
     items, errors = await catalog.annotate(data["items"], rows)
     return {**data, "items": items, "errors": errors}
 
@@ -73,7 +73,7 @@ async def title(type: Literal["movie", "series"], tmdb: int | None = Query(None,
     try:
         return await catalog.detail(enabled_rows(db), type, tmdb, tvdb)
     except READ_ERRORS as e:
-        raise _fail(e) from e
+        raise fail(e) from e
 
 
 @router.get("/choices")

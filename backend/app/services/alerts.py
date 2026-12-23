@@ -303,6 +303,6 @@ def brain_candidates(enabled: set[int], now: datetime | None = None) -> list[Can
     st = lists.state()
     for x in lists.load():
         s = st.get(x["id"]) or {}
-        if x.get("enabled") and s and not s.get("ok"):
+        if lists.is_auto(x) and x.get("enabled") and s and not s.get("ok"):
             out.append(Candidate(f"brain-list:{x['id']}", "warning", "brain", f"List “{x['name']}” can't sync", s.get("error") or "", "/discover/lists", None))
     return out

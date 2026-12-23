@@ -222,6 +222,90 @@ def test_list_waits_when_the_library_is_unreachable(authed):
 
 
 @respx.mock
+def test_a_manual_list_shows_its_titles_and_requests_nothing(authed):
+    trakt_key(authed)
+    radarr(authed)
+    respx.get(f"{TR}/users/mona/lists/best/items").mock(return_value=ok([tk(5, "First"), tk(438631, "Dune"), tk(5, "First"), tk(3, "Bad", rating=3.0), tk(None, "No id"), tk(6, "Last")]))
+    post = respx.post(f"{R}/movie").mock(return_value=httpx.Response(201, json={"id": 99}))
+    row = authed.post("/api/lists", json={"source": "https://trakt.tv/users/mona/lists/best", "mode": "manual", "min_rating": 5}).json()
+    assert row["mode"] == "manual" and row["enabled"]
+    assert lists.due() == [] and not lists.syncing
+    res = authed.post(f"/api/lists/{row['id']}/sync")
+    assert res.status_code == 409 and "pick the titles" in res.json()["detail"]
+    p = authed.get(f"/api/lists/{row['id']}/titles").json()
+    assert [t["title"] for t in p["items"]] == ["First", "Dune", "Last"]
+    assert [bool(t["status"]) for t in p["items"]] == [False, True, False]
+    assert (p["page"], p["pages"], p["total"]) == (1, 1, 3)
+    assert not post.called
+    assert authed.get("/api/lists/nope/titles").status_code == 404
+
+
+@respx.mock
+def test_a_long_list_comes_in_pages(authed, monkeypatch):
+    monkeypatch.setattr(lists, "PAGE", 2)
+    trakt_key(authed)
+    radarr(authed)
+    respx.get(f"{TR}/users/mona/watchlist").mock(return_value=ok([tk(i, str(i)) for i in range(1, 6)]))
+    lid = authed.post("/api/lists", json={"source": "trakt.tv/users/mona/watchlist", "mode": "manual"}).json()["id"]
+    pages = [authed.get(f"/api/lists/{lid}/titles?page={n}").json() for n in (1, 2, 3)]
+    assert [[t["title"] for t in p["items"]] for p in pages] == [["1", "2"], ["3", "4"], ["5"]]
+    assert {p["pages"] for p in pages} == {3}
+
+
+@respx.mock
+def test_a_list_can_switch_between_automatic_and_manual(authed):
+    trakt_key(authed)
+    lists._save([{"id": "old", "kind": "trakt_watchlist", "value": "mona", "name": "Old", "enabled": True, "limit": 10, "every_hours": 12}])  # from before lists had a mode
+    assert authed.get("/api/lists").json()["lists"][0]["mode"] == "auto" and lists.due() == ["old"]
+    assert authed.put("/api/lists/old", json={"name": "Old", "mode": "manual"}).json()["mode"] == "manual"
+    assert lists.due() == []
+    assert authed.put("/api/lists/old", json={"name": "Renamed"}).json()["mode"] == "manual"  # not mentioned: not changed
+    assert authed.put("/api/lists/old", json={"name": "Old", "mode": "auto"}).json()["mode"] == "auto"
+    assert lists.due() == ["old"]
+
+
+@respx.mock
+@pytest.mark.parametrize("change", ["manual", "pause", "remove"])
+def test_a_running_sync_stops_when_the_list_changes(authed, change):
+    trakt_key(authed)
+    radarr(authed)
+    respx.get(f"{TR}/users/mona/watchlist").mock(return_value=ok([tk(i, str(i)) for i in range(1, 6)]))
+    respx.get(f"{R}/movie/lookup/tmdb").mock(side_effect=lambda r: ok({"title": "x", "tmdbId": int(r.url.params["tmdbId"])}))
+    lists._save([{"id": "a", "kind": "trakt_watchlist", "value": "mona", "name": "A", "mode": "auto", "enabled": True, "limit": 10}])
+
+    def add_movie(_):
+        if change == "remove":
+            lists.delete("a")
+        else:
+            lists.update("a", {"mode": "manual"} if change == "manual" else {"enabled": False})
+        return httpx.Response(201, json={"id": 99})
+    post = respx.post(f"{R}/movie").mock(side_effect=add_movie)
+    assert authed.post("/api/lists/a/sync").json()["requested"] == ["1"]
+    assert post.call_count == 1
+    assert ("a" in lists.state()) == (change != "remove")
+
+
+@respx.mock
+def test_a_paused_list_can_still_be_synced_by_hand(authed):
+    trakt_key(authed)
+    radarr(authed)
+    respx.get(f"{TR}/users/mona/watchlist").mock(return_value=ok([tk(1, "A"), tk(2, "B")]))
+    respx.get(f"{R}/movie/lookup/tmdb").mock(side_effect=lambda r: ok({"title": "x", "tmdbId": int(r.url.params["tmdbId"])}))
+    respx.post(f"{R}/movie").mock(return_value=httpx.Response(201, json={"id": 99}))
+    lists._save([{"id": "a", "kind": "trakt_watchlist", "value": "mona", "name": "A", "enabled": False, "limit": 10}])
+    assert authed.post("/api/lists/a/sync").json()["requested"] == ["A", "B"]
+
+
+def test_a_manual_list_raises_no_sync_alert(authed):
+    from app.services import alerts
+    lists._save([{"id": "a", "kind": "trakt_watchlist", "value": "mona", "name": "A", "mode": "auto", "enabled": True}])
+    lists._set_state("a", {"at": "2026-01-01T00:00:00+00:00", "ok": False, "error": "nope", "requested": [], "failed": []})
+    assert "can't sync" in str(alerts.brain_candidates(set()))
+    lists.update("a", {"mode": "manual"})
+    assert "can't sync" not in str(alerts.brain_candidates(set()))
+
+
+@respx.mock
 def test_backup_carries_keys_and_list_memory(authed):
     from app.db import ListItem, SessionLocal, User
     from app.services import backup

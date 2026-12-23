@@ -1,6 +1,7 @@
-"""Synced lists (D43): a Trakt list, a watchlist, a TMDB list or a chart whose titles are requested automatically.
+"""Lists (D43): a Trakt list, a watchlist, a TMDB list or a chart to follow.
 
-Each title is handled once. If it's removed from Radarr/Sonarr later, the list never brings it back.
+An automatic list requests its titles by itself. Each title is handled once: if it's removed from Radarr/Sonarr later,
+the list never brings it back. A manual list only shows its titles; nothing is requested until someone picks one.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ log = logging.getLogger("arrhub.lists")
 ITEMS_KEY, STATE_KEY = "lists:items", "lists:state"
 MAX_LISTS = 40
 FETCH_MAX = 500
+PAGE = 48
 BRAIN = SimpleNamespace(username="Brain")
 TRAKT_LABELS = {"trending": "Trending on Trakt", "popular": "Popular on Trakt", "anticipated": "Most anticipated on Trakt", "watched": "Most watched this week on Trakt"}
 _lock = asyncio.Lock()
@@ -111,7 +113,7 @@ def create(value: dict[str, Any]) -> dict[str, Any]:
     if len(items) >= MAX_LISTS:
         raise sources.SourceError(f"ArrHub keeps up to {MAX_LISTS} lists")
     if any(x["kind"] == value["kind"] and x["value"] == value["value"] for x in items):
-        raise sources.SourceError("You already sync this list")
+        raise sources.SourceError("You already follow this list")
     row = {"id": secrets.token_hex(4), **value}
     _save([*items, row])
     return row
@@ -137,6 +139,10 @@ def delete(lid: str) -> dict[str, Any] | None:
             db.query(ListItem).filter(ListItem.list_id == lid).delete()
             db.commit()
     return row
+
+
+def is_auto(cfg: dict[str, Any]) -> bool:
+    return cfg.get("mode") != "manual"  # lists from before there was a choice have no mode
 
 
 # ---- deciding ---------------------------------------------------------------------------------------
@@ -184,16 +190,35 @@ async def plan(rows: list[Integration], src: dict[str, str], cfg: dict[str, Any]
     return {"name": data["name"], "items": out, "counts": counts, "errors": errors}
 
 
-async def sync(lid: str) -> dict[str, Any]:
+async def titles(rows: list[Integration], cfg: dict[str, Any], page: int = 1) -> dict[str, Any]:
+    """The list's own titles a page at a time, in list order, with what you already have marked."""
+    data = await fetch(rows, {"kind": cfg["kind"], "value": cfg["value"]})
+    by_key: dict[str | None, dict[str, Any]] = {}
+    for t in data["items"]:
+        if not why_not(t, cfg):
+            by_key.setdefault(key_of(t), t)
+    found = list(by_key.values())
+    items, errors = await catalog.annotate(found[(page - 1) * PAGE:page * PAGE], rows)
+    return {"items": await catalog.fill_posters(rows, items, PAGE), "page": page, "pages": max(1, -(-len(found) // PAGE)), "total": len(found), "errors": errors}
+
+
+def _auto_list(lid: str) -> dict[str, Any]:
     cfg = next((x for x in load() if x["id"] == lid), None)
     if not cfg:
         raise sources.SourceError("That list no longer exists")
+    if not is_auto(cfg):
+        raise sources.SourceError("You pick the titles on this list yourself, so it doesn't sync")
+    return cfg
+
+
+async def sync(lid: str) -> dict[str, Any]:
+    _auto_list(lid)
     if lid in syncing:
         raise sources.SourceError("This list is already syncing")
     syncing.add(lid)
     try:
         async with _lock:  # one list at a time, so two lists can't request the same title twice
-            return await _sync(cfg)
+            return await _sync(_auto_list(lid))  # read again: it may have changed while it waited its turn
     finally:
         syncing.discard(lid)
 
@@ -213,6 +238,9 @@ async def _sync(cfg: dict[str, Any]) -> dict[str, Any]:
                 _remember(lid, t, "exists")
             if t["verdict"] != "next":
                 continue
+            now = next((x for x in load() if x["id"] == lid), None)
+            if not now or not is_auto(now) or (cfg.get("enabled") and not now.get("enabled")):
+                break  # removed, paused or switched to picking by hand since this sync began
             try:
                 r = await catalog.request_title(rows, t)
                 _remember(lid, t, "requested", r["message"])
@@ -228,7 +256,8 @@ async def _sync(cfg: dict[str, Any]) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001 - a broken list must not stop the others
         log.exception("List sync failed")
         result |= {"ok": False, "error": getattr(e, "message", None) or e.__class__.__name__}
-    _set_state(lid, result)
+    if any(x["id"] == lid for x in load()):
+        _set_state(lid, result)
     if result["requested"] or result["failed"]:
         with SessionLocal() as db:
             audit(db, None, BRAIN, "list.sync", cfg["name"], {"requested": result["requested"], "failed": len(result["failed"])})  # type: ignore[arg-type]
@@ -261,7 +290,7 @@ def due(now: datetime | None = None) -> list[str]:
     for x in load():
         last = (st.get(x["id"]) or {}).get("at")
         wait = timedelta(hours=x.get("every_hours") or 12) if (st.get(x["id"]) or {}).get("ok", True) else timedelta(hours=1)
-        if x.get("enabled") and (not last or now - datetime.fromisoformat(last) >= wait):
+        if is_auto(x) and x.get("enabled") and (not last or now - datetime.fromisoformat(last) >= wait):
             out.append(x["id"])
     return out
 
