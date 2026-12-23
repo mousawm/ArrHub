@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Timeline, TimelineStep } from "@/lib/crossapp";
 import {
-  currentStage, episodeRanges, gapsOf, journeyHref, journeyStages, journeySummary, langState, missingSummary, seasonsOf, shelfOf, stageActions, stageHint, unitOfEpisode, whereLabel,
+  currentStage, episodeRanges, gapsOf, journeyHref, journeyStages, journeySummary, langState, missingSummary, seasonsOf, shelfOf, sameDownload, stageHint, unitOfEpisode, whereLabel,
   type Coverage, type Episode, type JourneysData, type LibraryData, type LibraryTitle,
 } from "@/lib/journey";
 import { JourneyPage } from "@/pages/JourneyPage";
@@ -77,7 +77,6 @@ describe("journey stages", () => {
     const now = s[currentStage(s)];
     expect([now.key, now.state]).toEqual(["import", "failed"]);
     expect(s.find((x) => x.key === "download")).toMatchObject({ state: "done", implied: true });
-    expect(stageActions(now)).toEqual([{ label: "Import it by hand", to: "/app/2/manual-import?downloadId=ABC" }, { label: "Open the queue", to: "/app/2/queue?id=9" }]);
     expect(stageHint(now, names)).toContain("Radarr couldn't import it");
     expect(journeySummary(s)).toEqual({ lead: "Import: needs attention", rest: "3 of 5 steps done" });
   });
@@ -88,13 +87,11 @@ describe("journey stages", () => {
     expect(journeySummary(s)).toEqual({ lead: "In your library", rest: "" });
   });
 
-  it("offers one button per place", () => {
-    const app = (id: number, name: string) => ({ id, name, type: name.toLowerCase() });
-    const at = (...steps: TimelineStep[]) => { const s = journeyStages({ apps_considered: ["sonarr", "qbittorrent"], steps: [step("added", "done"), ...steps] }, "series"); return stageActions(s[currentStage(s)]); };
-    expect(at(step("downloading", "waiting", "Paused", { app: app(1, "Sonarr"), href: "/app/1/queue?id=9" }), step("downloading", "waiting", "Paused", { app: app(4, "qBittorrent"), href: "/app/4/queue?id=a" }))
-      .map((a) => a.label)).toEqual(["Open the Sonarr queue", "Open the qBittorrent queue"]);
-    const pack = (id: number) => step("downloading", "failed", "Blocked", { app: app(1, "Sonarr"), href: `/app/1/queue?id=${id}`, manual_import: "/app/1/manual-import?downloadId=P" });
-    expect(at(pack(1), pack(2)).map((a) => a.label)).toEqual(["Import it by hand", "Open the Sonarr queue"]);
+  it("knows which queue items are one download", () => {
+    const q = (id: number, download_id: string | null, app = 1) => step("downloading", "failed", "Blocked", { app: { id: app, name: "Sonarr", type: "sonarr" }, queue: { id, media_title: "Show", label: `S01E0${id}`, release: "r", download_id, delayed: false } });
+    const all = [q(1, "P"), q(2, "P"), q(3, "X"), q(4, "P", 2), q(5, null), q(6, null)];
+    expect(sameDownload(all[1], all).map((x) => x.queue!.id)).toEqual([1, 2]);
+    expect(sameDownload(all[4], all)).toEqual([all[4]]);
   });
 
   it("names where a title is in plain words", () => {

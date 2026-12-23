@@ -34,6 +34,7 @@ The Brain checks every 5 minutes and handles the chores between apps. Each rule 
 | Remove finished torrents | Deletes a torrent and its files once Sonarr/Radarr has imported it and it has seeded enough | Ratio 1 **or** 7 days; private trackers kept |
 | Replace stuck downloads | Gives up on torrents that make no progress, blocklists the release and searches for another | 12 h, or 2 h without metadata |
 | Clear dead imports | Replaces fakes and empty downloads, lets go of ones you already have in better quality | After 3 h |
+| Search all missing | Has Radarr and Sonarr search for everything missing at once, on a schedule. Off until you turn it on | Every 7 days |
 | Keep looking for missing titles | Searches a few titles at a time so indexers aren't flooded | 5 per app every 6 h |
 | Find subtitles, then translate | Asks Bazarr first; what still can't be found is translated by Lingarr | Translate after 24 h |
 | Pause downloads when the disk is nearly full | Pauses torrents when the download disk or a folder that holds your media runs low, and resumes the same ones when there's room | Below 25 GB free |
@@ -63,7 +64,7 @@ The Brain checks every 5 minutes and handles the chores between apps. Each rule 
   - Removing from the queue requires typing the title, and every write action is recorded in the audit log.
   - Setting an integration to **Read-only** hides all write controls and is also enforced by the server.
 - **Manual Import:**
-  - Start from a stuck queue item (**Import manually**) or browse folders as Sonarr/Radarr see them. Download folders and root folders are offered as shortcuts.
+  - **Scan** a download or a folder as Sonarr/Radarr see it, and what was found opens right under that line. **Import manually** in the Queue does the same there. Download folders and root folders are offered as shortcuts.
   - Each file shows why it was rejected. Match it to a series and episodes (or a movie), quality and languages, singly or in bulk, then choose Auto, Move or Copy.
   - ArrHub only submits files that came from a recent scan.
 - **LXC mapping:** pick the app's Proxmox container from a dropdown in its integration settings. The tab header then shows that container's live CPU and RAM, plus a **Restart LXC** button if power actions are enabled for Proxmox.
@@ -101,7 +102,7 @@ The Brain checks every 5 minutes and handles the chores between apps. Each rule 
 
 ### Media Timeline, search & activity
 - **Media Timeline:** follow one movie or episode across the whole stack: requested (Seerr) → added → grabbed (indexer) → downloading (qBittorrent/SABnzbd) → imported → subtitles (Bazarr) → translated (Lingarr) → available (Jellyfin/Plex). Each step has an icon and a text label, and links into ArrHub or the app. If an app is offline, the step shows as unknown with a banner instead of breaking the page.
-- **Media journey:** what needs you, what's on its way, and what arrived in the last 21 days, in that order. A download that can't be imported, or a grab that never arrived, goes to **Needs attention**. Open a title to see whether it's ready to watch, which step it's at, and a button to fix it when it's stuck. The **Movies** and **Shows** tabs list your whole library with what each title has and misses. **Search all missing** starts a search for every missing movie and episode in all your Radarr and Sonarr apps at once, after showing you how many there are.
+- **Media journey:** what needs you, what's on its way, and what arrived in the last 21 days, in that order. A download that can't be imported, or a grab that never arrived, goes to **Needs attention**. Open a title to see whether it's ready to watch, which step it's at, and fix it right there: approve a request, import by hand, block a release and search for another, pause or resume a download, retry a translation, or request a title you don't have yet. The **Movies** and **Shows** tabs list your whole library with what each title has and misses. **Search all missing** starts a search for every missing movie and episode in all your Radarr and Sonarr apps at once, after showing you how many there are.
 - **Global search:** the command palette (`Ctrl K`) searches titles across every configured app, grouped by app.
 - **Recent activity** on Home: grabs, imports, subtitles, approved requests, playback starts and LXC power events, newest first.
 

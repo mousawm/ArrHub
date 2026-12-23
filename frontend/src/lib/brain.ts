@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Captions, ClipboardX, HardDrive, ListPlus, MonitorPlay, RefreshCcwDot, SearchCheck, Trash2, type LucideIcon } from "lucide-react";
+import { Captions, ClipboardX, HardDrive, ListPlus, MonitorPlay, RefreshCcwDot, ScanSearch, SearchCheck, Trash2, type LucideIcon } from "lucide-react";
 import { api } from "./api";
 import { appErr } from "./apps";
 import type { AppRef, MediaRef } from "./crossapp";
@@ -8,10 +8,10 @@ import type { AppRef, MediaRef } from "./crossapp";
 export type Mode = "off" | "ask" | "auto";
 export const MODES: { value: Mode; label: string }[] = [{ value: "off", label: "Off" }, { value: "ask", label: "Ask me" }, { value: "auto", label: "Automatic" }];
 export const RULE_ICON: Record<string, LucideIcon> = {
-  cleanup: Trash2, stuck: RefreshCcwDot, imports: ClipboardX, search: SearchCheck, subtitles: Captions, scan: MonitorPlay, storage: HardDrive, lists: ListPlus,
+  cleanup: Trash2, stuck: RefreshCcwDot, imports: ClipboardX, search_all: ScanSearch, search: SearchCheck, subtitles: Captions, scan: MonitorPlay, storage: HardDrive, lists: ListPlus,
 };
 /** What saying yes to a suggestion does, on its button. */
-const VERB: Record<string, string> = { cleanup: "Remove", stuck: "Replace", imports: "Clear", search: "Search", subtitles: "Find", scan: "Scan" };
+const VERB: Record<string, string> = { cleanup: "Remove", stuck: "Replace", imports: "Clear", search_all: "Search all", search: "Search", subtitles: "Find", scan: "Scan" };
 export const verb = (rule: string) => VERB[rule] ?? "Do it";
 export type ParamValue = number | boolean | string;
 export interface RuleField { key: string; label: string; type: "number" | "bool" | "select"; unit: string; min: number; max: number; step: number; help: string; default: ParamValue; options: { value: string; label: string }[] }

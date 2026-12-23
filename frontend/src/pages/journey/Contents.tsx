@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, ChevronDown, CircleCheck, CircleX, Download, Lock, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { CalendarClock, ChevronDown, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
-import type { ArrCopy, Timeline } from "@/lib/crossapp";
-import { episodeState, gapsOf, langState, missingSummary, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
+import type { ArrCopy, MediaRef, Timeline } from "@/lib/crossapp";
+import { parseTitleParam, titleParam } from "@/lib/discover";
+import { episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
@@ -17,6 +17,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatBytes } from "@/lib/utils";
+import { ItemDrawer } from "@/pages/apps/arr/ItemDrawer";
+import { TitlePanel } from "@/pages/discover/TitlePanel";
 import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Coverage";
 
 type Kind = "movie" | "series";
@@ -28,18 +30,7 @@ export function LibraryContents({ t, kind }: { t: Timeline; kind: Kind }) {
   const copies = t.meta.arr_items ?? [];
   const arrName = kind === "movie" ? "Radarr" : "Sonarr";
   const title = t.meta.title ?? "this title";
-  if (!copies.length) {
-    const seerr = integrations.find((i) => i.enabled && i.type === "seerr");
-    return (
-      <Card className="p-5">
-        <h2 className="text-base font-semibold">In your library</h2>
-        <p className="mt-1 text-sm text-muted">
-          {title} isn't in {arrName} yet, so there's nothing on disk.{" "}
-          {seerr ? <>Request it in <Link to={`/app/${seerr.id}`} className="underline underline-offset-2 hover:text-fg">{seerr.name}</Link>, or add it in {arrName}.</> : `Add it in ${arrName} to start its journey.`}
-        </p>
-      </Card>
-    );
-  }
+  if (!copies.length) return <NotInLibrary r={{ ...t.ref, type: kind }} title={title} arrName={arrName} />;
   return (
     <section className="space-y-4" aria-label="In your library">
       {copies.map((c) => {
@@ -53,13 +44,24 @@ export function LibraryContents({ t, kind }: { t: Timeline; kind: Kind }) {
   );
 }
 
+/** Nothing tracks it yet: ask for it here, the way Discover does. */
+function NotInLibrary({ r, title, arrName }: { r: MediaRef; title: string; arrName: string }) {
+  const [asking, setAsking] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const own = r.tmdb || r.tvdb ? titleParam({ type: r.type, tmdb: r.tmdb ?? null, tvdb: r.tvdb ?? null }) : null;
+  return (
+    <Card className="p-5">
+      <h2 className="text-base font-semibold">In your library</h2>
+      <p className="mt-1 text-sm text-muted">{title} isn't in {arrName} yet, so there's nothing on disk.{!own && ` Add it in ${arrName} to start its journey.`}</p>
+      {own && <Button size="sm" className="mt-3" onClick={() => setAsking(own)}><Plus /> Request it</Button>}
+      <TitlePanel r={parseTitleParam(asking)} onClose={() => { setAsking(null); refreshJourney(qc); }} onOpen={setAsking} />
+    </Card>
+  );
+}
+
 function useGetMissing(app: Integration, itemId: number, kind: Kind) {
   const qc = useQueryClient();
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["app", app.id] });
-    qc.invalidateQueries({ queryKey: ["journey-library"] });
-    qc.invalidateQueries({ queryKey: ["timeline"] });
-  };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: ["app", app.id] }); refreshJourney(qc); };
   return useMutation({
     mutationFn: (a: Ask) => api<MissingResult>(`/api/apps/${app.id}/library/${itemId}/missing`, { method: "POST", json: a }),
     onSuccess: (r, a) => {
@@ -261,6 +263,8 @@ interface MovieDetail {
 function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: ArrCopy; title: string; showApp: boolean }) {
   const q = useApp<MovieDetail>(app.id, `library/${copy.item_id}`, { refetchMs: 60_000 });
   const ask = useGetMissing(app, copy.item_id, "movie");
+  const [details, setDetails] = useState(false);
+  const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const cov = useCoverage("movie", app.id, copy.item_id);
   const actions = useCoverageActions(cov.data, "movie", copy.item_id, title);
@@ -315,8 +319,9 @@ function MovieContents({ app, copy, title, showApp }: { app: Integration; copy: 
       )}
       {d.has_file && <div className="mt-3"><WhatsMissing kind="movie" units={[unit]} gaps={gaps} cov={cov.data} actions={actions} /></div>}
       <p className="mt-3 text-xs text-faint">
-        <Link to={`/app/${app.id}/library?item=${copy.item_id}`} className="hover:text-fg hover:underline">Open in {app.name}</Link>
+        <button type="button" onClick={() => setDetails(true)} className="hover:text-fg hover:underline">Details and more actions</button>
       </p>
+      {details && <ItemDrawer app={app} id={copy.item_id} onClose={() => { setDetails(false); refreshJourney(qc); }} />}
       {confirm && (
         <ConfirmDialog open onOpenChange={setConfirm} title={`Ask ${app.name} for ${title}?`} confirmLabel={released ? "Monitor and search" : "Monitor"}
           description={released ? `${app.name} will monitor it and search your indexers now.` : `${app.name} will monitor it and grab it once it's released.`}

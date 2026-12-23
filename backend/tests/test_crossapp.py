@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import httpx
 import respx
 
@@ -67,6 +69,8 @@ def test_timeline_links_every_app(authed):
     assert byk["grabbed"]["title"] == "Grabbed from NZBgeek"
     dl = [s for s in t["steps"] if s["key"] == "downloading"]
     assert any(s["href"] == f"/app/{ids['qbit']}/queue?id=abc" for s in dl) and any(s["href"] == f"/app/{ids['radarr']}/queue?id=77" for s in dl)
+    assert [s["download"] for s in dl if "download" in s] == [{"id": "abc", "name": "Dune.2021.2160p", "paused": False}]
+    assert [s["queue"]["id"] for s in dl if "queue" in s] == [77] and "request_id" not in byk["requested"]  # already approved
     assert byk["available"]["detail"] == "Ready to play" and "plays" not in byk["available"] and byk["available"]["external"].startswith("http://10.0.0.8:8096/web/")
     # Arabic is missing but Bazarr isn't searching: outstanding, not "in progress"
     assert byk["subtitles"]["state"] == "waiting" and "Arabic" in byk["subtitles"]["detail"]
@@ -201,3 +205,14 @@ def test_journeys_place_each_title_at_its_furthest_stage(authed):
     assert by["Arrival"]["image"] == f"/api/integrations/{ids['radarr']}/image?path=/MediaCover/6/poster-250.jpg"
     assert by["Game of Thrones"]["stage"] == "requested" and by["Game of Thrones"]["state"] == "waiting" and by["Game of Thrones"]["ref"]["tvdb"] == 121361
     assert [s["key"] for s in r["stages"]][0] == "requested"
+
+
+def test_steps_carry_what_can_be_done_about_them():
+    from app.services.crossapp import _client_ref, _lingarr_step
+    assert _client_ref({"id": "a", "name": "x", "state": "pausedDL", "group": "paused"}, "waiting") == {"download": {"id": "a", "name": "x", "paused": True}}
+    assert _client_ref({"id": "a", "name": "x", "state": "uploading", "group": "seeding"}, "done") == {}
+    assert _client_ref({"id": "a", "name": "x", "group": "error"}, "failed") == {}  # only in SABnzbd's history
+    row = SimpleNamespace(id=6, name="Lingarr", type="lingarr")
+    jobs = [{"id": 9, "status": "failed", "target": "ar"}, {"id": 8, "status": "failed", "target": "ar"}, {"id": 7, "status": "completed", "target": "fr"}]
+    t = {"media": None, "jobs": jobs, "targets": [{"code": "ar", "name": "Arabic"}]}
+    assert _lingarr_step(row, t, "Dune")["failed_jobs"] == [{"id": 9, "target": "Arabic"}]
