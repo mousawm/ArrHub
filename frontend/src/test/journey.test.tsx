@@ -40,6 +40,14 @@ describe("journey stages", () => {
     expect(s[currentStage(s)].key).toBe("available");
     expect(s[currentStage(s)].state).toBe("done");
   });
+  it("doesn't call a title downloaded because the media server lists it while Radarr has no file", () => {
+    const s = journeyStages({ apps_considered: apps, steps: [step("requested", "done"), step("added", "done", "In Radarr"), step("grabbed", "waiting", "Waiting for a release"),
+      step("available", "done", "Available in Jellyfin")] }, "movie");
+    const by = Object.fromEntries(s.map((x) => [x.key, x.state]));
+    expect([by.search, by.download, by.import]).toEqual(["waiting", "pending", "pending"]);
+    expect(s[currentStage(s)].key).toBe("search");
+    expect(journeySummary(s)).toEqual({ lead: "Ready to watch", rest: "Search & grab: waiting" });
+  });
   it("puts a show that is downloading an episode at the download step", () => {
     const s = journeyStages({ apps_considered: ["sonarr", "qbittorrent"], steps: [step("added", "done", "In Sonarr"), step("grabbed", "pending", "Waiting for a release"),
       step("downloading", "active", "Downloading", { progress: 65 })] }, "series");

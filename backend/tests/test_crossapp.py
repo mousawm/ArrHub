@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import httpx
+import pytest
 import respx
 
 from app.services import crossapp
@@ -221,3 +222,39 @@ def test_steps_carry_what_can_be_done_about_them():
     jobs = [{"id": 9, "status": "failed", "target": "ar"}, {"id": 8, "status": "failed", "target": "ar"}, {"id": 7, "status": "completed", "target": "fr"}]
     t = {"media": None, "jobs": jobs, "targets": [{"code": "ar", "name": "Arabic"}]}
     assert _lingarr_step(row, t, "Dune")["failed_jobs"] == [{"id": 9, "target": "Arabic"}]
+
+
+def test_a_newer_request_settles_a_declined_one():
+    from app.services.crossapp import _standing_requests
+    old = {"id": 1, "status": "declined", "is4k": False, "created_at": "2026-11-05T09:00:00Z"}
+    new = {"id": 2, "status": "approved", "is4k": False, "created_at": "2026-12-18T09:00:00Z"}
+    uhd = {"id": 3, "status": "declined", "is4k": True, "created_at": "2026-11-06T09:00:00Z"}
+    assert _standing_requests([new, old], "movie") == [(new, "declined")]
+    assert _standing_requests([old, uhd, new], "movie") == [(uhd, None), (new, "declined")]  # 4K is asked for on its own
+    assert [q for q, _ in _standing_requests([{**new, "created_at": "2026-10-01T09:00:00Z"}, old], "movie")][-1] == old  # declined last: that's the answer
+    assert _standing_requests([old, new], "series") == [(old, None), (new, None)]  # may be for another season
+
+
+@respx.mock
+@pytest.mark.parametrize("media,state,says", [
+    ({"Path": "/coming/Dune.mp4", "MediaSources": [{"Size": 5 * 1024**2}]}, "pending", "/coming/Dune.mp4 (5 MB)"),
+    ({"LocationType": "Virtual"}, "pending", "isn't the real thing"),
+    ({"Path": "/other/Dune.mkv", "MediaSources": [{"Size": 9000 * 1024**2}]}, "done", "/other/Dune.mkv (9,000 MB)"),
+])
+def test_listed_in_jellyfin_while_radarr_has_no_file(authed, media, state, says):
+    from app.services.poller import poller
+    setup_apps(authed)
+    poller.memo.clear()  # Radarr's library is remembered for a minute, also from the test before
+    mock_radarr()
+    respx.get(f"{R}/movie").mock(return_value=httpx.Response(200, json=[{"id": 4, "title": "Dune", "tmdbId": 438631, "year": 2021, "monitored": True, "hasFile": False}]))
+    respx.get(f"{R}/history/movie").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{SE}/movie/438631").mock(return_value=httpx.Response(200, json={"title": "Dune", "mediaInfo": {"requests": [
+        {"id": 1, "status": 3, "modifiedBy": {"displayName": "admin"}, "createdAt": "2024-01-01T09:00:00Z"},
+        {"id": 2, "status": 2, "modifiedBy": {"displayName": "admin"}, "createdAt": "2024-02-01T09:00:00Z"}]}}))
+    respx.get(f"{J}/Items").mock(return_value=httpx.Response(200, json={"Items": [{"Id": "j1", "Name": "Dune", "Type": "Movie", "ProviderIds": {"Tmdb": "438631"}, **media}]}))
+    steps = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()["steps"]
+    asked = [s for s in steps if s["key"] == "requested"]
+    assert [s["state"] for s in asked] == ["done"] and asked[0]["detail"].endswith("an earlier request was declined")
+    here = next(s for s in steps if s["key"] == "available")
+    assert here["state"] == state and says in here["detail"] and "Radarr has no file for it" in here["detail"]
+    assert next(s for s in steps if s["key"] == "grabbed")["title"] == "Waiting for a release"

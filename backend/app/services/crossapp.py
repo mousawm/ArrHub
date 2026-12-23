@@ -161,10 +161,11 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             if kind == "series" and not r.get("tvdb"):
                 r["tvdb"] = d.get("tvdb")
             meta["links"].append({"app": app_ref(row), **link(row, "requests", d["external"])})
-            for q in d["requests"]:
+            for q, earlier in _standing_requests(d["requests"], kind):
                 state = {"declined": "failed", "failed": "failed", "pending": "waiting"}.get(q["status"], "done")
                 steps.append(_step("requested", state, f"Requested{' (4K)' if q['is4k'] else ''}",
-                                   f"by {q['requested_by'] or 'someone'} · {q['status']}" + (f" by {q['modified_by']}" if q.get("modified_by") and q["status"] in ("approved", "declined") else ""),
+                                   f"by {q['requested_by'] or 'someone'} · {q['status']}" + (f" by {q['modified_by']}" if q.get("modified_by") and q["status"] in ("approved", "declined") else "")
+                                   + (f" · an earlier request was {earlier}" if earlier else ""),
                                    q["created_at"], app_ref(row), f"/app/{row.id}/requests", f"{web_base(row)}{d['external']}",
                                    extra={"request_id": q["id"]} if state == "waiting" else {"reasons": q.get("reasons") or []}))
         if not found and not errs:
@@ -281,7 +282,8 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             if not f:
                 steps.append(_step("available", "pending", f"Not in {mrow.name} yet", "", app=app_ref(mrow)))
                 continue
-            steps.append(_step("available", "done", f"Available in {mrow.name}", "Ready to play", _ts(f.get("added")), app_ref(mrow),
+            state, label, detail = _playable(f.get("file") or {}, kind, mrow.name, None if any(a["has_file"] for a in meta.get("arr_items", [])) else item_hits[0][0].name if item_hits else None)
+            steps.append(_step("available", state, label, detail, _ts(f.get("added")), app_ref(mrow),
                                None, f"{web_base(mrow)}{f['external']}" if f.get("external") else None))
             if f.get("external"):
                 meta["links"].append({"app": app_ref(mrow), "href": None, "external": f"{web_base(mrow)}{f['external']}"})
@@ -334,6 +336,35 @@ def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, An
                               "targets": t.get("targets") or [], "done": sorted({j.get("target") for j in done if j.get("target")})}
     return _step("translated", state, "Translation", " · ".join(parts), _ts(ts), app_ref(lrow),
                  f"/app/{lrow.id}/jobs" + (f"?q={quote(title)}" if newest else ""), extra=extra)
+
+
+def _standing_requests(requests: list[dict], kind: str) -> list[tuple[dict, str | None]]:
+    """The requests that still count, each with how an earlier one it replaced ended. Asking again after a request was
+    declined or failed settles that one. Requests for a series can be for other seasons, so there every one counts."""
+    out: list[tuple[dict, str | None]] = []
+    for q in sorted(requests, key=lambda q: q.get("created_at") or ""):
+        earlier = None
+        if kind == "movie":
+            old = [o for o, _ in out if o["is4k"] == q["is4k"] and o["status"] in ("declined", "failed")]
+            out = [x for x in out if x[0] not in old]
+            earlier = old[-1]["status"] if old else None
+        out.append((q, earlier))
+    return out
+
+
+STUB_BELOW = 100 * 1024**2  # no whole movie is this small: it's a trailer or a placeholder
+
+
+def _playable(file: dict, kind: str, server: str, lacks: str | None) -> tuple[str, str, str]:
+    """(state, title, detail) for a title a media server lists. `lacks` names the Sonarr/Radarr that has no file for it:
+    then the entry can be a placeholder, so say which file it is instead of promising that it plays."""
+    if not lacks:
+        return "done", f"Available in {server}", "Ready to play"
+    path, size = file.get("path"), file.get("size")
+    where = f" {server} has {path}" + (f" ({size / 1024**2:,.0f} MB)" if size else "") + "." if path else ""
+    if file.get("stub") or (kind == "movie" and size and size < STUB_BELOW):
+        return "pending", f"Only a placeholder in {server}", f"{lacks} has no file for it, and what {server} lists isn't the real thing.{where}"
+    return "done", f"Available in {server}", f"{lacks} has no file for it, so it didn't come from there.{where}"
 
 
 def _ts(v: Any) -> str | None:

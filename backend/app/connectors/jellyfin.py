@@ -223,7 +223,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
 
     async def _search_items(self, term: str, limit: int = 10) -> list[dict]:
         data = await self.get("/Items", params={"searchTerm": term, "Recursive": "true", "IncludeItemTypes": "Movie,Series",
-                                                "Limit": limit, "Fields": "ProviderIds,DateCreated,ProductionYear"})
+                                                "Limit": limit, "Fields": "ProviderIds,DateCreated,ProductionYear,Path,MediaSources"})
         return (data or {}).get("Items") or []
 
     async def find(self, r: dict) -> dict[str, Any] | None:
@@ -238,7 +238,9 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
         if not hit:
             return None
         ud = hit.get("UserData") or {}
-        return {"id": hit.get("Id"), "title": hit.get("Name"), "added": hit.get("DateCreated"), "play_count": ud.get("PlayCount"),
+        src = (hit.get("MediaSources") or [{}])[0]
+        return {"file": {"path": hit.get("Path") or src.get("Path"), "size": src.get("Size"), "stub": hit.get("LocationType") == "Virtual" or bool(hit.get("IsPlaceHolder"))},
+                "id": hit.get("Id"), "title": hit.get("Name"), "added": hit.get("DateCreated"), "play_count": ud.get("PlayCount"),
                 "played": ud.get("Played"), "external": f"/web/#/details?id={hit.get('Id')}"}
 
     async def search(self, q: str) -> list[dict[str, Any]]:

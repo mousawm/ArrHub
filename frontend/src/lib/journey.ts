@@ -94,8 +94,10 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
   // a later stage that's done or under way means earlier ones without news happened too
   // (e.g. imported before history was kept, or an episode is downloading while the series itself waits for more)
   const started = (s: JourneyStage) => ["download", "import"].includes(s.key) && ["waiting", "failed"].includes(s.state); // it's in the queue, so it was grabbed
+  // Sonarr/Radarr has the title but no file: that it's in the media server doesn't mean it was grabbed and downloaded
+  const noFile = byStage.get("added")?.some((s) => s.key === "added") && !byStage.has("import");
   for (let i = stages.length - 2; i >= 0; i--) {
-    const later = stages.slice(i + 1).some((s) => (s.state === "done" || s.state === "active" || started(s)) && s.key !== "subtitles" && s.key !== "translate");
+    const later = stages.slice(i + 1).some((s) => !(noFile && s.key === "available" && ["search", "download"].includes(stages[i].key)) && (s.state === "done" || s.state === "active" || started(s)) && s.key !== "subtitles" && s.key !== "translate");
     if (later && (stages[i].state === "pending" || stages[i].state === "waiting") && ["requested", "added", "search", "download"].includes(stages[i].key)) {
       if (stages[i].key === "requested" && stages[i].steps.length) continue; // "not requested" is a real answer, not a gap
       stages[i] = { ...stages[i], state: "done", implied: true };
