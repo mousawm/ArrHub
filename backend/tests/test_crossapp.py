@@ -261,11 +261,11 @@ def test_listed_in_jellyfin_while_radarr_has_no_file(authed, media, state, says)
 
 
 @pytest.mark.parametrize("d,state,says", [
-    ({"progress": 0.0, "size": 52.7 * 1024**3, "seeds_total": 0, "peers_total": 88, "name": "Pack"}, "waiting", "0% of 52.7 GB · 0 seeders, 88 still downloading it · Pack"),
+    ({"progress": 0.0, "size": 52.7 * 1024**3, "seeds_total": 0, "peers_total": 88, "name": "Pack"}, "waiting", "0% of 52.7 GB · 0 seeders, 88 still downloading it"),
     ({"progress": 40.0, "size": 2 * 1024**3, "dl_speed": 5 * 1024**2, "eta": 5400, "seeds_total": 1, "peers_total": 0}, "active", "40% of 2.0 GB · 5.0 MB/s · 1 h 30 min left · 1 seeder, 0 still downloading it"),
     ({"progress": 40.0, "dl_speed": 0, "eta": 8640000, "seeds_total": -1, "peers_total": -1}, "active", "40%"),
     ({"progress": 10.0, "time_left": "0:12:33", "dl_speed": None}, "active", "10% · 0:12:33 left"),
-    ({"progress": 100.0, "size": 1024**2, "seeds_total": 5, "peers_total": 5, "name": "x"}, "done", "100% of 1 MB · x"),
+    ({"progress": 100.0, "size": 1024**2, "seeds_total": 5, "peers_total": 5, "name": "x"}, "done", "100% of 1 MB"),
 ])
 def test_how_a_download_is_doing(d, state, says):
     assert crossapp._client_says(d, state) == says

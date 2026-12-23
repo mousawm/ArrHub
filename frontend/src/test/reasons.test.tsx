@@ -76,7 +76,7 @@ describe("The reason is on the line, without opening anything", () => {
     const body = (type: string, summary: Record<string, unknown>) => { const B = BODIES[type]; const app = integration(type, type); show(<B app={app} data={{ summary, history: [] } as never} size="m" />, app, {}); };
     body("sonarr", { queue: { total: 1, attention: 1, attention_items: [{ title: "Show.S01", reasons: [known] }] }, health: [{ type: "error", message: "First" }, { type: "error", message: "Second" }] });
     expect(screen.getByText("Sonarr found no video.")).toBeInTheDocument();
-    expect(screen.getByText("Second")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "2 health warnings" })).toHaveAttribute("title", "First\nSecond"); // said in full under Needs attention and on the Status page
     body("prowlarr", { failing: [{ name: "1337x", disabled_till: "2099-01-01T00:00:00Z", reasons: [{ why: "The site blocks it.", fix: null, said: null }] }] });
     expect(screen.getByText("The site blocks it.")).toBeInTheDocument();
     body("bazarr", { throttled: [{ name: "os", status: "TooManyRequests", retry: "1h", reasons: [{ why: "Too many requests.", fix: null, said: null }] }] });

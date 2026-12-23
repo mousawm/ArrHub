@@ -11,9 +11,9 @@ import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import { appErr } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
+import { DownloadFiles } from "@/components/DownloadFiles";
 import { AppErrors, Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
-import { UpgradeNote } from "@/components/UpgradeNote";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -174,7 +174,7 @@ function Overview() {
                   <span className="text-sm font-normal text-faint tabular">{list.length}{g.key === "finished" ? ` · last ${q.data!.days} days` : ""}</span>
                 </h2>
                 <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={g.title}>
-                  {cards.map((i, n) => <JourneyCard key={i.key} i={i} stages={q.data!.stages} index={n} integrations={integrations} />)}
+                  {cards.map((i, n) => <JourneyCard key={i.key} i={i} stages={q.data!.stages} index={n} />)}
                 </ul>
                 {list.length > cards.length && (
                   <div className="flex justify-center"><Button variant="secondary" size="sm" onClick={() => setAllFinished(true)}>Show more ({list.length - cards.length} left)</Button></div>
@@ -239,12 +239,12 @@ function HowItWorks({ integrations, startOpen }: { integrations: Integration[]; 
   );
 }
 
-function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stages: { key: string; label: string }[]; index: number; integrations: Integration[] }) {
+function JourneyCard({ i, stages, index }: { i: JourneyItem; stages: { key: string; label: string }[]; index: number }) {
   const st = STATE[i.state];
   const href = journeyHref(i.ref);
   const { search } = useLocation();
   const steps = cardSteps(i, stages);
-  const accent = integrations.find((x) => x.id === i.app.id)?.accent;
+  const filled = i.state === "active" && !i.importing ? i.progress : null; // the step it's at fills up as it downloads
   const body = (
     <>
       <div className="aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-bg-subtle">
@@ -257,12 +257,13 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
           <span className="min-w-0 truncate">{whereLabel(i)}</span>
         </p>
         {i.detail && <p className={cn("mt-1 break-words text-xs text-muted", i.group !== "attention" && i.state !== "failed" && "line-clamp-2")}>{i.detail}</p>}
-        {i.progress != null && i.state === "active" && !i.importing && <Bar value={i.progress} accent={accent || "#0ea5e9"} label={`${i.title} progress`} className="mt-2" />}
         <div className="mt-2 flex items-center gap-2">
           <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${steps.filter((s) => s.at !== "todo").length} of ${steps.length} ${i.upgrade ? "upgrade steps" : "steps"}`}>
             {steps.map((s) => (
-              <li key={s.key} title={s.label} className={cn("h-1.5 flex-1 rounded-full", s.at === "now" ? (i.state === "failed" ? "bg-err" : i.state === "done" ? "bg-ok" : i.state === "waiting" ? "bg-amber-500" : "bg-sky-500")
-                : s.at === "done" ? "bg-ok/60" : "bg-fg/10")} />
+              <li key={s.key} title={s.label} className={cn("h-1.5 flex-1 overflow-hidden rounded-full", s.at === "now" ? (i.state === "failed" ? "bg-err" : i.state === "done" ? "bg-ok" : i.state === "waiting" ? "bg-amber-500" : filled != null ? "bg-sky-500/25" : "bg-sky-500")
+                : s.at === "done" ? "bg-ok/60" : "bg-fg/10")}>
+                {s.at === "now" && filled != null && <span className="block h-full rounded-full bg-sky-500" style={{ width: `${Math.max(4, Math.min(100, filled))}%` }} />}
+              </li>
             ))}
           </ol>
           {i.ts && <time dateTime={i.ts} className="shrink-0 text-[11px] text-faint tabular">{timeAgo(i.ts)}</time>}
@@ -300,6 +301,8 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const names = appNames(integrations, t.apps_considered, r.type);
   const open = sel ?? now;
   const s = stages[open];
+  const shown = s ? shownSteps(s.steps) : [];
+  const alone = shown.length === 1; // then the heading above has said its name and state
   const accent = (id: number) => integrations.find((i) => i.id === id)?.accent ?? "";
   const summary = stages.length ? journeySummary(stages, r.type === "series" ? t.meta.arr_items?.[0]?.missing ?? 0 : 0) : null;
   // a problem that says what to do about itself doesn't need the general advice as well
@@ -363,35 +366,33 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                   <Pill tone={s.state === "done" ? "ok" : s.state === "failed" ? "err" : s.state === "active" ? "info" : s.state === "waiting" || s.state === "unknown" ? "warn" : "muted"}>{s.optional ? "Optional" : STATE[s.state].label}</Pill>
                   {open === now && s.state !== "done" && <Pill tone="info">You are here</Pill>}
                 </div>
-                <p className="mt-1 text-sm text-muted">{s.what}</p>
-                {hint && (
-                  <div className="mt-3 rounded-xl border border-border bg-bg-subtle/50 p-3 text-sm">
-                    <p><span className="font-medium">{s.state === "done" ? "What happened: " : s.state === "failed" ? "What to do: " : "What's next: "}</span>{hint}</p>
-                  </div>
-                )}
-                {s.steps.length > 0 && (
+                <p className="mt-1 text-sm text-muted">{hint && s.state === "failed" && <span className="font-medium text-fg">What to do: </span>}{hint || s.what}</p>
+                {shown.length > 0 && (
                   <ul className="mt-4 space-y-3">
-                    {shownSteps(s.steps).map((x, k) => (
+                    {shown.map((x, k) => {
+                      const named = !(alone && x.title === s.label), stated = !(alone && x.state === s.state && !s.optional);
+                      return (
                       <li key={k} className="rounded-xl border border-border/70 p-3 text-sm">
-                        <div className="flex flex-wrap items-baseline gap-x-2">
-                          <span className="font-medium">{x.title}</span>
-                          <span className={cn("text-xs", STATE[x.state].text)}>{STATE[x.state].label}</span>
+                        {(named || stated || x.ts) && <div className="flex flex-wrap items-baseline gap-x-2">
+                          {named && <span className="font-medium">{x.title}</span>}
+                          {stated && <span className={cn("text-xs", STATE[x.state].text)}>{STATE[x.state].label}</span>}
                           {x.ts && <time dateTime={x.ts} title={new Date(x.ts).toLocaleString()} className="ms-auto text-xs text-faint tabular">{timeAgo(x.ts)}</time>}
-                        </div>
+                        </div>}
                         {x.detail && <p className="mt-0.5 break-words text-muted">{x.detail}</p>}
-                        <UpgradeNote step={x} />
                         <Reasons reasons={x.reasons} app={x.app?.name} tone={x.state === "failed" ? "err" : "warn"} className="mt-1.5 text-[13px]" />
-                        {x.progress != null && x.state === "active" && <Bar value={x.progress} accent="#0ea5e9" label={`${x.title} progress`} className="mt-2 max-w-sm" />}
+                        {x.progress != null && x.state === "active" && !x.importing && <Bar value={x.progress} accent="#0ea5e9" label={`${x.title} progress`} className="mt-2" />}
+                        <DownloadFiles step={x} />
                         {(x.app || (x.external && x.key === "available")) && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
-                            {x.app && <span className="inline-flex items-center gap-1.5 text-faint"><AppIcon icon={meta[x.app.type]?.icon ?? ""} accent={accent(x.app.id)} size="xs" />{x.app.name}</span>}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
+                            {[x.app, x.via?.app].map((a) => a && <span key={a.id} className="inline-flex items-center gap-1.5 text-faint"><AppIcon icon={meta[a.type]?.icon ?? ""} accent={accent(a.id)} size="xs" />{a.name}</span>)}
                             {/* the one thing that can't be done here is watching it */}
                             {x.external && x.key === "available" && <a href={x.external} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted hover:text-fg"><ExternalLink className="size-3" />Watch in {x.app?.name ?? "the app"}</a>}
                           </div>
                         )}
-                        <StepActions step={x} steps={s.steps} app={integrations.find((i) => i.id === x.app?.id)} title={title} year={t.meta.year} />
+                        <StepActions step={x} steps={s.steps} app={integrations.find((i) => i.id === x.app?.id)} client={integrations.find((i) => i.id === x.via?.app?.id)} title={title} year={t.meta.year} />
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 )}
                 <div className="mt-4 flex flex-wrap gap-2">

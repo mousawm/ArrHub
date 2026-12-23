@@ -24,12 +24,12 @@ export function useJourneys() {
 }
 
 /** How a download is doing, in the same words on every page: waiting, downloading, importing. */
-export function downloadLabel(d: { attention?: boolean; waiting?: boolean; importing?: boolean; progress?: number | null; upgrade?: boolean }): string {
+export function downloadLabel(d: { attention?: boolean; waiting?: boolean; importing?: boolean; progress?: number | null; upgrade?: boolean; to?: string | null }): string {
   const w = d.attention ? "needs attention"
     : d.importing ? (d.waiting ? "waiting to import" : "importing")
     : d.waiting ? "waiting to download"
     : `downloading${d.progress != null ? ` ${Math.min(99, Math.round(d.progress))}%` : ""}`; // 100% is importing
-  return d.upgrade ? `Upgrade: ${w}` : w[0].toUpperCase() + w.slice(1);
+  return d.upgrade ? `Upgrade${d.to ? ` to ${d.to}` : ""}: ${w}` : w[0].toUpperCase() + w.slice(1);
 }
 
 /** Where a title is now, in words that need no legend. */
@@ -97,6 +97,9 @@ function stageOf(s: TimelineStep): StageKey | null {
   }
 }
 
+/** The state that counts among some steps, as they're shown: a download is as far as its client says, not Sonarr/Radarr's older news. */
+const stateOf = (steps: TimelineStep[]): StepState => { const shown = shownSteps(steps); return PRIORITY.find((p) => shown.some((s) => s.state === p)) ?? "pending"; };
+
 /** Collapse timeline steps into the fixed journey stages. Stages whose apps aren't configured are left out. */
 export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, kind: "movie" | "series"): JourneyStage[] {
   const live = t.steps.filter((s) => s.queue);
@@ -116,7 +119,7 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
     })
     .map((d) => {
       const steps = byStage.get(d.key) ?? [];
-      let state: StepState = steps.length ? PRIORITY.find((p) => steps.some((s) => s.state === p)) ?? "pending" : "pending";
+      let state = stateOf(steps);
       if (d.key === "added" && steps.some((s) => s.key === "added")) state = "done";
       return { ...d, state, steps, implied: false, optional: false };
     });
@@ -145,17 +148,16 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
 function upgradeStages(t: Pick<Timeline, "steps" | "apps_considered">): JourneyStage[] {
   const have = new Set(t.apps_considered);
   const of = (...keys: StageKey[]) => t.steps.filter((s) => keys.includes(stageOf(s)!));
-  const worst = (steps: TimelineStep[]): StepState => PRIORITY.find((p) => steps.some((s) => s.state === p)) ?? "pending";
   const stage = (key: StageKey, over: Partial<JourneyStage>): JourneyStage => ({ ...STAGES.find((d) => d.key === key)!, state: "pending", steps: [], implied: false, optional: false, upgrade: true, ...over });
   const swap = of("import").filter((s) => s.queue), get = of("download");
   return [
     stage("import", { key: "have", label: "On disk", what: "The file you have now. It stays, and you can watch it, until the new one takes its place.", state: "done",
       steps: [...of("requested").filter((s) => s.state !== "pending"), ...of("added"), ...of("import").filter((s) => !s.queue), ...of("available")] }),
     ...(["subtitles", "translate"] as const).filter((k) => STAGES.find((d) => d.key === k)!.apps.some((a) => have.has(a)))
-      .map((k) => stage(k, { steps: of(k), state: worst(of(k)), optional: worst(of(k)) === "pending" })),
+      .map((k) => stage(k, { steps: of(k), state: stateOf(of(k)), optional: stateOf(of(k)) === "pending" })),
     stage("search", { label: "New release", what: "A release to replace your file with is found and grabbed.", state: "done", steps: of("search") }),
-    stage("download", { steps: get, state: swap.length && !get.some((s) => s.queue) ? "done" : worst(get) }),
-    stage("import", { label: "Replace file", what: "The new file goes into the library and the old one is removed.", steps: swap, state: worst(swap) }),
+    stage("download", { steps: get, state: swap.length && !get.some((s) => s.queue) ? "done" : stateOf(get) }),
+    stage("import", { label: "Replace file", what: "The new file goes into the library and the old one is removed.", steps: swap, state: stateOf(swap) }),
   ];
 }
 
@@ -188,35 +190,51 @@ export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { l
 }
 const STATE_WORD: Record<StepState, string> = { done: "done", active: "in progress", waiting: "waiting", failed: "needs attention", pending: "not yet", unknown: "couldn't be checked" };
 
-/** What a download replaces, when the title is on disk already. Empty when it's the first file. */
-export function upgradeText(x: TimelineStep): string {
+/** The file a download replaces and what comes in its place, in the same words for both. Null when it's the first file. */
+export function swapOf(x: TimelineStep): { have: string; file: string | null; next: string } | null {
   const all = x.group ?? [x], ups = all.flatMap((s) => (s.upgrade ? [s.upgrade] : []));
-  if (!ups.length) return "";
-  const file = (q: string | null, size: number | null) => [q, size ? formatBytes(size) : null].filter(Boolean).join(" · ");
-  if (all.length > 1) {
-    const have = [...new Set(ups.map((u) => u.have).filter(Boolean))].join(" and ");
-    return `You already have ${ups.length === all.length ? `all ${all.length}` : `${ups.length} of these ${all.length}`} episodes${have ? ` in ${have}` : ""}. ${ups[0].new ? `This is ${ups[0].new}, and replaces them once it's imported.` : "The new files replace them once they're imported."}`;
-  }
-  const u = ups[0], have = file(u.have, u.size), now = file(u.new, u.new_size);
-  return `You already have it${have ? ` in ${have}` : ""}. ${now ? `This is ${now}, and replaces it` : "The new file replaces it"} once it's imported.`;
+  if (!ups.length) return null;
+  const say = (...bits: (string | null | undefined)[]) => bits.filter(Boolean).join(" · ") || "Quality unknown";
+  const u = ups[0], size = (n: number | null) => (n ? formatBytes(n) : null);
+  if (all.length < 2) return { have: say(u.have, size(u.size)), file: u.file ?? null, next: say(u.new, size(u.new_size)) };
+  const have = [...new Set(ups.map((q) => q.have).filter(Boolean))].join(" and ");
+  return { have: say(ups.length === all.length ? `All ${all.length} episodes` : `${ups.length} of these ${all.length} episodes`, have), file: null, next: say(u.new) };
 }
 
 /** The queue items that are one download: a season pack is in the queue once per episode. */
 export const sameDownload = (x: TimelineStep, steps: TimelineStep[]) =>
   (x.queue?.download_id ? steps.filter((s) => s.queue?.download_id === x.queue!.download_id && s.app?.id === x.app?.id) : [x]);
 
-/** Steps as they're shown: a season pack is in the queue once per episode, so what's the same for all of them is said once. */
+/** One download, told by both Sonarr/Radarr and its download client. The client knows best how it's going, until it's done or Sonarr/Radarr has a problem with it. */
+function withClient(x: TimelineStep, via: TimelineStep): TimelineStep {
+  const leads = x.state !== "failed" && !x.importing && via.state !== "done";
+  const name = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const more = via.release && name(via.release) !== name(x.release ?? "") ? via.release : null;
+  const ours = (x.reasons ?? []).filter((r) => !via.reasons?.some((v) => (v.fix ?? v.why) === (r.fix ?? r.why))); // the client's is the more precise one
+  return { ...x, via, title: leads ? via.title : x.title, state: leads ? via.state : x.state, progress: via.progress ?? x.progress,
+    detail: leads ? via.detail : [via.title, via.detail].filter(Boolean).join(" · "), release: [x.release, more].filter(Boolean).join(" · ") || null, reasons: [...ours, ...(via.reasons ?? [])] };
+}
+
+/**
+ * Steps as they're shown. A season pack is in the queue once per episode, so what's the same for all of them is said once,
+ * and a download is one step, not one for Sonarr/Radarr and another for the download client.
+ */
 export function shownSteps(steps: TimelineStep[]): TimelineStep[] {
   const like = (a: TimelineStep, b: TimelineStep) => a === b || (a.state === b.state && a.title === b.title && a.manual_import === b.manual_import && JSON.stringify(a.reasons ?? []) === JSON.stringify(b.reasons ?? []));
   const out: TimelineStep[] = [];
   const said = new Set<TimelineStep>();
+  const clients = new Map(steps.filter((s) => s.key === "downloading" && !s.queue && s.download_id).map((s) => [s.download_id!, s]));
+  for (const s of steps) if (s.queue?.download_id && clients.has(s.queue.download_id)) said.add(clients.get(s.queue.download_id)!);
   for (const x of steps) {
     if (said.has(x)) continue;
     const same = x.queue ? sameDownload(x, steps).filter((s) => like(s, x)) : [x];
     same.forEach((s) => said.add(s));
-    if (same.length < 2) { out.push(x); continue; }
+    const via = x.queue?.download_id ? clients.get(x.queue.download_id) : undefined;
+    if (via) clients.delete(x.queue!.download_id!);
+    const one = via ? withClient(x, via) : x;
+    if (same.length < 2) { out.push(one); continue; }
     const units = same.flatMap((s) => { const m = /S(\d+)E(\d+)/i.exec(s.queue!.label); return m ? [{ season: +m[1], episode: +m[2] } as Unit] : []; });
-    out.push({ ...x, detail: [`${same.length} episodes${units.length ? ` (${episodeRanges(units)})` : ""}`, x.detail].filter(Boolean).join(" · "), group: same });
+    out.push({ ...one, detail: [`${same.length} episodes${units.length ? ` (${episodeRanges(units)})` : ""}`, one.detail].filter(Boolean).join(" · "), group: same });
   }
   return out;
 }
@@ -236,6 +254,7 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     switch (k) {
       case "have:done": return `You have it already. The file stays where it is until ${n.arr} has imported the new one.`;
       case "search:done": return `A new release was picked and sent to ${n.client}.`;
+      case "download:active": return "The file you have stays, and you can watch it, until the new one is in place.";
       case "download:done": return `${n.client} finished the download. ${n.arr} replaces your file next.`;
       case "import:pending": return `Once the download finishes, ${n.arr} puts the new file in the library and removes the old one.`;
       case "import:waiting": return `Downloaded, but ${n.arr} hasn't replaced your file yet. If it stays here, import it by hand below.`;
@@ -254,7 +273,7 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     case "search:waiting": return `Monitored and waiting for a release that fits the quality profile. ${n.arr} checks the indexers' RSS feeds every 15 minutes or so; you can also search right away below.`;
     case "search:pending": return `Not monitored, so ${n.arr} won't look for it. Ask for it below to start.`;
     case "search:done": return `A release was picked and sent to ${n.client}.`;
-    case "download:active": return `Downloading in ${n.client}. Speed depends on seeders (torrents) or your Usenet provider.`;
+    case "download:active": return `${n.arr} puts it in your library once ${n.client} has downloaded it.`;
     case "download:waiting": return `Queued, paused or stalled in ${n.client}. If it doesn't move, resume it or pick another release below.`;
     case "download:failed": return `The download failed or needs attention. ${n.arr} grabs another release automatically when "Redownload failed" is on (Settings → Download clients). If the download is still listed below, you can block it and search for another.`;
     case "download:done": return `${n.client} finished the download.`;
@@ -331,7 +350,7 @@ export const SHELF: Record<Shelf, { label: string; tone: "ok" | "warn" | "muted"
 export interface Episode {
   id: number; season: number; episode: number; title: string | null; has_file: boolean; air_date: string | null; monitored: boolean; aired: boolean;
   quality: string | null; size: number | null; file: string | null;
-  download: { progress: number | null; status: string | null; state: string | null; attention: boolean; messages: string[]; reasons?: Reason[] } | null;
+  download: { quality?: string | null; progress: number | null; status: string | null; state: string | null; attention: boolean; messages: string[]; reasons?: Reason[] } | null;
 }
 export type EpisodeState = "have" | "downloading" | "missing" | "upcoming";
 export const episodeState = (e: Episode): EpisodeState => (e.has_file ? "have" : e.download ? "downloading" : e.aired ? "missing" : "upcoming");

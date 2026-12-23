@@ -131,7 +131,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                 "aired": bool(e.get("airDateUtc") and e["airDateUtc"] <= now),
                 "quality": ((f.get("quality") or {}).get("quality") or {}).get("name") if f else None,
                 "size": f.get("size") if f else None, "file": f.get("relativePath") if f else None,
-                "download": {"progress": q.get("progress"), "status": q.get("status"), "state": q.get("tracked_state"),
+                "download": {"quality": q.get("quality"), "progress": q.get("progress"), "status": q.get("status"), "state": q.get("tracked_state"),
                              "attention": q.get("attention"), "messages": q.get("messages"), "reasons": q.get("reasons")} if q else None,
             })
         return out
@@ -167,7 +167,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
         for e in eps or []:
             if e.get("hasFile"):
                 f = files.get(e.get("episodeFileId")) or {}
-                out[e.get("id")] = {"quality": ((f.get("quality") or {}).get("quality") or {}).get("name"), "size": f.get("size")}
+                out[e.get("id")] = {"quality": ((f.get("quality") or {}).get("quality") or {}).get("name"), "size": f.get("size"), "file": f.get("relativePath")}
         return out
 
     def _history_label(self, h: dict) -> str:

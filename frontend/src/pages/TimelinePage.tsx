@@ -10,10 +10,10 @@ import type { TranslateTarget } from "@/lib/subtitles";
 import { TranslateDialog } from "@/components/TranslateDialog";
 import { AppIcon } from "@/components/AppIcon";
 import { EventIcon, EVENT_KINDS } from "@/components/ActivityFeed";
+import { DownloadFiles } from "@/components/DownloadFiles";
 import { AppErrors, Reasons } from "@/components/Reasons";
 import { shownSteps } from "@/lib/journey";
 import { EmptyState } from "@/components/States";
-import { UpgradeNote } from "@/components/UpgradeNote";
 import { Bar } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -90,7 +90,7 @@ export function TimelinePage() {
       ) : (
         <Card className="p-5">
           <ol aria-label="Timeline steps" className="relative">
-            {shownSteps(t.steps).map((s, i, all) => <Step key={i} s={s} last={i === all.length - 1} index={i} icon={s.app ? icon(s.app.type) : ""} accent={s.app ? accents[s.app.id] ?? "" : ""}
+            {shownSteps(t.steps).map((s, i, all) => <Step key={i} s={s} last={i === all.length - 1} index={i} icon={icon} accents={accents}
               onTranslate={s.translate && !readOnly.has(s.translate.integration_id) ? () => setTranslate({ step: s, target: {
                 integrationId: s.translate!.integration_id, mediaType: s.translate!.media_type, mediaId: s.translate!.media_id, title: s.translate!.title } }) : undefined} />)}
           </ol>
@@ -121,9 +121,10 @@ export function TimelinePage() {
   );
 }
 
-function Step({ s, last, index, icon, accent, onTranslate }: { s: TimelineStep; last: boolean; index: number; icon: string; accent: string; onTranslate?: () => void }) {
+function Step({ s, last, index, icon, accents, onTranslate }: { s: TimelineStep; last: boolean; index: number; icon: (type: string) => string; accents: Record<number, string>; onTranslate?: () => void }) {
   const st = STATE[s.state];
   const Icon = st.icon;
+  const named = s.title !== STEP_LABEL[s.key] || !s.detail; // the label above says it already
   return (
     <motion.li initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * 0.04, 0.3) }}
       className="relative flex gap-4 pb-6 last:pb-0" data-state={s.state} data-step={s.key}>
@@ -135,16 +136,20 @@ function Step({ s, last, index, icon, accent, onTranslate }: { s: TimelineStep; 
           <span className={cn("text-[11px] font-medium", st.cls)}>{st.label}</span>
           {s.ts && <time dateTime={s.ts} title={new Date(s.ts).toLocaleString()} className="ms-auto text-xs text-faint tabular">{timeAgo(s.ts)}</time>}
         </div>
-        <p className="mt-0.5 font-medium">{s.title}</p>
-        {s.detail && <p className="mt-0.5 break-words text-sm text-muted">{s.detail}</p>}
-        <UpgradeNote step={s} />
+        <p className="mt-0.5 font-medium">{named ? s.title : s.detail}</p>
+        {named && s.detail && <p className="mt-0.5 break-words text-sm text-muted">{s.detail}</p>}
         <Reasons reasons={s.reasons} app={s.app?.name} tone={s.state === "failed" ? "err" : "warn"} className="mt-1.5 text-[13px]" />
-        {s.progress != null && s.state === "active" && <Bar value={s.progress} accent="#0ea5e9" label={`${s.title} progress`} className="mt-2 max-w-sm" />}
+        {s.progress != null && s.state === "active" && !s.importing && <Bar value={s.progress} accent="#0ea5e9" label={`${s.title} progress`} className="mt-2 max-w-sm" />}
+        <DownloadFiles step={s} />
         {onTranslate && <Button size="sm" className="mt-2" onClick={onTranslate}><Wand2 /> Translate…</Button>}
-        {(s.app || s.href || s.external) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
-            {s.app && <span className="inline-flex items-center gap-1.5 text-faint"><AppIcon icon={icon} accent={accent} size="xs" />{s.app.name}</span>}
-            {s.href && <Link to={s.href} className="text-muted underline-offset-2 hover:text-fg hover:underline">View in ArrHub</Link>}
+        {(s.app || s.external) && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+            {[s, s.via].map((x) => {
+              if (!x?.app) return null;
+              const name = <><AppIcon icon={icon(x.app.type)} accent={accents[x.app.id] ?? ""} size="xs" />{x.app.name}</>;
+              return x.href ? <Link key={x.app.id} to={x.href} className="inline-flex items-center gap-1.5 text-muted underline-offset-2 hover:text-fg hover:underline">{name}</Link>
+                : <span key={x.app.id} className="inline-flex items-center gap-1.5 text-faint">{name}</span>;
+            })}
             {s.external && <a href={s.external} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted hover:text-fg"><ExternalLink className="size-3" />Open app</a>}
           </div>
         )}

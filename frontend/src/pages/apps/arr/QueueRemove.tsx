@@ -16,6 +16,7 @@ export function QueueRemoveDialog({ app, items, blocklist = false, onClose, onDo
   app: Integration; items: QueueRef[]; blocklist?: boolean; onClose: () => void; onDone?: () => void;
 }) {
   const qc = useQueryClient();
+  const releases = [...items.reduce((m, i) => m.set(i.release, (m.get(i.release) ?? 0) + 1), new Map<string, number>())]; // a season pack is in the queue once per episode
   const [opts, setOpts] = useState<RemoveOpts>({ remove_from_client: true, blocklist, skip_redownload: false });
   const remove = useMutation({
     mutationFn: () => api(`/api/apps/${app.id}/queue/remove`, { method: "POST", json: { ids: items.map((i) => i.id), ...opts, labels: items.map((i) => `${i.media_title} ${i.label}`.trim()) } }),
@@ -30,7 +31,7 @@ export function QueueRemoveDialog({ app, items, blocklist = false, onClose, onDo
   return (
     <ConfirmDialog open onOpenChange={(o) => !o && onClose()} destructive busy={remove.isPending}
       title={items.length === 1 ? `Remove "${items[0].media_title}" from the queue?` : `Remove ${items.length} items from the queue?`}
-      description={<ul className="mt-1 max-h-28 space-y-0.5 overflow-auto text-xs">{items.slice(0, 6).map((i) => <li key={i.id} className="truncate">• {i.release}</li>)}{items.length > 6 && <li>…and {items.length - 6} more</li>}</ul>}
+      description={<ul className="mt-1 max-h-28 space-y-0.5 overflow-auto text-xs">{releases.slice(0, 6).map(([name, n]) => <li key={name} className="truncate">• {n > 1 ? `${n} × ` : ""}{name}</li>)}{releases.length > 6 && <li>…and {releases.length - 6} more</li>}</ul>}
       diff={[{ field: "In queue", from: `${items.length} item${items.length === 1 ? "" : "s"}`, to: "removed" },
         ...(opts.remove_from_client ? [{ field: "Download client", from: "kept", to: "deleted (with data)" }] : []),
         ...(opts.blocklist ? [{ field: "Release", from: "allowed", to: "blocklisted" }] : [])]}

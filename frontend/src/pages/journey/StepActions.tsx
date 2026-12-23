@@ -13,14 +13,15 @@ import { ScanResults } from "@/pages/apps/arr/ScanResults";
 import { RequestDecision, type Decision } from "@/pages/apps/seerr/RequestDecision";
 
 /** What can be done about one step, done right here: nothing in it leaves the journey. */
-export function StepActions({ step: x, steps, app, title, year }: { step: TimelineStep; steps: TimelineStep[]; app: Integration | undefined; title: string; year: number | null }) {
-  if (!app || isReadOnly(app)) return null;
+export function StepActions({ step: x, steps, app, client, title, year }: { step: TimelineStep; steps: TimelineStep[]; app: Integration | undefined; client?: Integration; title: string; year: number | null }) {
+  const pause = x.via?.download && client && !isReadOnly(client) ? <PauseButton app={client} d={x.via.download} /> : null;
+  if (!app || isReadOnly(app)) return pause && <Row>{pause}</Row>;
   if (x.request_id) return <RequestActions app={app} item={{ id: x.request_id, title, year }} />;
   if (x.queue) {
     const all = sameDownload(x, steps); // a season pack is in the queue once per episode
-    return all[0] === x || x.group?.includes(all[0]) ? <QueueActions app={app} steps={all} /> : <p className="mt-1.5 text-xs text-faint">Part of the same download as {all[0].queue!.label || "above"}.</p>;
+    return all[0].queue!.id === x.queue.id || x.group?.includes(all[0]) ? <QueueActions app={app} steps={all}>{pause}</QueueActions> : <p className="mt-1.5 text-xs text-faint">Part of the same download as {all[0].queue!.label || "above"}.</p>;
   }
-  if (x.download) return <ClientActions app={app} d={x.download} />;
+  if (x.download) return <Row><PauseButton app={app} d={x.download} /></Row>;
   if (x.failed_jobs?.length) return <RetryTranslation app={app} jobs={x.failed_jobs} />;
   return null;
 }
@@ -45,7 +46,8 @@ function RequestActions({ app, item }: { app: Integration; item: { id: number; t
   );
 }
 
-function QueueActions({ app, steps }: { app: Integration; steps: TimelineStep[] }) {
+/** `children`: what else can be done about the same download, in its client. */
+function QueueActions({ app, steps, children }: { app: Integration; steps: TimelineStep[]; children?: React.ReactNode }) {
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState<"remove" | "blocklist" | null>(null);
   const refresh = useRefresh();
@@ -63,6 +65,7 @@ function QueueActions({ app, steps }: { app: Integration; steps: TimelineStep[] 
         )}
         {delayed.length > 0 && <Button size="sm" onClick={() => grab.mutate(delayed)} disabled={grab.isPending}><Download /> Grab now</Button>}
         <Button size="sm" onClick={() => setRemoving("blocklist")}><Ban /> Blocklist & search again</Button>
+        {children}
         <Button size="sm" variant="ghost" onClick={() => setRemoving("remove")}><Trash2 /> Remove</Button>
       </Row>
       {importId && importing && <div className="mt-3 overflow-hidden rounded-xl border border-border bg-card"><ScanResults app={app} source={{ kind: "download", id: importId }} /></div>}
@@ -71,7 +74,7 @@ function QueueActions({ app, steps }: { app: Integration; steps: TimelineStep[] 
   );
 }
 
-function ClientActions({ app, d }: { app: Integration; d: NonNullable<TimelineStep["download"]> }) {
+function PauseButton({ app, d }: { app: Integration; d: NonNullable<TimelineStep["download"]> }) {
   const qc = useQueryClient();
   const refresh = useRefresh();
   const act = useMutation({
@@ -81,9 +84,7 @@ function ClientActions({ app, d }: { app: Integration; d: NonNullable<TimelineSt
     onSettled: () => { qc.invalidateQueries({ queryKey: ["app", app.id, "downloads"] }); refresh(); },
   });
   return (
-    <Row>
-      <Button size="sm" onClick={() => act.mutate(d.paused ? "resume" : "pause")} disabled={act.isPending}>{d.paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</Button>
-    </Row>
+    <Button size="sm" onClick={() => act.mutate(d.paused ? "resume" : "pause")} disabled={act.isPending}>{d.paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</Button>
   );
 }
 

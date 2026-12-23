@@ -35,7 +35,7 @@ describe("TimelinePage", () => {
     expect(steps.map((s) => s.getAttribute("data-state"))).toEqual(["done", "active", "unknown"]);
     expect(within(steps[1]).getByText("In progress")).toBeInTheDocument();
     expect(within(steps[1]).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
-    expect(within(steps[1]).getByRole("link", { name: "View in ArrHub" })).toHaveAttribute("href", "/app/2/queue?id=7");
+    expect(within(steps[1]).getByRole("link", { name: "Radarr" })).toHaveAttribute("href", "/app/2/queue?id=7");
     expect(screen.getByRole("status")).toHaveTextContent("Jellyfin: Connection refused");
   });
 });

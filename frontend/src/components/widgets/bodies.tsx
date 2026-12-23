@@ -15,13 +15,14 @@ export interface BodyProps { app: Integration; data: WidgetData; size: LayoutIte
 
 const big = (size: string) => size !== "s";
 
-function HealthLine({ items }: { items?: { type: string; message: string; source?: string }[] }) {
+/** The messages themselves are under "Needs attention" on Home and on the app's Status page. */
+function HealthLine({ app, items }: { app: Integration; items?: { message: string }[] }) {
   if (!items?.length) return null;
   return (
-    <div className="mt-3 flex items-start gap-2 rounded-lg border border-warn/20 bg-warn/[0.06] px-2.5 py-2 text-xs">
-      <AlertTriangle className="mt-px size-3.5 shrink-0 text-warn" />
-      <span className="min-w-0"><strong className="font-semibold">{items.length} health {items.length === 1 ? "warning" : "warnings"}</strong>{items.slice(0, 3).map((h, k) => <span key={k} className="mt-0.5 block break-words text-muted">{h.message}</span>)}{items.length > 3 && <span className="mt-0.5 block text-faint">and {items.length - 3} more</span>}</span>
-    </div>
+    <Link to={`/app/${app.id}/status`} title={items.map((h) => h.message).join("\n")} className="mt-3 flex items-center gap-1.5 text-xs text-muted hover:text-fg hover:underline">
+      <AlertTriangle className="size-3.5 shrink-0 text-warn" />
+      {items.length} health {items.length === 1 ? "warning" : "warnings"}
+    </Link>
   );
 }
 
@@ -50,7 +51,7 @@ export function ArrBody({ app, data, size }: BodyProps) {
         <Stat label={isSonarr ? "Next 7 days" : "Next 30 days"} value={formatNumber(s.upcoming_count)} />
       </StatGrid>
       <Problems title="Needs attention" items={q.attention_items} max={big(size) ? 3 : 1} tone="warn" />
-      <HealthLine items={s.health} />
+      <HealthLine app={app} items={s.health} />
       {big(size) && (
         <Section title="Upcoming">
           {s.upcoming?.length ? (
@@ -66,7 +67,7 @@ export function ArrBody({ app, data, size }: BodyProps) {
   );
 }
 
-export function ProwlarrBody({ data, size }: BodyProps) {
+export function ProwlarrBody({ app, data, size }: BodyProps) {
   const s = data.summary ?? {};
   const failing = s.failing ?? [];
   return (
@@ -78,7 +79,7 @@ export function ProwlarrBody({ data, size }: BodyProps) {
         <Stat label="Grabs today" value={formatNumber(s.grabs_today)} />
       </StatGrid>
       <p className="mt-3 flex items-center gap-1.5 text-xs text-muted"><Gauge className="size-3.5" /> Avg response {s.avg_response_ms != null ? `${s.avg_response_ms} ms` : "–"}{s.failed_today ? ` · ${s.failed_today} failures today` : ""}</p>
-      <HealthLine items={s.health} />
+      <HealthLine app={app} items={s.health} />
       {big(size) && failing.length > 0 && (
         <Section title="Failing indexers">
           <ul className="divide-y divide-border">{failing.map((f: { name: string; disabled_till: string; reasons?: Reason[] }) => <Row key={f.name} title={f.name} right={<Pill tone="err">until {shortDate(f.disabled_till)}</Pill>}><Reasons reasons={f.reasons} brief /></Row>)}</ul>

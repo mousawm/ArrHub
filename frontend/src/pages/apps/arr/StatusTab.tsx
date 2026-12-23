@@ -24,21 +24,38 @@ interface StatusData {
   update: UpdateInfo; _partial: string[] | null;
 }
 
-export function LogLine({ l }: { l: Log }) {
+/** Lines that say the same, apart from dates and numbers, together: newest first, like the log. */
+export function groupLogs(logs: Log[]): Log[][] {
+  const by = new Map<string, Log[]>();
+  for (const l of logs) {
+    const key = `${l.level}|${l.logger}|${l.message.replace(/\d+/g, "#")}`;
+    by.set(key, [...(by.get(key) ?? []), l]);
+  }
+  return [...by.values()];
+}
+
+/** A line of the log, with the older ones that say the same behind it. */
+export function LogLine({ l, older = [] }: { l: Log; older?: Log[] }) {
   const [open, setOpen] = useState(false);
+  const more = !!l.exception || older.length > 0;
   const Icon = l.level === "error" || l.level === "fatal" ? AlertOctagon : l.level === "warn" ? AlertTriangle : Info;
   const tone = l.level === "error" || l.level === "fatal" ? "text-err" : l.level === "warn" ? "text-warn" : "text-faint";
   return (
     <li className="py-2">
-      <button className="flex w-full items-start gap-2 text-start" onClick={() => setOpen((o) => !o)} aria-expanded={open} disabled={!l.exception}>
+      <button className="flex w-full items-start gap-2 text-start" onClick={() => setOpen((o) => !o)} aria-expanded={open} disabled={!more}>
         <Icon className={cn("mt-0.5 size-3.5 shrink-0", tone)} />
         <span className="min-w-0 flex-1">
           <span className="block break-words text-[13px]">{l.message}</span>
-          <span className="text-[11px] text-faint">{[l.logger, l.time ? new Date(l.time).toLocaleString() : ""].filter(Boolean).join(" · ")}</span>
+          <span className="text-[11px] text-faint">{[l.logger, older.length ? `${older.length + 1} times, last on ${new Date(l.time).toLocaleString()}` : l.time ? new Date(l.time).toLocaleString() : ""].filter(Boolean).join(" · ")}</span>
         </span>
-        {l.exception && <ChevronRight className={cn("mt-0.5 size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />}
+        {more && <ChevronRight className={cn("mt-0.5 size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} />}
       </button>
       {open && l.exception && <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-bg-subtle p-3 text-[11px] leading-relaxed text-muted scrollbar-thin">{l.exception}</pre>}
+      {open && older.length > 0 && (
+        <ul className="ms-[22px] mt-2 space-y-1 text-xs text-muted" aria-label="Earlier">
+          {older.map((o, i) => <li key={i} className="break-words"><span className="text-faint">{new Date(o.time).toLocaleString()}</span>{o.message !== l.message && ` · ${o.message}`}</li>)}
+        </ul>
+      )}
     </li>
   );
 }
@@ -151,7 +168,7 @@ export function ArrStatusTab({ app }: { app: Integration }) {
         </Card>
         <Card className="p-5">
           <h2 className="text-sm font-semibold">Recent warnings & errors</h2>
-          {d.logs.length ? <ul className="mt-2 divide-y divide-border">{d.logs.slice(0, 12).map((l, i) => <LogLine key={i} l={l} />)}</ul>
+          {d.logs.length ? <ul className="mt-2 divide-y divide-border">{groupLogs(d.logs).slice(0, 12).map(([l, ...older], i) => <LogLine key={i} l={l} older={older} />)}</ul>
             : <p className="mt-3 text-sm text-muted">No recent warnings or errors in the log.</p>}
         </Card>
       </div>

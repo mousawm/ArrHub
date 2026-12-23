@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertOctagon, AlertTriangle, ArrowDownUp, Ban, ChevronRight, ChevronUp, Download, Import, Inbox, MoreHorizontal, RefreshCw, Search, Trash2 } from "lucide-react";
+import { AlertOctagon, AlertTriangle, ArrowDownUp, Ban, ChevronRight, ChevronUp, CircleArrowUp, Download, Import, Inbox, MoreHorizontal, RefreshCw, Search, Trash2 } from "lucide-react";
 import { appErr, isReadOnly, useApp, useArrCommand } from "@/lib/apps";
 import { useLiveIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
@@ -21,6 +21,8 @@ export interface QueueItem {
   id: number; release: string; media_title: string; label: string; media_id: number | null; quality: string | null; languages: string[];
   size: number | null; size_left: number | null; progress: number | null; time_left: string | null; eta: string | null;
   status: string; tracked_status: string; tracked_state: string; attention: boolean; messages: string[]; reasons?: Reason[];
+  /** It replaces a file: which one, when that could be looked up. */
+  has_file?: boolean; have?: { quality: string | null; size: number | null; file?: string | null } | null;
   protocol: string | null; client: string | null; download_id: string | null; indexer: string | null; output_path: string | null; added: string | null;
 }
 
@@ -49,6 +51,17 @@ function prettyTime(t: string | null): string {
   if (s === Number.MAX_SAFE_INTEGER) return "–";
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${Math.max(m, s > 0 ? 1 : 0)}m`;
+}
+
+/** An upgrade: the quality on disk now, then the one that replaces it. */
+function Swap({ i }: { i: QueueItem }) {
+  return (
+    <span className="flex flex-col">
+      <span className="sr-only">Upgrade from </span>
+      <span className="text-faint">{i.have?.quality ?? "On disk"}</span>
+      <span className="flex items-center gap-1 whitespace-nowrap text-sky-500"><CircleArrowUp className="size-3 shrink-0" /><span className="sr-only">to </span>{i.quality ?? "New file"}</span>
+    </span>
+  );
 }
 
 export function ArrQueueTab({ app }: { app: Integration }) {
@@ -161,9 +174,9 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                             </span>
                           </button>
                         </td>
-                        <td className="px-3 text-xs text-muted">{i.quality ?? "–"}</td>
+                        <td className="px-3 text-xs text-muted">{i.has_file ? <Swap i={i} /> : i.quality ?? "–"}</td>
                         <td className="px-3"><div className="flex items-center gap-2"><Bar value={i.progress} accent={app.accent} label={`${i.media_title} progress`} /><span className="w-10 shrink-0 text-end text-xs tabular text-muted">{i.progress != null ? `${Math.round(i.progress)}%` : "–"}</span></div></td>
-                        <td className="px-3 text-xs tabular text-muted">{formatBytes(i.size)}</td>
+                        <td className="whitespace-nowrap px-3 text-xs tabular text-muted">{formatBytes(i.size)}</td>
                         <td className="px-3 text-xs tabular text-muted">{prettyTime(i.time_left)}</td>
                         <td className="px-3"><Pill tone={st.tone}>{st.tone === "err" ? <AlertOctagon className="size-3" /> : st.tone === "warn" ? <AlertTriangle className="size-3" /> : null}{st.label}</Pill></td>
                         <td className="px-3 text-xs">{link ? <Link to={link} className="text-muted underline-offset-2 hover:text-fg hover:underline">{i.client}</Link> : <span className="text-muted">{i.client ?? "–"}</span>}</td>
@@ -194,6 +207,12 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                             {/* w-0 min-w-full: the results scroll by themselves instead of widening the queue */}
                             {i.download_id && !ro && importing === i.id && (
                               <div className="mb-3 w-0 min-w-full overflow-hidden rounded-xl border border-border bg-card"><ScanResults app={app} source={{ kind: "download", id: i.download_id }} /></div>
+                            )}
+                            {i.has_file && (
+                              <dl className="mb-3 space-y-1.5 text-muted">
+                                <div><dt className="text-faint">On disk now</dt><dd className="break-words"><span className="font-medium text-fg">{[i.have?.quality, i.have?.size ? formatBytes(i.have.size) : null].filter(Boolean).join(" · ") || "Quality unknown"}</span>{i.have?.file && ` · ${i.have.file}`}</dd></div>
+                                <div><dt className="text-sky-500">New file</dt><dd className="break-words"><span className="font-medium text-fg">{i.quality ?? "Quality unknown"}</span> · {i.release}</dd></div>
+                              </dl>
                             )}
                             <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-muted sm:grid-cols-4">
                               <div><dt className="text-faint">Indexer</dt><dd>{i.indexer ?? "–"}</dd></div>

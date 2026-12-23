@@ -5,6 +5,7 @@ Every write is an allow-listed command or editor call; nothing arbitrary is prox
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from typing import Any, ClassVar
@@ -15,6 +16,7 @@ from .arr_automation import ArrAutomationMixin
 from .arr_settings import ArrSettingsMixin
 from .base import ConnectorError, event, ref
 
+MAX_FILE_LOOKUPS = 20  # titles whose files are looked up for the queue page
 POSTER_RE = re.compile(r"/MediaCover/(\d+)/poster(?:-\d+)?\.jpg")
 
 
@@ -92,6 +94,20 @@ class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
                 "image": self.poster(((r.get("series") or r.get("movie") or {}).get("images")), r.get(getattr(self, "media_key", "") or "")),
             })
         return {"total": data.get("totalRecords", len(items)), "items": items}
+
+    async def queue_view(self: Any) -> dict[str, Any]:
+        """The queue for its own page: with the file each upgrade replaces."""
+        q = await self.queue()
+        # A queued movie doesn't always say it has a file, so the library is asked. An imported download is itself the file on disk.
+        ups = [i for i in q["items"] if i.get("media_id") and i["tracked_state"] != "imported" and (i["has_file"] or not i.get("episode_id"))]
+        ids = sorted({i["media_id"] for i in ups})[:MAX_FILE_LOOKUPS]
+        got = await asyncio.gather(*(self.memoized(f"files:{m}", 60, lambda m=m: self.files_by_id(m)) for m in ids), return_exceptions=True)
+        files = {m: f for m, f in zip(ids, got) if isinstance(f, dict)}  # without it the row still says it's an upgrade
+        for i in ups:
+            i["have"] = (files.get(i["media_id"]) or {}).get(i.get("episode_id") or i["media_id"])
+        for i in q["items"]:
+            i["has_file"] = bool(i.get("have") or i["has_file"]) and i["tracked_state"] != "imported"
+        return q
 
     async def queue_remove(self, ids: list[int], remove_from_client: bool, blocklist: bool, skip_redownload: bool) -> None:
         await self.request("DELETE", f"{self.api_prefix}/queue/bulk", expect_json=False, json={"ids": ids},
@@ -330,8 +346,12 @@ class TimelineMixin:
         return [i for i in q["items"] if i.get("media_id") == item_id]
 
     async def files_for(self: Any, item: dict) -> dict[int, dict]:
-        """What's on disk for a title, by episode id (Sonarr) or movie id (Radarr): {"quality", "size"}."""
+        """What's on disk for a title, by episode id (Sonarr) or movie id (Radarr): {"quality", "size", "file"}."""
         raise NotImplementedError
+
+    async def files_by_id(self: Any, media_id: int) -> dict[int, dict]:
+        """files_for, when only the title's id is known."""
+        return await self.files_for({"id": media_id})
 
     async def activity(self: Any, limit: int = 25) -> list[dict]:
         data = await self.get(f"{self.api_prefix}/history", params={"page": 1, "pageSize": limit, "sortKey": "date",
