@@ -210,6 +210,10 @@ export function useJourneyLibrary(type: "movie" | "series", enabled = true) {
   return useQuery({ queryKey: ["journey-library", type], queryFn: () => api<LibraryData>(`/api/journeys/library?type=${type}`), refetchInterval: 60_000, retry: 1, enabled });
 }
 
+/** How many movies or episodes one app would look for: monitored, out, and not on disk. */
+export const missingIn = (lib: LibraryData, appId: number) =>
+  lib.items.reduce((n, t) => n + t.copies.reduce((m, c) => m + (c.app.id === appId && c.monitored ? c.missing ?? 0 : 0), 0), 0);
+
 export type Shelf = "complete" | "missing" | "upcoming" | "unmonitored" | "empty";
 /** Where a title stands in the library, from its first (primary) Sonarr/Radarr copy. */
 export function shelfOf(t: LibraryTitle, kind: "movie" | "series"): Shelf {
