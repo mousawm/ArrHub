@@ -347,6 +347,18 @@ def api_key_field(where: str, key: str = "api_key", label: str = "API key") -> F
                      where_to_find=where)
 
 
+def how_far(pct: float, left: float | None = None) -> float:
+    """How far a download is, 0-100. Only a finished one is at 100: one that misses its last bytes isn't rounded up to it."""
+    done = pct >= 100 and not (left or 0) > 0
+    return 100.0 if done else min(99.9, round(max(0.0, pct), 1))
+
+
+def how_far_text(pct: float | None) -> str:
+    """The same in words: "42%", but "99.9%" rather than "100%" for what isn't finished."""
+    p = pct or 0
+    return f"{p:.0f}%" if p >= 100 or round(p) < 100 else f"{int(p * 10 + 1e-6) / 10:.1f}%"
+
+
 def pct(used: float | None, total: float | None) -> float | None:
     if not total or used is None:
         return None

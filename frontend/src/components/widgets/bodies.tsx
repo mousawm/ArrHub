@@ -6,7 +6,7 @@ import type { Integration } from "@/lib/types";
 import type { LayoutItem, WidgetData } from "@/lib/home";
 import type { Reason } from "@/lib/reasons";
 import { Reasons } from "@/components/Reasons";
-import { formatBytes, formatEta, formatNumber, formatSpeed, shortDate } from "@/lib/utils";
+import { formatBytes, formatEta, formatNumber, formatProgress, formatSpeed, shortDate } from "@/lib/utils";
 import { Bar, Empty, Pill, Poster, Row, Section, Stat, StatGrid } from "./primitives";
 import { METHOD } from "@/lib/media";
 import { useTrashEngine } from "@/lib/trashBuiltin";
@@ -290,7 +290,7 @@ export function DownloadBody({ app, data, size }: BodyProps) {
                 <li key={i} className="min-w-0">
                   <div className="mb-1 flex items-baseline gap-2 text-[13px]">
                     <span className="min-w-0 flex-1 truncate font-medium" title={t.name}>{t.name}</span>
-                    <span className="shrink-0 text-xs text-muted tabular">{t.progress.toFixed(0)}%{typeof t.eta === "number" ? ` · ${formatEta(t.eta)}` : t.eta ? ` · ${t.eta}` : ""}</span>
+                    <span className="shrink-0 text-xs text-muted tabular">{formatProgress(t.progress)}{typeof t.eta === "number" ? ` · ${formatEta(t.eta)}` : t.eta ? ` · ${t.eta}` : ""}</span>
                   </div>
                   <Bar value={t.progress} accent={app.accent} label={`${t.name} progress`} />
                   {t.category && <p className="mt-0.5 text-[11px] text-faint">{t.category}{t.speed ? ` · ${formatSpeed(t.speed)}` : ""}</p>}

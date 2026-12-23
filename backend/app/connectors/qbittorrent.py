@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from ..reasons import Reason, explain, reason
 from .qbittorrent_settings import QBittorrentSettingsMixin
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event, how_far, how_far_text
 
 HASH_RE = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
 
@@ -120,12 +120,26 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
             "errored": groups.count("error"), "total": len(torrents) if r["torrents"] is not None else None,
             "problems": [{"name": x.get("name"), "reasons": why.get((x.get("hash") or "").lower(), [])} for x in failed],
             "alt_speed": (r["alt"].text.strip() == "1") if r["alt"] is not None else None,
-            "top": [{"name": x.get("name"), "progress": round(100 * (x.get("progress") or 0), 1), "speed": x.get("dlspeed"),
+            "top": [{"name": x.get("name"), "progress": how_far(100 * (x.get("progress") or 0), x.get("amount_left")), "speed": x.get("dlspeed"),
                      "eta": x.get("eta"), "state": x.get("state"), "category": x.get("category")} for x in top],
         }
 
     # ---- why a torrent isn't moving ---------------------------------------------------
     TRACKER_CHECKS = 15  # torrents whose tracker is asked about per listing; the others are explained by their numbers
+
+    STUCK_AFTER_S = 3600
+
+    def _stuck(self, x: dict) -> bool:
+        """It got part of the file, nobody has the rest, and nothing has come in for a while: waiting for its turn won't help it."""
+        nobody = x.get("num_complete") == 0 and not x.get("num_seeds") and (x.get("availability") or 0) < 1
+        return (x.get("state") in ("queuedDL", "stalledDL") and nobody and 0 < (x.get("progress") or 0) < 1
+                and 0 < (x.get("last_activity") or 0) < datetime.now(timezone.utc).timestamp() - self.STUCK_AFTER_S)
+
+    @staticmethod
+    def _nobody_has_it(x: dict) -> Reason:
+        others = x.get("num_incomplete") or 0
+        return reason("Nobody online has the full file, so the rest can't be downloaded." + (f" {others} {'other is' if others == 1 else 'others are'} waiting for it too." if others > 0 else ""),
+                      "Block this release and search for another. It only goes on if someone with the full file comes back.")
 
     async def _tracker_says(self, torrent_hash: str) -> str | None:
         """The tracker's own complaint ("unregistered torrent", "timed out"), when it isn't working."""
@@ -166,7 +180,9 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
                                        f"Check the free space and the save folder, then resume it. {name}'s own log has the exact error.")]
             elif state in ("stalledDL", "metaDL", "forcedMetaDL"):
                 seeds = x.get("num_complete") or 0
-                if state != "stalledDL":
+                if self._stuck(x):
+                    base = self._nobody_has_it(x)
+                elif state != "stalledDL":
                     base = explain("downloading metadata", name)
                 elif seeds > 0:
                     base = reason(f"{seeds} {'person has' if seeds == 1 else 'people have'} the full file, but nobody is sending it right now.",
@@ -194,6 +210,9 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         line = sorted((x for x in queued if (x.get("priority") or 0) > 0), key=lambda x: x["priority"])
         places = {id(x): n for n, x in enumerate(line, 1)}
         for x in queued:
+            if self._stuck(x):  # its place in line isn't what holds it up
+                out[(x.get("hash") or "").lower()] = [self._nobody_has_it(x)]
+                continue
             place = places.get(id(x))
             why = f"{busy}. " + (f"This one is number {place} of {len(line)} waiting." if place else "This one is waiting its turn.")
             out[(x.get("hash") or "").lower()] = whys = [
@@ -218,10 +237,10 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         items = []
         for x in r["torrents"]:
             group, label = STATES.get(x.get("state", ""), ("other", x.get("state") or "Unknown"))
-            size = x.get("size") or x.get("total_size")
+            size, stuck = x.get("size") or x.get("total_size"), self._stuck(x)
             items.append({
-                "id": (x.get("hash") or "").lower(), "name": x.get("name"), "state": x.get("state"), "group": group, "label": label,
-                "progress": round(100 * (x.get("progress") or 0), 1), "size": size, "size_left": x.get("amount_left"),
+                "id": (x.get("hash") or "").lower(), "name": x.get("name"), "state": x.get("state"), "group": group, "label": "Stuck" if stuck else label, "stuck": stuck,
+                "progress": how_far(100 * (x.get("progress") or 0), x.get("amount_left")), "size": size, "size_left": x.get("amount_left"),
                 "dl_speed": x.get("dlspeed"), "ul_speed": x.get("upspeed"), "eta": x.get("eta"),
                 "ratio": round(x.get("ratio") or 0, 2), "seeds": x.get("num_seeds"), "seeds_total": x.get("num_complete"),
                 "peers": x.get("num_leechs"), "peers_total": x.get("num_incomplete"), "category": x.get("category") or "",
@@ -304,7 +323,7 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
     async def search(self, q: str) -> list[dict[str, Any]]:
         needle = q.strip().lower()
         d = await self.downloads()
-        return [{"title": i["name"], "subtitle": f"{i['label']} · {i['progress']:.0f}%{' · ' + i['category'] if i['category'] else ''}",
+        return [{"title": i["name"], "subtitle": f"{i['label']} · {how_far_text(i['progress'])}{' · ' + i['category'] if i['category'] else ''}",
                  "path": f"queue?id={i['id']}"} for i in d["items"] if needle in (i["name"] or "").lower()][:8]
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:

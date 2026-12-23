@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { Reasons } from "@/components/Reasons";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
-import { cn, formatBytes, formatEta, formatSpeed } from "@/lib/utils";
+import { cn, formatBytes, formatEta, formatProgress, formatSpeed } from "@/lib/utils";
 import { SpeedChart, type SpeedPoint } from "./SpeedChart";
 
 type SortKey = "name" | "size" | "progress" | "dl" | "ul" | "eta" | "ratio" | "added";
@@ -275,7 +275,7 @@ export function DownloadsTab({ app }: { app: Integration }) {
                       </div>
                       {!isQb && <div className="truncate px-2 text-xs text-muted" role="cell">{i.category || "–"}</div>}
                       <div className="px-2 text-end text-xs tabular text-muted" role="cell">{formatBytes(i.size)}</div>
-                      <div className="px-2" role="cell"><div className="flex items-center gap-2"><Bar value={i.progress} accent={i.group === "error" ? "var(--color-err)" : app.accent} label={`${i.name} progress`} /><span className="w-10 shrink-0 text-end text-xs tabular text-muted">{Math.floor(i.progress)}%</span></div></div>
+                      <div className="px-2" role="cell"><div className="flex items-center gap-2"><Bar value={i.progress} accent={i.group === "error" ? "var(--color-err)" : app.accent} label={`${i.name} progress`} /><span className="w-10 shrink-0 text-end text-xs tabular text-muted">{formatProgress(i.progress)}</span></div></div>
                       <div className="px-2" role="cell"><Pill tone={GROUP_TONE[i.group] ?? "muted"}>{i.label}</Pill></div>
                       {isQb ? (
                         <>

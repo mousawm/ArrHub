@@ -272,6 +272,48 @@ def test_how_a_download_is_doing(d, state, says):
 
 
 @respx.mock
+@pytest.mark.parametrize("other,has_file,why,fix", [
+    ("downloading", False, "Another copy is on its way.", "Remove this one once the other is in your library."),
+    ("stalled", False, "", "Block this release"),
+    ("stalled", True, "You already have a file for it.", "Remove this one if you're happy"),
+])
+def test_a_stuck_copy_says_what_to_do_with_it(authed, other, has_file, why, fix):
+    from app.services.poller import poller
+
+    class Client:
+        async def aclose(self):
+            pass
+
+        async def find_download(self, did):
+            if did == "GOOD":
+                return {"id": "good", "group": other, "label": other.title(), "progress": 60.0, "size": 2 * 1024**3, "state": "x", "name": "Dune.B", "reasons": [], "in_line": []}
+            return {"id": "bad", "group": "queued", "label": "Stuck", "stuck": True, "progress": 99.9, "size": 3 * 1024**3, "size_left": 3 * 1024**2, "seeds_total": 0, "peers_total": 129,
+                    "state": "queuedDL", "name": "Dune.A", "reasons": [], "in_line": [{"why": "Nobody has it.", "fix": "Block this release", "said": None}]}
+
+    setup_apps(authed)
+    poller.memo.clear()
+    mock_radarr([{"id": n, "movieId": 4, "title": f"Dune.{d}", "movie": {"title": "Dune", "hasFile": has_file}, "size": 100, "sizeleft": 1, "status": s, "downloadId": d, "protocol": "torrent"}
+                 for n, d, s in ((1, "BAD", "queued"), (2, "GOOD", "downloading"))])
+    respx.get(f"{R}/movie").mock(return_value=httpx.Response(200, json=[{"id": 4, "title": "Dune", "tmdbId": 438631, "year": 2021, "monitored": True, "hasFile": has_file}]))
+    real = crossapp._connector
+    crossapp._connector = lambda row: Client() if row.type == "qbittorrent" else real(row)
+    try:
+        steps = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()["steps"]
+    finally:
+        crossapp._connector = real
+    bad = next(s for s in steps if s.get("download_id") == "BAD" and not s.get("queue"))
+    assert (bad["title"], bad["state"], bad["detail"]) == ("Stuck at 99.9% in qBit", "waiting", "3 MB of 3.0 GB missing · 0 seeders, 129 still downloading it")
+    assert bad["reasons"][0]["why"] == f"Nobody has it. {why}".strip() and bad["reasons"][0]["fix"].startswith(fix)
+
+
+@pytest.mark.parametrize("states,shown", [(["active", "waiting"], 0), (["waiting", "active"], 1), (["failed", "waiting"], 1), (["active", "failed"], 1), (["waiting", "waiting"], 0)])
+def test_the_copy_that_moves_speaks_for_a_movie_grabbed_twice(states, shown):
+    live = [{"stage": "downloading", "live": True, "state": s, "ts": f"2026-01-0{n + 1}T00:00:00Z", "n": n, "importing": n == 0} for n, s in enumerate(states)]
+    _, cur, group = crossapp._unit_now(live, "2025-01-01T00:00:00Z")
+    assert cur["n"] == shown and group == ("attention" if cur["state"] == "failed" else "moving")
+
+
+@respx.mock
 def test_a_season_pack_is_asked_about_once(authed):
     asked = []
 

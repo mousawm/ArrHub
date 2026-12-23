@@ -13,7 +13,7 @@ from urllib.parse import quote
 from typing import Any, Awaitable, Callable
 
 from ..connectors import BaseConnector, get_connector_class
-from ..connectors.base import ConnectorError, ref
+from ..connectors.base import ConnectorError, how_far_text, ref
 from ..db import Integration
 from ..reasons import explain_all, reason, short
 from .integrations import connection_config
@@ -240,6 +240,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
     # 3) Download clients: live state for queued download ids
     client_rows = [x for x in rows if x.type in ("qbittorrent", "sabnzbd") and _usable(x, "find_download")]
     asked: set[tuple[str, str]] = set()
+    stuck, still = [], {(q.get("download_id") or "").lower() for _, q in downloads if q.get("attention") or _held(q)}  # the ones that aren't getting anywhere
     for arr_row, q in downloads:
         did = q.get("download_id")
         if not did or not client_rows or (q.get("protocol") or "", did) in asked:  # Sonarr lists a season pack once per episode
@@ -251,10 +252,19 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
         for crow, d in ok:
             if d:
                 st = DOWNLOAD_STATE.get(d.get("group") or "", "waiting")
-                steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
+                label = f"Stuck at {how_far_text(d.get('progress'))}" if d.get("stuck") else d.get("label") or "Downloading"
+                if st == "waiting":
+                    still.add(did.lower())
+                steps.append(_step("downloading", st, f"{label} in {crow.name}",
                                    _client_says(d, st), None, app_ref(crow),
-                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": [*(d.get("reasons") or []), *(d.get("in_line") or [])], "release": d.get("name"), "download_id": did, **_client_ref(d, st)}))
+                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": [*(d.get("reasons") or []), *(d.get("in_line") or [])], "release": d.get("name"), "download_id": did, "stuck": bool(d.get("stuck")), **_client_ref(d, st)}))
+                if d.get("stuck"):
+                    stuck.append((steps[-1], did))
                 break
+    for s, did in stuck:
+        if better := _instead(did, downloads, still):
+            *others, last = s["reasons"]
+            s["reasons"] = [*others, reason(f"{last['why']} {better[0]}", better[1])]
 
     # 4) Bazarr: subtitles
     if item_hits:
@@ -446,9 +456,27 @@ def _size(n: float) -> str:
     return f"{n / 1024**3:.1f} GB" if n >= 1024**3 else f"{n / 1024**2:.0f} MB"
 
 
+def _held(q: dict) -> bool:
+    return (q.get("status") or "").lower() in QUEUE_STATE
+
+
+def _instead(did: str, downloads: list[tuple[Integration, dict]], still: set[str]) -> tuple[str, str] | None:
+    """What to say about a stuck download that isn't needed: another copy of all of it is coming, or it's on disk already."""
+    unit = lambda row, q: (row.id, q.get("media_id"), q.get("episode_id"))  # noqa: E731
+    mine = [(row, q) for row, q in downloads if q.get("download_id") == did]
+    coming = {unit(row, q) for row, q in downloads if q.get("download_id") and q["download_id"].lower() not in still}
+    if mine and all(unit(row, q) in coming for row, q in mine):
+        return "Another copy is on its way.", "Remove this one once the other is in your library."
+    if mine and all(q.get("upgrade") for _, q in mine):
+        return "You already have a file for it.", "Remove this one if you're happy with the file you have. To still get a new one, block this release and search again."
+    return None
+
+
 def _client_says(d: dict, state: str) -> str:
     """How a download is doing in its client: how much is in, how fast, how long still, and who has the file."""
-    bits = [f"{d.get('progress') or 0:.0f}%" + (f" of {_size(d['size'])}" if d.get("size") else "")]
+    bits = [how_far_text(d.get("progress")) + (f" of {_size(d['size'])}" if d.get("size") else "")]
+    if d.get("stuck") and d.get("size") and d.get("size_left"):
+        bits = [f"{_size(d['size_left']) if d['size_left'] >= 1024**2 else 'Less than 1 MB'} of {_size(d['size'])} missing"]
     if state == "active":
         if d.get("dl_speed"):
             bits.append(f"{d['dl_speed'] / 1024**2:.1f} MB/s" if d["dl_speed"] >= 1024**2 else f"{d['dl_speed'] / 1024:.0f} KB/s")
@@ -555,7 +583,7 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
         else:
             state, label = "active", f"In queue · {st}"
         out.append(_step("downloading", state, label,
-                         f"{q.get('progress') or 0:.0f}%",
+                         how_far_text(q.get("progress")),
                          None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"release": q.get("release") or q.get("label"), "progress": q.get("progress"), "importing": _importing(q), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [], "upgrade": q.get("upgrade"),
                                 "queue": {"quality": q.get("quality"), "size": None if q.get("episode_id") else q.get("size"), **{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
     if imports:
@@ -658,7 +686,10 @@ def _unit_now(es: list[dict], stuck_before: str) -> tuple[list[dict], dict, str]
     arrived = next((e for e in reversed(es) if e["stage"] == "imported"), None)
     live = [e for e in es if e.get("live")]
     if live and not (arrived and (arrived["ts"] or "") > (live[-1]["ts"] or "")):  # the queue can still list it for a moment after the import
-        return es, live[-1], "attention" if live[-1]["state"] == "failed" else "moving"
+        cur = live[-1]
+        if cur["state"] == "waiting":  # grabbed twice: the copy that's getting somewhere counts, not one that's stuck next to it
+            cur = max((e for e in live if e["state"] != "failed"), key=lambda e: (e["state"] == "active", bool(e.get("importing"))))
+        return es, cur, "attention" if cur["state"] == "failed" else "moving"
     es = [e for e in es if not e.get("live")]
     cur = es[-1]
     if cur["stage"] == "imported":

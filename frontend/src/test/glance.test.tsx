@@ -108,7 +108,8 @@ describe("Words for a download", () => {
   it.each([
     [{ waiting: true, progress: 0 }, "Waiting to download"],
     [{ progress: 39.6 }, "Downloading 40%"],
-    [{ progress: 99.8 }, "Downloading 99%"],
+    [{ progress: 99.8 }, "Downloading 99.8%"],
+    [{ progress: 99.9, waiting: true, stuck: true }, "Stuck at 99.9%"],
     [{}, "Downloading"],
     [{ importing: true, progress: 100 }, "Importing"],
     [{ importing: true, waiting: true, progress: 100 }, "Waiting to import"],
