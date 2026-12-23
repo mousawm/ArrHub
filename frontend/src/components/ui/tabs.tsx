@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 /** Route-driven horizontal sub-tabs with an animated underline. */
 export function RouteTabs({ tabs, layoutId }: { tabs: { to: string; label: string; end?: boolean }[]; layoutId: string }) {
   return (
-    <nav className="flex gap-1 overflow-x-auto border-b border-border scrollbar-thin" aria-label="Sections">
+    <nav className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border scrollbar-thin" aria-label="Sections">
       {tabs.map((t) => (
         <NavLink
           key={t.to}
@@ -19,7 +19,7 @@ export function RouteTabs({ tabs, layoutId }: { tabs: { to: string; label: strin
             <>
               {t.label}
               {isActive && (
-                <motion.span layoutId={layoutId} className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-fg" transition={{ type: "spring", stiffness: 500, damping: 40 }} />
+                <motion.span layoutId={layoutId} className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-fg" transition={{ type: "spring", stiffness: 500, damping: 40 }} />
               )}
             </>
           )}

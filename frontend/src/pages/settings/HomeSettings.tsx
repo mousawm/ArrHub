@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { RotateCcw } from "lucide-react";
 import { DEFAULT_HOME_SETTINGS, EMPTY_LAYOUT, STRIP_ITEMS, usePref, type HomeLayout, type HomeSettings as HS, type WidgetSize } from "@/lib/home";
@@ -16,7 +17,11 @@ export function HomeSettings() {
   const layout = usePref<HomeLayout>("home_layout", EMPTY_LAYOUT);
   const [confirm, setConfirm] = useState(false);
   const s = pref.value;
-  const save = (patch: Partial<HS>) => { pref.save({ ...s, ...patch }); toast.success("Home settings saved"); };
+  const qc = useQueryClient();
+  const save = (patch: Partial<HS>) => {
+    pref.save({ ...s, ...patch }, { onSuccess: () => { for (const queryKey of [["home"], ["alerts", "count"]]) void qc.invalidateQueries({ queryKey }); } });
+    toast.success("Home settings saved");
+  };
 
   return (
     <div className="space-y-6">
@@ -53,6 +58,14 @@ export function HomeSettings() {
               </div>
             );
           })}
+        </div>
+      </Card>
+      <Card className="p-6">
+        <h2 className="text-base font-semibold">Needs attention</h2>
+        <p className="mt-1 text-sm text-muted">The list at the top of Home and the numbers beside your apps in the sidebar.</p>
+        <div className="mt-4 flex max-w-md items-center justify-between gap-4">
+          <Label htmlFor="show-unalerted">Include problems whose alert rule is off</Label>
+          <Switch id="show-unalerted" checked={s.show_unalerted} onCheckedChange={(v) => save({ show_unalerted: v })} />
         </div>
       </Card>
       <Card className="flex flex-wrap items-center justify-between gap-4 p-6">

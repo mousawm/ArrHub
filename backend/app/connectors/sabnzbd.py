@@ -53,9 +53,10 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
         q = (await self.api("queue", limit=50)).get("queue", {})
         slots = q.get("slots") or []
         speed = (_num(q.get("kbpersec")) or 0) * 1024
+        items, active = int(q.get("noofslots") or len(slots)), sum(1 for s in slots if s.get("status") == "Downloading")
         return {
             "dl_speed": speed, "paused": bool(q.get("paused")), "status": q.get("status"),
-            "items": int(q.get("noofslots") or len(slots)), "downloading": sum(1 for s in slots if s.get("status") == "Downloading"),
+            "items": items, "downloading": active, "waiting": max(items - active, 0),  # the slots stop at 50, the total doesn't
             "queued": sum(1 for s in slots if s.get("status") in ("Queued", "Paused")), "time_left": q.get("timeleft"),
             "speed_limit": q.get("speedlimit"), "size_left": q.get("sizeleft"),
             "top": [{"name": s.get("filename"), "progress": float(s.get("percentage") or 0), "eta": s.get("timeleft"),

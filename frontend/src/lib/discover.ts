@@ -6,7 +6,7 @@ import type { AppError, AppRef, MediaRef } from "./crossapp";
 
 export type Kind = "movie" | "series";
 export type HaveState = "available" | "partial" | "downloading" | "wanted" | "pending" | "unmonitored";
-export interface Have { state: HaveState; app: AppRef | null; item_id: number | null; progress: number | null; have?: number | null; want?: number | null }
+export interface Have { state: HaveState; app: AppRef | null; item_id: number | null; progress: number | null; importing?: boolean; waiting?: boolean; have?: number | null; want?: number | null }
 export interface Title {
   type: Kind; title: string; tmdb: number | null; tvdb: number | null; imdb: string | null; date: string | null; year: number | null;
   overview: string; rating: number | null; poster: string | null; backdrop: string | null; genres: string[]; status: Have | null;

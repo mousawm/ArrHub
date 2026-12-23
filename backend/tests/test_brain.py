@@ -403,7 +403,8 @@ def test_search_all_missing_waits_when_it_should(authed):
     poller.summaries[w.radarr] = {"missing": 12}
     assert next(r for r in authed.get("/api/brain").json()["rules"] if r["id"] == "search_all")["mode"] == "off"
     w.queue = [{"id": i, "movieId": i, "movie": {"title": "x"}, "downloadId": str(i), "status": "downloading"} for i in range(3)]
-    w.run(authed, "search_all", max_queue=2)
+    (note,) = w.run(authed, "search_all", max_queue=2)["notes"]
+    assert (note["app"], note["queue"]) == ("Radarr", 3)  # it only waits: the page doesn't show it as a problem
     w.queue_down = True
     w.run(authed, "search_all", max_queue=5)
     assert not w.command.called

@@ -13,6 +13,8 @@ export type StepState = "done" | "active" | "waiting" | "failed" | "pending" | "
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
+  /** Downloaded: Sonarr/Radarr is taking it in, or is about to. */
+  importing?: boolean;
   /** Why it's a problem, or why it's taking long. */
   reasons?: Reason[];
   /** Downloaded but not imported: where to import it by hand. */

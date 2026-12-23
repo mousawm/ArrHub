@@ -99,13 +99,32 @@ async def activity(rows: list[Integration], limit: int = 50) -> dict[str, Any]:
     ok, errors = await gather(rows, lambda c: c.activity(25))
     events = []
     for row, evs in ok:
-        for e in sorted((e for e in evs or [] if e.get("ts") and e.get("kind") != "ignored"), key=lambda e: e["ts"], reverse=True)[:ACTIVITY_PER_DOWNLOADER if row.type in ("qbittorrent", "sabnzbd") else ACTIVITY_PER_APP]:
+        evs = _upgrades(evs or [])
+        for e in sorted((e for e in evs if e.get("ts") and e.get("kind") != "ignored"), key=lambda e: e["ts"], reverse=True)[:ACTIVITY_PER_DOWNLOADER if row.type in ("qbittorrent", "sabnzbd") else ACTIVITY_PER_APP]:
             why = short(e.get("reasons")) if e["kind"] in ("failed", "declined") else ""
             events.append({**{k: e.get(k) for k in ("ts", "kind", "title", "detail", "timeline")}, "detail": why or e.get("detail"), "app": app_ref(row),
                            **link(row, e.get("path"), e.get("external"))})
     events.sort(key=lambda e: e["ts"], reverse=True)
     out = {"events": events[:limit], "errors": errors}
     _activity_cache[key] = (time.monotonic(), out)
+    return out
+
+
+def _upgrades(evs: list[dict]) -> list[dict]:
+    """Sonarr/Radarr log an upgrade twice: the old file is deleted, and once the new one is copied it's imported. That's one thing."""
+    out: list[dict] = []
+    removed: dict[Any, dict] = {}  # episode or movie -> its old file's removal, until the new file is in
+    for e in sorted(evs, key=lambda e: (e.get("ts") or "", e.get("kind") != "deleted")):
+        unit = e.get("episode_id") or e.get("media_id")
+        if unit and e.get("kind") == "deleted" and e.get("upgrade"):
+            old = f"{e['quality']} file" if e.get("quality") else "old file"
+            e = removed[unit] = {**e, "kind": "replacing", "detail": f"The {old}, to make room for an upgrade"}
+        elif unit and e.get("kind") == "imported" and unit in removed:
+            was = removed.pop(unit)
+            if _together(was["ts"], e["ts"]):
+                out.remove(was)
+                e = {**e, "kind": "upgraded", "detail": " · ".join(b for b in (f"Replaced the {was['quality'] + ' ' if was.get('quality') else 'old '}file", e.get("detail")) if b)}
+        out.append(e)
     return out
 
 
@@ -470,13 +489,23 @@ def _never_arrived(row: Integration, hist: list[dict], queue: list[dict], item: 
                   extra={"reasons": [reason(NEVER_ARRIVED.format(app=row.name), "Search for it again.")]})]
 
 
-def _together(a: str | None, b: str | None) -> bool:
-    """Two events that are one: on an upgrade the old file is deleted moments before the new one is imported."""
+def _together(deleted: str | None, imported: str | None) -> bool:
+    """Two events that are one: on an upgrade the old file is deleted, then the new one is copied and imported.
+
+    Copying a large file to a slow disk can take a long time, so the import may follow hours later."""
     from datetime import datetime
     try:
-        return abs((datetime.fromisoformat(a or "") - datetime.fromisoformat(b or "")).total_seconds()) < 600
+        return -600 < (datetime.fromisoformat(imported or "") - datetime.fromisoformat(deleted or "")).total_seconds() < UPGRADE_COPY_S
     except (ValueError, TypeError):
         return False
+
+
+UPGRADE_COPY_S = 6 * 3600
+
+
+def _importing(q: dict) -> bool:
+    """Whether the download itself is over: what's left is Sonarr/Radarr taking it in."""
+    return q.get("tracked_state") in ("importPending", "importing") or (q.get("progress") or 0) >= 100
 
 
 NEVER_ARRIVED = "{app} grabbed it, but it left the download queue without being imported. It was probably removed from the download client."
@@ -516,11 +545,13 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
             state, label = "waiting", "Downloaded · waiting to import"
         elif q.get("tracked_state") == "importing":
             state, label = "active", "Importing"
+        elif st in ("", "downloading", "completed"):
+            state, label = "active", "Importing" if _importing(q) else "Downloading"
         else:
-            state, label = "active", f"In queue · {st or 'downloading'}"
+            state, label = "active", f"In queue · {st}"
         out.append(_step("downloading", state, label,
                          f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}",
-                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [], "upgrade": q.get("upgrade"),
+                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "importing": _importing(q), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [], "upgrade": q.get("upgrade"),
                                 "queue": {**{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
     if imports:
         last = imports[-1]
@@ -538,7 +569,7 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
 
 
 # ---- media journeys: every title currently on its way from request to playback ----------------------------
-JOURNEY_STAGES = [("requested", "Requested"), ("approved", "Approved"), ("grabbed", "Grabbed"), ("downloading", "Downloading"),
+JOURNEY_STAGES = [("requested", "Requested"), ("approved", "Approved"), ("grabbed", "Grabbed"), ("downloading", "Download"),
                   ("imported", "In library")]
 _STAGE_INDEX = {k: n for n, (k, _) in enumerate(JOURNEY_STAGES)}
 # activity kind -> (stage, state)
@@ -678,7 +709,8 @@ def _live_now(live: list[dict], kind: str) -> dict:
         detail += f" · {cur['what']}" if cur["state"] == "waiting" else f" · {sum(e['state'] == 'active' for e in live)} in progress"
     if 0 < ups < len(live):
         detail += f" · {ups} of them {'is an upgrade' if ups == 1 else 'are upgrades'}"
-    return {**cur, "detail": detail, "progress": sum(done) / len(done) if done else None, "upgrade": ups == len(live)}
+    return {**cur, "detail": detail, "progress": sum(done) / len(done) if done else None, "upgrade": ups == len(live),
+            "importing": all(e["importing"] for e in live if e["state"] == cur["state"])}
 
 
 async def journeys(rows: list[Integration]) -> dict[str, Any]:
@@ -749,9 +781,9 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
             if q.get("attention"):  # the state already says it needs attention, so the detail says why
                 state, what = "failed", short(q.get("reasons")) or st
             elif q.get("tracked_state") == "importPending":
-                state, what = "waiting", "Downloaded · waiting to import"
+                state, what = "waiting", "Downloaded"  # the page says the rest: waiting to import, importing
             elif q.get("tracked_state") == "importing":
-                state, what = "active", "Importing"
+                state, what = "active", "Downloaded"
             elif st in QUEUE_STATE:
                 state, what = QUEUE_STATE[st]
             else:
@@ -764,7 +796,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
                                       "detail": " · ".join(b for b in (what, q.get("label"), q.get("client"), have and f"you have {have}") if b),
                                       "what": " · ".join(b for b in (what, q.get("client")) if b),  # for several at once, where one episode's name would mislead
                                       "title": q.get("media_title"), "image": image_url(row, q.get("image")), "app": app_ref(row),
-                                      "progress": q.get("progress"), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": short(q.get("reasons")), "ref": tl, **link(row, f"queue?id={q['id']}")}))
+                                      "progress": q.get("progress"), "importing": _importing(q), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": short(q.get("reasons")), "ref": tl, **link(row, f"queue?id={q['id']}")}))
 
     groups: dict[str, list[dict]] = {}
     for k, entry in entries:
@@ -790,7 +822,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
         items.append({"key": g, "ref": refm, "type": refm.get("type") or "movie", "title": title, "year": refm.get("year"), "image": image,
                       "stage": cur["stage"], "state": cur["state"], "detail": cur["detail"], "ts": max(e["ts"] or "" for e in es) or None,
                       "progress": cur.get("progress"), "app": cur["app"], "href": cur.get("href"), "reached": reached,
-                      "events": len(es), "group": group, "upgrade": bool(cur.get("upgrade"))})
+                      "events": len(es), "group": group, "upgrade": bool(cur.get("upgrade")), "importing": bool(cur.get("importing"))})
     items.sort(key=lambda i: i["ts"] or "", reverse=True)
     items.sort(key=lambda i: JOURNEY_GROUPS.index(i["group"]))  # so the limit only ever drops finished titles first
     stages = [(k, label) for k, label in JOURNEY_STAGES if has_requests or k not in ("requested", "approved")]
@@ -834,7 +866,7 @@ async def library(rows: list[Integration], kind: str) -> dict[str, Any]:
             j = next((on_way[k] for k in keys if k in on_way), None)
             entry = {"key": keys[0], "ref": r, "title": x.get("title"), "sort_title": x.get("sort_title") or "", "year": x.get("year"),
                      "image": image_url(row, x.get("poster")), "copies": [copy],
-                     "journey": {k: j[k] for k in ("stage", "state", "detail", "progress", "ts", "group", "upgrade")} if j else None}
+                     "journey": {k: j[k] for k in ("stage", "state", "detail", "progress", "ts", "group", "upgrade", "importing")} if j else None}
             for k in keys:
                 items[k] = entry
     out = sorted({id(e): e for e in items.values()}.values(), key=lambda e: e["sort_title"])

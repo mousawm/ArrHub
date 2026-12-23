@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
 import { parseTitleParam, titleParam } from "@/lib/discover";
-import { episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
+import { downloadLabel, episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
@@ -230,9 +230,10 @@ function SeasonCounts({ s }: { s: Season }) {
   );
 }
 
-/** How the new file for something that's on disk already is doing. */
-const upgradeLabel = (attention: boolean, waiting: boolean, progress?: number | null) =>
-  (attention ? "Upgrade needs attention" : waiting ? "Upgrade waiting" : `Upgrading ${Math.round(progress ?? 0)}%`);
+const episodeDownload = (d: NonNullable<Episode["download"]>, upgrade: boolean) => downloadLabel({
+  attention: d.attention, waiting: d.state === "importPending" || ["queued", "paused", "delay"].includes(d.status ?? ""),
+  importing: d.state === "importPending" || d.state === "importing" || (d.progress ?? 0) >= 100, progress: d.progress, upgrade,
+});
 
 function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
   const st = episodeState(e);
@@ -248,12 +249,12 @@ function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode
       {st === "have" && <span className="flex items-center gap-1.5 text-xs text-ok"><CircleCheck className="size-3.5" />{[e.quality, e.size ? formatBytes(e.size) : null].filter(Boolean).join(" · ") || "On disk"}</span>}
       {st === "have" && e.download && (
         <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")}><CircleArrowUp className="size-3.5" />
-          {upgradeLabel(e.download.attention, e.download.state === "importPending" || ["queued", "paused", "delay"].includes(e.download.status ?? ""), e.download.progress)}</span>
+          {episodeDownload(e.download, true)}</span>
       )}
       {st === "downloading" && e.download && (
         <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")}>
           {e.download.attention ? <TriangleAlert className="size-3.5" /> : <Download className="size-3.5" />}
-          {e.download.attention ? "Download needs attention" : e.download.state === "importPending" ? "Waiting to import" : `Downloading ${Math.round(e.download.progress ?? 0)}%`}
+          {episodeDownload(e.download, false)}
         </span>
       )}
       {st === "missing" && <span className="flex items-center gap-1.5 text-xs text-warn"><CircleX className="size-3.5" />Missing</span>}
@@ -312,7 +313,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
           <div className="min-w-0">
             <p className="font-medium">On disk{d.file_quality ? ` · ${d.file_quality}` : ""}{d.file_resolution ? ` · ${d.file_resolution}` : ""}{d.size ? ` · ${formatBytes(d.size)}` : ""}</p>
             {d.file_path && <p className="mt-0.5 break-all font-mono text-xs text-muted">{d.file_path}</p>}
-            {coming && <p className={cn("mt-1 flex items-center gap-1.5 text-xs", coming.state === "failed" ? "text-warn" : "text-sky-500")}><CircleArrowUp className="size-3.5 shrink-0" />{upgradeLabel(coming.state === "failed", coming.state === "waiting", coming.progress)}{coming.upgrade?.new ? ` · ${coming.upgrade.new}` : ""}</p>}
+            {coming && <p className={cn("mt-1 flex items-center gap-1.5 text-xs", coming.state === "failed" ? "text-warn" : "text-sky-500")}><CircleArrowUp className="size-3.5 shrink-0" />{downloadLabel({ ...coming, attention: coming.state === "failed", waiting: coming.state === "waiting", upgrade: true })}{coming.upgrade?.new ? ` · ${coming.upgrade.new}` : ""}</p>}
           </div>
           <span className="ms-auto"><LangBadges unit={unit} cov={cov.data} actions={actions} /></span>
         </div>

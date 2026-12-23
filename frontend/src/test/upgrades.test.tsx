@@ -45,14 +45,14 @@ describe("Upgrades", () => {
   it("shows that route on the card", () => {
     const stages = ["requested", "approved", "grabbed", "downloading", "imported"].map((key) => ({ key, label: key }));
     const at = (upgrade: boolean, stage = "downloading") => cardSteps({ stage, reached: ["grabbed", stage], upgrade }, stages).map((s) => `${s.label}: ${s.at}`);
-    expect(at(true)).toEqual(["On disk: done", "New release grabbed: done", "Downloading: now", "File replaced: todo"]);
+    expect(at(true)).toEqual(["On disk: done", "New release grabbed: done", "Download: now", "File replaced: todo"]);
     expect(at(true, "imported").at(-1)).toBe("File replaced: now");
     expect(at(false)).toEqual(["requested: todo", "approved: todo", "grabbed: done", "downloading: now", "imported: todo"]);
   });
   it("says it on the board", () => {
     const at = (stage: string, state: TimelineStep["state"], upgrade: boolean) => whereLabel({ stage, state, group: "moving", progress: 40, upgrade });
     expect([at("grabbed", "done", true), at("downloading", "active", true), at("downloading", "waiting", true), at("downloading", "failed", true), at("imported", "done", true)])
-      .toEqual(["Upgrade grabbed", "Upgrading 40%", "Upgrade waiting", "Upgrade needs attention", "Upgraded"]);
+      .toEqual(["Upgrade grabbed", "Upgrade: downloading 40%", "Upgrade: waiting to download", "Upgrade: needs attention", "Upgraded"]);
     expect(at("downloading", "active", false)).toBe("Downloading 40%");
   });
 });

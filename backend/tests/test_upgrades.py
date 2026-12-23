@@ -92,3 +92,47 @@ def test_a_season_pack_with_some_episodes_on_disk(authed):
     assert got == [{"have": "HDTV-720p", "size": GB, "new": "WEBDL-1080p", "new_size": None}, None]
     item = authed.get("/api/journeys").json()["items"][0]
     assert item["upgrade"] is False and "1 of them is an upgrade" in item["detail"]
+
+
+@respx.mock
+def test_an_upgrade_is_one_line_in_recent_activity(authed):
+    old = {"eventType": "movieFileDeleted", "date": ago(3), "data": {"reason": "Upgrade"}, "quality": Q("WEBDL-1080p")}
+    new = {"eventType": "downloadFolderImported", "date": ago(2.7), "downloadId": "NEW", "quality": Q("Bluray-2160p")}  # copying took 18 minutes
+    radarr(authed, queue=False, history=[new, old])
+    (e,) = authed.get("/api/activity").json()["events"]
+    assert e["kind"] == "upgraded" and e["detail"].startswith("Replaced the WEBDL-1080p file · Bluray-2160p") and e["ts"] == new["date"]
+    last = next(s for s in movie_steps(authed) if s["key"] == "imported")
+    assert last["title"] == "Imported as an upgrade"
+
+
+@respx.mock
+def test_an_upgrade_still_being_copied_does_not_look_like_a_loss(authed):
+    radarr(authed, queue=False, history=[
+        {"eventType": "movieFileDeleted", "date": ago(0.1), "data": {"reason": "Upgrade"}, "quality": Q("WEBDL-1080p")},
+        {"eventType": "downloadFolderImported", "date": ago(50), "quality": Q("WEBDL-1080p")}])
+    got = authed.get("/api/activity").json()["events"]
+    assert [(e["kind"], e["detail"]) for e in got][0] == ("replacing", "The WEBDL-1080p file, to make room for an upgrade") and got[1]["kind"] == "imported"
+
+
+@respx.mock
+def test_a_file_someone_deleted_is_not_an_upgrade(authed):
+    radarr(authed, queue=False, history=[
+        {"eventType": "downloadFolderImported", "date": ago(1), "quality": Q("Bluray-2160p")},
+        {"eventType": "movieFileDeleted", "date": ago(1.1), "data": {"reason": "Manual"}, "quality": Q("WEBDL-1080p")}])
+    assert [e["kind"] for e in authed.get("/api/activity").json()["events"]] == ["imported", "deleted"]
+
+
+@respx.mock
+@pytest.mark.parametrize("queue,state,title,importing", [
+    ({"sizeleft": 0, "status": "completed", "trackedDownloadState": "importing"}, "active", "Importing", True),
+    ({"sizeleft": 0, "status": "completed", "trackedDownloadState": "importPending"}, "waiting", "Downloaded · waiting to import", True),
+    ({"sizeleft": 0, "status": "downloading"}, "active", "Importing", True),  # Radarr hasn't noticed yet that it's all there
+    ({}, "active", "Downloading", False),
+    ({"status": "queued"}, "waiting", "Queued in download client", False)])
+def test_a_finished_download_is_importing_not_downloading(authed, queue, state, title, importing):
+    radarr(authed, **queue)
+    step = next(s for s in movie_steps(authed) if s["key"] == "downloading")
+    assert (step["state"], step["title"], step["importing"]) == (state, title, importing)
+    item = authed.get("/api/journeys").json()["items"][0]
+    assert (item["state"], item["importing"]) == (state, importing)
+    assert authed.get("/api/journeys/library", params={"type": "movie"}).json()["items"][0]["journey"]["importing"] is importing

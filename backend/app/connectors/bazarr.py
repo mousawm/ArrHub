@@ -9,7 +9,7 @@ from typing import Any
 
 from ..reasons import explain_all, reason
 from .bazarr_settings import BazarrSettingsMixin
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section, iso_ts
 
 WHERE = "In Bazarr: Settings → General → Security → API Key."
 TASK_RE = re.compile(r"^[A-Za-z0-9_\-]{1,80}$")
@@ -88,7 +88,7 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
         if b.get("radarr_signalr") not in (None, "", "LIVE") and s.get("radarr_version"):
             notices.append({"tone": "info", "text": f"Bazarr's live connection to Radarr is {str(b['radarr_signalr']).lower()}; changes reach Bazarr on its next sync."})
         return {"sections": [
-            info_section("Bazarr", [("Version", s.get("bazarr_version")), ("Started", s.get("start_time")), ("Time zone", s.get("timezone")),
+            info_section("Bazarr", [("Version", s.get("bazarr_version")), ("Started", iso_ts(s.get("start_time"))), ("Time zone", s.get("timezone")),
                                     ("Python", s.get("python_version")), ("Database", s.get("database_engine")), ("OS", s.get("operating_system"))]),
             info_section("Connected apps", [("Sonarr", s.get("sonarr_version")), ("Radarr", s.get("radarr_version")),
                                             ("Sonarr live sync", b.get("sonarr_signalr")), ("Radarr live sync", b.get("radarr_signalr"))]),

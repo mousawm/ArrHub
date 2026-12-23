@@ -92,7 +92,7 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
               <Row value="Go to Media journey request download watch" onSelect={() => run(() => navigate("/journey"))}><Route /> Go to Media journey</Row>
               {apps.map((a) => (
                 <Row key={a.id} value={`Go to ${a.name} ${a.type}`} onSelect={() => run(() => navigate(a.href))}>
-                  <AppIcon icon={a.icon} accent={a.accent} size="sm" /> <span className="flex-1">{a.name}</span> <StatusDot state={a.state} />
+                  <AppIcon icon={a.icon} accent={a.accent} size="sm" /> <span className="flex-1">{a.name}</span> <StatusDot warnings={a.warnings} state={a.state} />
                 </Row>
               ))}
               {tools.map((t) => <Row key={t.id} value={`Go to ${t.label}`} onSelect={() => run(() => navigate(t.href))}>{t.label}</Row>)}

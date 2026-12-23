@@ -27,7 +27,8 @@ export interface Decision {
 export interface Totals { days: number; actions: number; by_rule: Record<string, number>; freed: number; waiting: number; failed: number }
 export interface BrainState {
   enabled: boolean; protect: { tags: string[]; categories: string[]; trackers: string[] }; rules: Rule[]; at: string | null; running: boolean; every_minutes: number;
-  notes: { rule: string; text: string; app_id: number | null }[]; totals: Totals; suggestions: Decision[];
+  /** `queue`: nothing is wrong, the rule only waits until the app has fewer than this many downloads. */
+  notes: { rule: string; text: string; app_id: number | null; app?: string; queue?: number }[]; totals: Totals; suggestions: Decision[];
 }
 export interface BrainBrief extends Totals { enabled: boolean; available: number; auto: number; ask: number; at: string | null }
 export type SeedState = "ready" | "seeding" | "importing" | "protected" | "not_imported" | "unknown";

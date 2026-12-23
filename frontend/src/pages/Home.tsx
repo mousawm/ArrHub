@@ -4,19 +4,18 @@ import { toast } from "sonner";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowRight, Brain, Check, LayoutGrid, Plus, Radar, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, Brain, Check, LayoutGrid, Plus, Radar, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useBrainBrief } from "@/lib/brain";
 import { useConnectorMap, useLiveIntegrations } from "@/lib/queries";
-import { DEFAULT_HOME_SETTINGS, EMPTY_LAYOUT, resolveLayout, useAlerts, useHome, usePref, useRefreshAll, utc,
+import { DEFAULT_HOME_SETTINGS, EMPTY_LAYOUT, resolveLayout, useAlertCount, useHome, usePref, utc,
   type HomeLayout, type HomeSettings, type LayoutItem, type WidgetSize } from "@/lib/home";
 import type { Integration } from "@/lib/types";
 import { SummaryStrip } from "@/components/SummaryStrip";
 import { ActivityFeed } from "@/components/ActivityFeed";
+import { NeedsAttention } from "@/components/NeedsAttention";
 import { WidgetFrame } from "@/components/widgets/WidgetFrame";
-import { SeverityIcon } from "@/pages/Notifications";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatBytes, timeAgo } from "@/lib/utils";
 
@@ -27,7 +26,7 @@ export function HomePage() {
   const settings = usePref<HomeSettings>("home_settings", DEFAULT_HOME_SETTINGS);
   const layoutPref = usePref<HomeLayout>("home_layout", EMPTY_LAYOUT);
   const home = useHome(settings.value.refresh_seconds);
-  const refresh = useRefreshAll();
+  const problems = useAlertCount().data?.apps;
   const metaMap = useConnectorMap();
   const [editing, setEditing] = useState(false);
 
@@ -82,17 +81,14 @@ export function HomePage() {
               <Button variant="primary" size="sm" onClick={() => setEditing(false)}><Check /> Done</Button>
             </>
           ) : (
-            <>
-              <Button variant="ghost" size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending} aria-label="Refresh all apps now">
-                <RefreshCw className={cn(refresh.isPending && "animate-spin")} /> Refresh
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => setEditing(true)}><SlidersHorizontal /> Customize</Button>
-            </>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(true)}><SlidersHorizontal /> Customize</Button>
           )}
         </div>
       </div>
 
       <SummaryStrip strip={home.data?.strip} hidden={settings.value.strip_hidden} loading={home.isLoading} />
+
+      {!editing && <NeedsAttention items={home.data?.attention ?? []} />}
 
       {!editing && <BrainStrip />}
 
@@ -106,7 +102,7 @@ export function HomePage() {
         <SortableContext items={visible.map((i) => i.id)} strategy={rectSortingStrategy} disabled={!editing}>
           <section aria-label="App widgets" className="grid grid-flow-row-dense grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
             {visible.map((item) => byId[item.id] && (
-              <SortableWidget key={item.id} item={item} app={byId[item.id]} editing={editing} metaIcon={metaMap[byId[item.id].type]}
+              <SortableWidget key={item.id} item={item} app={byId[item.id]} warnings={problems?.[item.id]} editing={editing} metaIcon={metaMap[byId[item.id].type]}
                 data={home.data?.widgets[String(item.id)]} onSize={(size) => update(item.id, { size })} onToggleHidden={() => update(item.id, { hidden: !item.hidden })} />
             ))}
           </section>
@@ -116,22 +112,19 @@ export function HomePage() {
         <p className="text-center text-xs text-faint">{hiddenCount} hidden widget{hiddenCount === 1 ? "" : "s"} · <button className="underline underline-offset-2 hover:text-fg" onClick={() => setEditing(true)}>Customize</button></p>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-        <Issues />
-        <ActivityFeed />
-      </div>
+      <ActivityFeed />
     </div>
   );
 }
 
-function SortableWidget({ item, app, editing, metaIcon, data, onSize, onToggleHidden }: {
-  item: LayoutItem; app: Integration; editing: boolean; metaIcon: Parameters<typeof WidgetFrame>[0]["meta"];
+function SortableWidget({ item, app, warnings, editing, metaIcon, data, onSize, onToggleHidden }: {
+  item: LayoutItem; app: Integration; warnings?: number; editing: boolean; metaIcon: Parameters<typeof WidgetFrame>[0]["meta"];
   data: Parameters<typeof WidgetFrame>[0]["data"]; onSize: (s: WidgetSize) => void; onToggleHidden: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !editing });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={cn(SPAN[item.size], isDragging && "z-10 opacity-90")}>
-      <WidgetFrame app={app} meta={metaIcon} data={data} item={item} editing={editing} onSize={onSize} onToggleHidden={onToggleHidden}
+      <WidgetFrame app={app} meta={metaIcon} data={data} item={item} warnings={warnings} editing={editing} onSize={onSize} onToggleHidden={onToggleHidden}
         drag={editing ? { attributes, listeners } : undefined} />
     </div>
   );
@@ -154,37 +147,6 @@ function BrainStrip() {
   );
 }
 
-function Issues() {
-  const alerts = useAlerts("open");
-  const rows = (alerts.data ?? []).filter((a) => a.state === "active").slice(0, 5);
-  return (
-    <Card className="p-5">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-semibold">Issues</h2>
-        <Link to="/notifications" className="flex items-center gap-1 text-xs text-muted hover:text-fg">Notifications Center <ArrowRight className="size-3.5 rtl:rotate-180" /></Link>
-      </div>
-      {alerts.isLoading ? <Skeleton className="h-16" /> : rows.length === 0 ? (
-        <p className="py-3 text-sm text-muted">No open issues. Everything looks healthy.</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {rows.map((a) => (
-            <li key={a.id}>
-              <Link to={a.link.startsWith("/") ? a.link : "/notifications"} className="flex items-start gap-3 rounded-lg py-2.5 hover:bg-fg/[0.02]">
-                <SeverityIcon severity={a.severity} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{a.title}</p>
-                  {a.message && <p className="line-clamp-3 whitespace-pre-line break-words text-xs text-muted">{a.message}</p>}
-                </div>
-                <span className="shrink-0 text-xs text-faint">{timeAgo(utc(a.first_seen))}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
 function Title({ updated }: { updated?: string }) {
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -200,7 +162,7 @@ function HomeSkeleton() {
   return (
     <div className="space-y-6" aria-busy>
       <Skeleton className="h-8 w-48" />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-[88px] rounded-2xl" />)}</div>
+      <SummaryStrip hidden={[]} loading />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-52 rounded-2xl" />)}</div>
     </div>
   );
