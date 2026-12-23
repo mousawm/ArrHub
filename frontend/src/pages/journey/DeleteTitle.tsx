@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { formatBytes } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 
 interface Found { key: string; what: "download" | "library" | "request" | "media"; app: AppRef; title: string; detail: string; size: number | null; keep: string | null; recycle_bin?: string | null }
 interface Plan { title: string | null; year: number | null; key: string; blocked: string | null; items: Found[]; follows: { app: AppRef; note: string }[] }
@@ -68,11 +68,16 @@ function DeleteDialog({ r, title, onClose, onDeleted }: { r: MediaRef; title: st
         : bin ? `${arr} moves its files to its recycle bin. Everything else can't be undone.` : "This deletes the files from your disks. It can't be undone."}>
       {plan.isLoading ? <div className="space-y-2" role="status" aria-label="Looking through your apps"><Skeleton className="h-12 rounded-xl" /><Skeleton className="h-12 rounded-xl" /></div>
         : plan.isError || !p ? <Note>{appErr(plan.error)}</Note> : (
-        <div className="max-h-[55vh] space-y-4 overflow-y-auto scrollbar-thin">
+        <div className="flex max-h-[55vh] flex-col gap-4 overflow-y-auto scrollbar-thin">
           {failed.length > 0 && <Note>{failed.map((x) => <span key={x.key} className="block">{x.app.name}, {x.title}: {x.error}</span>)}</Note>}
           {p.blocked && <Note>{p.blocked}</Note>}
-          {go.length > 0 && !p.blocked && <Rows label="Will be deleted" items={go} />}
-          {stay.length > 0 && <Rows label="Stays" items={stay} />}
+          {p.items.length > 0 && (
+            // only the lists scroll: what's below them stays in view
+            <div className={cn("space-y-4 overflow-y-auto scrollbar-thin", p.items.length > 2 ? "min-h-28" : "shrink-0")}>
+              {go.length > 0 && !p.blocked && <Rows label="Will be deleted" items={go} />}
+              {stay.length > 0 && <Rows label="Stays" items={stay} />}
+            </div>
+          )}
           {p.follows.length > 0 && !p.blocked && <p className="text-xs text-muted">{[...new Map(p.follows.map((f) => [f.app.id, f])).values()].map((f) => `${f.app.name} ${f.note}.`).join(" ")}</p>}
           {library.length > 0 && !p.blocked && (
             <div className="flex items-start justify-between gap-3 rounded-xl border border-border p-3">

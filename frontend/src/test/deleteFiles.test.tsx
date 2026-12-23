@@ -68,6 +68,7 @@ describe("Deleting only files", () => {
     await userEvent.click(box.getByRole("button", { name: "Cancel" }));
     await userEvent.click(screen.getByRole("button", { name: /^Season 1/ }));
     box = await dialog("Delete the file of Quiet Engine S01E02");
+    expect((await box.findByRole("list", { name: "Will be deleted" })).className).toContain("overflow-y-auto"); // the list scrolls by itself, the switch stays in view
     await userEvent.click(await box.findByRole("switch", { name: "Keep Sonarr from downloading it again" }));
     await hold(box.getByRole("button", { name: "Hold to delete the file" }));
     await waitFor(() => expect(deletes()[0]?.body).toEqual({ episode_ids: [2], key: plan.key, unmonitor: false, label: "Quiet Engine S01E02" }));
