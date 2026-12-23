@@ -101,7 +101,7 @@ The Brain checks every 5 minutes and handles the chores between apps. Each rule 
 
 ### Media Timeline, search & activity
 - **Media Timeline:** follow one movie or episode across the whole stack: requested (Seerr) → added → grabbed (indexer) → downloading (qBittorrent/SABnzbd) → imported → subtitles (Bazarr) → translated (Lingarr) → available (Jellyfin/Plex). Each step has an icon and a text label, and links into ArrHub or the app. If an app is offline, the step shows as unknown with a banner instead of breaking the page.
-- **Media journey:** what needs you, what's on its way, and what arrived in the last 21 days, in that order. A download that can't be imported, or a grab that never arrived, goes to **Needs attention**. Open a title to see whether it's ready to watch, which step it's at, and a button to fix it when it's stuck. The **Movies** and **Shows** tabs list your whole library with what each title has and misses.
+- **Media journey:** what needs you, what's on its way, and what arrived in the last 21 days, in that order. A download that can't be imported, or a grab that never arrived, goes to **Needs attention**. Open a title to see whether it's ready to watch, which step it's at, and a button to fix it when it's stuck. The **Movies** and **Shows** tabs list your whole library with what each title has and misses. **Search all missing** starts a search for every missing movie and episode in all your Radarr and Sonarr apps at once, after showing you how many there are.
 - **Global search:** the command palette (`Ctrl K`) searches titles across every configured app, grouped by app.
 - **Recent activity** on Home: grabs, imports, subtitles, approved requests, playback starts and LXC power events, newest first.
 

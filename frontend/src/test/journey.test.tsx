@@ -211,7 +211,7 @@ describe("Media journey page", () => {
           reached: ["imported"], events: 1, group: "finished" }))],
     };
     qc.setQueryData(["journeys"], data);
-    const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}` })) }) as unknown as LibraryData;
+    const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}`, copies: [] })) }) as unknown as LibraryData;
     qc.setQueryData(["journey-library", "movie"], shelf(3));
     qc.setQueryData(["journey-library", "series"], shelf(38));
     render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={["/journey"]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);
@@ -236,6 +236,30 @@ describe("Media journey page", () => {
     const cards = screen.getByRole("list", { name: "On their way" });
     expect(within(cards).getByText("Dune")).toBeInTheDocument();
     expect(within(cards).getByRole("link")).toHaveAttribute("href", "/journey?type=movie&tmdb=1&title=Dune");
+  });
+
+  it("searches every app that misses something, once you agree", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchInterval: false } } });
+    const apps = [integration("radarr", "Radarr", { id: 1 }), integration("radarr", "Radarr 4K", { id: 2, options: { read_only: true } }), integration("sonarr", "Sonarr", { id: 3 }), integration("sonarr", "Anime", { id: 4 }), integration("sonarr", "Full", { id: 5 })];
+    qc.setQueryData(["integrations"], apps);
+    qc.setQueryData(["journeys"], { days: 21, errors: [], stages: [], items: [] });
+    const lib = (type: string, errors: number[], ...copies: [id: number, missing: number, monitored?: boolean][]) => ({ type, stages: [], apps: [], errors: errors.map((id) => ({ id })),
+      items: copies.map(([id, missing, monitored = true], i) => ({ key: `${i}`, copies: [{ app: { id }, missing, monitored }] })) }) as unknown as LibraryData;
+    qc.setQueryData(["journey-library", "movie"], lib("movie", [], [1, 1], [2, 1]));
+    qc.setQueryData(["journey-library", "series"], lib("series", [3, 4], [3, 5], [3, 2], [3, 9, false], [5, 0]));
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST") calls.push(`${url} ${init.body}`);
+      else if (!url.includes("/commands/")) return new Response("{}", { status: 500 }); // the refresh afterwards isn't what's tested
+      return new Response(JSON.stringify({ id: 7, name: "x", status: "completed", result: null, message: null }), { status: 200 });
+    }));
+    render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={["/journey"]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Search all missing" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Radarr1 movie missing", "Radarr 4K1 movie missing, but read-only", "Sonarr7 episodes missing", "AnimeDidn't answer, so it's left out", "FullNothing missing"]);
+    expect(calls).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Search all missing" }));
+    await waitFor(() => expect(calls).toEqual(['/api/apps/1/actions {"action":"search_missing"}', '/api/apps/3/actions {"action":"search_missing"}']));
   });
 
   it("lists every show with what it has and where it is on its way", async () => {

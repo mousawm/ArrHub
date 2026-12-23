@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn, timeAgo } from "@/lib/utils";
 import { LibraryView } from "./journey/Library";
 import { LibraryContents } from "./journey/Contents";
+import { SearchMissing } from "./journey/SearchMissing";
 import { STAGE_ICON, STATE, TABS, tabOf, type JourneyTab } from "./journey/shared";
 
 /** Home → Media journey: every movie and show, what each has and misses, and where titles are on their way. */
@@ -31,11 +32,12 @@ export function JourneyPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-end gap-4">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-full lg:basis-0">
           <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-faint"><Route className="size-3.5" /> Home</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Media journey</h1>
           {!ref && <p className="mt-1 text-sm text-muted">Every movie and show you have: what's on disk, what's missing, and where each title is on its way to your media server.</p>}
         </div>
+        {!ref && <SearchMissing />}
         <TitleSearch />
       </header>
       {ref ? <TitleJourney r={ref} from={params.get("from")} /> : (
