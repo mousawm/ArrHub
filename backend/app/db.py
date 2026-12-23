@@ -87,10 +87,11 @@ def init_db(url: str | None = None) -> None:
     if url is None:
         settings.config_dir.mkdir(parents=True, exist_ok=True)
         url = f"sqlite:///{settings.db_path}"
-    kw = {}
-    if url == "sqlite://":
-        from sqlalchemy.pool import StaticPool
-        kw["poolclass"] = StaticPool
+    from sqlalchemy.pool import NullPool, StaticPool
+    # A request keeps its connection while it waits for another app. With a limited pool, a page full of posters
+    # can take every connection; the poller then waits for one on the event loop, which stops the requests that
+    # would give one back, and the whole server hangs. Opening a SQLite file is cheap, so there is no limit to hit.
+    kw = {"poolclass": StaticPool if url == "sqlite://" else NullPool}
     _engine = create_engine(url, connect_args={"check_same_thread": False}, **kw)
 
     @event.listens_for(_engine, "connect")
