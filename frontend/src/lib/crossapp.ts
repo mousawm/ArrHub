@@ -18,6 +18,8 @@ export interface TimelineStep {
   /** Downloaded but not imported: where to import it by hand. */
   manual_import?: string | null;
   /** What the step can be acted on with, without opening the app it belongs to. */
+  /** The steps this one stands for, when a season pack is shown once. */
+  group?: TimelineStep[];
   request_id?: number | null; queue?: QueueRef & { download_id: string | null; delayed: boolean };
   download?: { id: string; name: string; paused: boolean }; failed_jobs?: { id: number; target: string }[];
   /** Lingarr step: lets the Timeline start a translation for this title (D27). */

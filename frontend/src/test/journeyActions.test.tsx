@@ -53,7 +53,7 @@ describe("Acting on a title without leaving its journey", () => {
     const { sent, timelines } = open("series", [step("added", "done", sonarr), ...[1, 2].map((id) => step("downloading", "failed", sonarr, { manual_import: "/x", queue: queued(id) }))]);
     await user.click(await screen.findByRole("button", { name: "Import by hand" })); // one button for the pack
     expect(await screen.findByText("P.mkv")).toBeInTheDocument();
-    expect(screen.getByText("Part of the same download as S01E01.")).toBeInTheDocument();
+    expect(screen.getByText(/2 episodes \(S01E01–E02\)/)).toBeInTheDocument(); // said once, not per episode
     await user.click(screen.getByRole("button", { name: "Hide files" }));
     expect(screen.queryByText("P.mkv")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Blocklist & search again/ }));

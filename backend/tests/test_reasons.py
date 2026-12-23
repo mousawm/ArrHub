@@ -114,6 +114,37 @@ async def test_qbittorrent_says_why_a_torrent_is_stuck():
 
 
 @respx.mock
+async def test_a_queued_torrent_says_what_it_waits_for():
+    respx.post(f"{H}/api/v2/auth/login").mock(return_value=httpx.Response(200, text="Ok."))
+    respx.route(path__regex="/(transfer|torrents/categories)").mock(return_value=httpx.Response(200, json={}))
+    prefs = respx.get(f"{H}/api/v2/app/preferences").mock(return_value=httpx.Response(200, json={"max_active_downloads": 3, "max_active_torrents": 5}))
+    listing = respx.get(f"{H}/api/v2/torrents/info").mock(return_value=httpx.Response(200, json=[
+        torrent(1, "downloading", priority=1), torrent(2, "queuedDL", priority=5, num_complete=0, num_incomplete=88),
+        torrent(3, "queuedDL", priority=4, num_complete=7, num_incomplete=1), torrent(4, "queuedUP", priority=0)]))
+    c = conn(QBittorrentConnector, username="u", password="p")
+    items = {i["name"]: i for i in (await c.downloads())["items"]}
+    assert [r["why"] for r in items["t2"]["in_line"]] == [
+        "qBittorrent only downloads 3 at a time. This one is number 2 of 2 waiting.",
+        "At the last check nobody had the full file: 0 seeders, 88 still downloading it. It may not finish even when its turn comes."]
+    assert len(items["t3"]["in_line"]) == 1 and "number 1 of 2" in items["t3"]["in_line"][0]["why"]
+    assert items["t1"]["in_line"] == items["t4"]["in_line"] == [] and all(i["reasons"] == [] for i in items.values())  # waiting your turn isn't a problem
+    prefs.mock(return_value=httpx.Response(403))
+    listing.mock(return_value=httpx.Response(200, json=[torrent(2, "queuedDL")]))
+    c.memo.clear()
+    assert (await c.downloads())["items"][0]["in_line"][0]["why"] == "qBittorrent only downloads a few at a time. This one is waiting its turn."
+
+
+@respx.mock
+async def test_a_queued_usenet_job_says_what_it_waits_for():
+    queue = {"slots": [{"nzo_id": "a", "status": "Downloading"}, {"nzo_id": "b", "status": "Paused"}, {"nzo_id": "c", "status": "Queued"}]}
+    respx.get(f"{H}/api").mock(side_effect=lambda req: httpx.Response(200, json={"queue": queue}))
+    c = conn(SABnzbdConnector)
+    assert [[r["why"] for r in i["in_line"]] for i in (await c.downloads())["items"]] == [[], [], ["SABnzbd downloads one at a time, and 1 is ahead of this one."]]
+    queue["paused"] = True
+    assert (await c.downloads())["items"][2]["in_line"][0]["why"] == "SABnzbd is paused, so nothing downloads."
+
+
+@respx.mock
 async def test_sabnzbd_says_why_a_job_failed_or_is_held():
     slots = {"queue": {"queue": {"slots": [{"nzo_id": "a", "status": "Paused", "filename": "x", "labels": ["ENCRYPTED"]}, {"nzo_id": "b", "status": "Paused", "labels": []}]}},
              "history": {"history": {"slots": [{"nzo_id": "c", "status": "Failed", "fail_message": "Unpacking failed, write error or disk is full?"},

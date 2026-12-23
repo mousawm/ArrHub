@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { ArrowLeft, ChevronDown, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
 import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef } from "@/lib/crossapp";
 import {
-  STAGES, currentStage, journeyHref, journeyStages, journeySummary, stageHint, useJourneyLibrary, useJourneys, whereLabel,
+  STAGES, currentStage, journeyHref, journeyStages, journeySummary, shownSteps, stageHint, useJourneyLibrary, useJourneys, whereLabel,
   type AppNames, type JourneyGroup, type JourneyItem,
 } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
@@ -304,7 +304,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const accent = (id: number) => integrations.find((i) => i.id === id)?.accent ?? "";
   const summary = stages.length ? journeySummary(stages, r.type === "series" ? t.meta.arr_items?.[0]?.missing ?? 0 : 0) : null;
   // a problem that says what to do about itself doesn't need the general advice as well
-  const hint = s && !(s.state === "failed" && s.steps.some((x) => x.state === "failed" && x.reasons?.some((w) => w.fix))) ? stageHint(s, names) : "";
+  const hint = s && !((s.state === "failed" || (s.key === "download" && s.state === "waiting")) && s.steps.some((x) => x.state === s.state && x.reasons?.some((w) => w.fix))) ? stageHint(s, names) : "";
   return (
     <div className="space-y-5">
       <Link to={back != null ? `/journey${back}` : from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
@@ -372,7 +372,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                 )}
                 {s.steps.length > 0 && (
                   <ul className="mt-4 space-y-3">
-                    {s.steps.map((x, k) => (
+                    {shownSteps(s.steps).map((x, k) => (
                       <li key={k} className="rounded-xl border border-border/70 p-3 text-sm">
                         <div className="flex flex-wrap items-baseline gap-x-2">
                           <span className="font-medium">{x.title}</span>

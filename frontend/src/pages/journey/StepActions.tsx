@@ -18,7 +18,7 @@ export function StepActions({ step: x, steps, app, title, year }: { step: Timeli
   if (x.request_id) return <RequestActions app={app} item={{ id: x.request_id, title, year }} />;
   if (x.queue) {
     const all = sameDownload(x, steps); // a season pack is in the queue once per episode
-    return all[0] === x ? <QueueActions app={app} steps={all} /> : <p className="mt-1.5 text-xs text-faint">Part of the same download as {all[0].queue!.label || "above"}.</p>;
+    return all[0] === x || x.group?.includes(all[0]) ? <QueueActions app={app} steps={all} /> : <p className="mt-1.5 text-xs text-faint">Part of the same download as {all[0].queue!.label || "above"}.</p>;
   }
   if (x.download) return <ClientActions app={app} d={x.download} />;
   if (x.failed_jobs?.length) return <RetryTranslation app={app} jobs={x.failed_jobs} />;

@@ -214,10 +214,12 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
 
     # 3) Download clients: live state for queued download ids
     client_rows = [x for x in rows if x.type in ("qbittorrent", "sabnzbd") and _usable(x, "find_download")]
+    asked: set[tuple[str, str]] = set()
     for arr_row, q in downloads:
         did = q.get("download_id")
-        if not did or not client_rows:
+        if not did or not client_rows or (q.get("protocol") or "", did) in asked:  # Sonarr lists a season pack once per episode
             continue
+        asked.add((q.get("protocol") or "", did))
         cand = [c for c in client_rows if (c.type == "qbittorrent") == (q.get("protocol") == "torrent")] or client_rows
         ok, errs = await gather(cand, lambda c, d=did: c.find_download(d))
         errors += errs
@@ -225,8 +227,8 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             if d:
                 st = DOWNLOAD_STATE.get(d.get("group") or "", "waiting")
                 steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
-                                   f"{d.get('progress', 0):.0f}%" + (f" · {d['name']}" if d.get("name") else ""), None, app_ref(crow),
-                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": d.get("reasons") or [], **_client_ref(d, st)}))
+                                   _client_says(d, st), None, app_ref(crow),
+                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": [*(d.get("reasons") or []), *(d.get("in_line") or [])], **_client_ref(d, st)}))
                 break
 
     # 4) Bazarr: subtitles
@@ -386,6 +388,30 @@ DOWNLOAD_STATE = {"downloading": "active", "checking": "active", "processing": "
 # Sonarr/Radarr queue status -> (state, label) when not flagged for attention
 QUEUE_STATE = {"queued": ("waiting", "Queued in download client"), "paused": ("waiting", "Paused in download client"),
                "delay": ("waiting", "Delayed (delay profile)"), "downloadclientunavailable": ("waiting", "Download client unavailable")}
+
+
+def _size(n: float) -> str:
+    return f"{n / 1024**3:.1f} GB" if n >= 1024**3 else f"{n / 1024**2:.0f} MB"
+
+
+def _client_says(d: dict, state: str) -> str:
+    """How a download is doing in its client: how much is in, how fast, how long still, and who has the file."""
+    bits = [f"{d.get('progress') or 0:.0f}%" + (f" of {_size(d['size'])}" if d.get("size") else "")]
+    if state == "active":
+        if d.get("dl_speed"):
+            bits.append(f"{d['dl_speed'] / 1024**2:.1f} MB/s" if d["dl_speed"] >= 1024**2 else f"{d['dl_speed'] / 1024:.0f} KB/s")
+        eta = d.get("eta")
+        if isinstance(eta, int) and 0 < eta < 8_640_000:  # qBittorrent's "never"
+            h, m = divmod(max(1, round(eta / 60)), 60)
+            bits.append(f"{h // 24} d {h % 24} h left" if h >= 24 else f"{h} h {m} min left" if h else f"{m} min left")
+        elif d.get("time_left") and d["time_left"] != "0:00:00":
+            bits.append(f"{d['time_left']} left")
+    seeds, others = d.get("seeds_total"), d.get("peers_total")
+    if state in ("active", "waiting") and isinstance(seeds, int) and isinstance(others, int) and (seeds > 0 or others > 0):
+        bits.append(f"{max(seeds, 0)} {'seeder' if seeds == 1 else 'seeders'}, {max(others, 0)} still downloading it")
+    if d.get("name"):
+        bits.append(d["name"])
+    return " · ".join(bits)
 
 
 def _client_ref(d: dict, state: str) -> dict:
@@ -609,7 +635,7 @@ def _live_now(live: list[dict], kind: str) -> dict:
     if bad:
         detail += f" · {len(bad)} need{'s' if len(bad) == 1 else ''} attention" + (f": {bad[0]['problem']}" if bad[0].get("problem") else "")
     else:
-        detail += f" · {cur['detail']}" if cur["state"] == "waiting" else f" · {sum(e['state'] == 'active' for e in live)} in progress"
+        detail += f" · {cur['what']}" if cur["state"] == "waiting" else f" · {sum(e['state'] == 'active' for e in live)} in progress"
     return {**cur, "detail": detail, "progress": sum(done) / len(done) if done else None}
 
 
@@ -688,6 +714,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
             union(keys)
             entries.append((keys[0], {"stage": "downloading", "state": state, "ts": q.get("added") or now.isoformat(),
                                       "detail": " · ".join(b for b in (what, q.get("label"), q.get("client")) if b),
+                                      "what": " · ".join(b for b in (what, q.get("client")) if b),  # for several at once, where one episode's name would mislead
                                       "title": q.get("media_title"), "image": image_url(row, q.get("image")), "app": app_ref(row),
                                       "progress": q.get("progress"), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": short(q.get("reasons")), "ref": tl, **link(row, f"queue?id={q['id']}")}))
 

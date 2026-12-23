@@ -97,6 +97,8 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
   // Sonarr/Radarr has the title but no file: that it's in the media server doesn't mean it was grabbed and downloaded
   const noFile = byStage.get("added")?.some((s) => s.key === "added") && !byStage.has("import");
   for (let i = stages.length - 2; i >= 0; i--) {
+    // what's in the queue right now is news, whatever arrived before: an older season doesn't mean this one is done
+    if (stages[i].key === "download" && stages[i].steps.some((s) => s.state === "waiting")) continue;
     const later = stages.slice(i + 1).some((s) => !(noFile && s.key === "available" && ["search", "download"].includes(stages[i].key)) && (s.state === "done" || s.state === "active" || started(s)) && s.key !== "subtitles" && s.key !== "translate");
     if (later && (stages[i].state === "pending" || stages[i].state === "waiting") && ["requested", "added", "search", "download"].includes(stages[i].key)) {
       if (stages[i].key === "requested" && stages[i].steps.length) continue; // "not requested" is a real answer, not a gap
@@ -124,7 +126,8 @@ export function currentStage(stages: JourneyStage[]): number {
 export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { lead: string; rest: string } {
   const now = stages[currentStage(stages)];
   const last = stages[lastNeeded(stages)];
-  const open = now.state === "done" ? "" : `${now.label}: ${STATE_WORD[now.state]}`;
+  const eps = new Set(now.steps.map((s) => s.queue?.label.match(/^S\d+E\d+/i)?.[0]).filter(Boolean)).size;
+  const open = now.state === "done" ? "" : `${now.label}: ${STATE_WORD[now.state]}${eps > 1 ? ` (${eps} episodes)` : ""}`;
   if (last.state === "done" && (last.key === "available" || !open)) {
     const missing = missingEpisodes > 0 ? `${missingEpisodes} episode${missingEpisodes === 1 ? "" : "s"} still missing` : "";
     return { lead: last.key === "available" ? "Ready to watch" : "In your library", rest: [open, missing].filter(Boolean).join(" · ") };
@@ -137,6 +140,22 @@ const STATE_WORD: Record<StepState, string> = { done: "done", active: "in progre
 /** The queue items that are one download: a season pack is in the queue once per episode. */
 export const sameDownload = (x: TimelineStep, steps: TimelineStep[]) =>
   (x.queue?.download_id ? steps.filter((s) => s.queue?.download_id === x.queue!.download_id && s.app?.id === x.app?.id) : [x]);
+
+/** Steps as they're shown: a season pack is in the queue once per episode, so what's the same for all of them is said once. */
+export function shownSteps(steps: TimelineStep[]): TimelineStep[] {
+  const like = (a: TimelineStep, b: TimelineStep) => a === b || (a.state === b.state && a.title === b.title && a.manual_import === b.manual_import && JSON.stringify(a.reasons ?? []) === JSON.stringify(b.reasons ?? []));
+  const out: TimelineStep[] = [];
+  const said = new Set<TimelineStep>();
+  for (const x of steps) {
+    if (said.has(x)) continue;
+    const same = x.queue ? sameDownload(x, steps).filter((s) => like(s, x)) : [x];
+    same.forEach((s) => said.add(s));
+    if (same.length < 2) { out.push(x); continue; }
+    const units = same.flatMap((s) => { const m = /S(\d+)E(\d+)/i.exec(s.queue!.label); return m ? [{ season: +m[1], episode: +m[2] } as Unit] : []; });
+    out.push({ ...x, detail: [`${same.length} episodes${units.length ? ` (${episodeRanges(units)})` : ""}`, x.detail].filter(Boolean).join(" · "), group: same });
+  }
+  return out;
+}
 
 /** After something was done about a title: its steps, the board and the library all show the new state. */
 export function refreshJourney(qc: QueryClient) {

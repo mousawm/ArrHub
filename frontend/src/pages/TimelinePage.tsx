@@ -11,6 +11,7 @@ import { TranslateDialog } from "@/components/TranslateDialog";
 import { AppIcon } from "@/components/AppIcon";
 import { EventIcon, EVENT_KINDS } from "@/components/ActivityFeed";
 import { AppErrors, Reasons } from "@/components/Reasons";
+import { shownSteps } from "@/lib/journey";
 import { EmptyState } from "@/components/States";
 import { Bar } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
@@ -88,7 +89,7 @@ export function TimelinePage() {
       ) : (
         <Card className="p-5">
           <ol aria-label="Timeline steps" className="relative">
-            {t.steps.map((s, i) => <Step key={i} s={s} last={i === t.steps.length - 1} index={i} icon={s.app ? icon(s.app.type) : ""} accent={s.app ? accents[s.app.id] ?? "" : ""}
+            {shownSteps(t.steps).map((s, i, all) => <Step key={i} s={s} last={i === all.length - 1} index={i} icon={s.app ? icon(s.app.type) : ""} accent={s.app ? accents[s.app.id] ?? "" : ""}
               onTranslate={s.translate && !readOnly.has(s.translate.integration_id) ? () => setTranslate({ step: s, target: {
                 integrationId: s.translate!.integration_id, mediaType: s.translate!.media_type, mediaId: s.translate!.media_id, title: s.translate!.title } }) : undefined} />)}
           </ol>
