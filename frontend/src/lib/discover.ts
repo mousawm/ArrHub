@@ -17,7 +17,7 @@ export interface TitleDetail extends Title {
   seasons: { season: number; episodes: number | null; name: string | null; date: string | null }[];
   similar: Title[]; timeline: MediaRef | null; errors: AppError[];
 }
-export interface TitlePage { items: Title[]; page: number; pages: number; errors: AppError[] }
+export interface TitlePage { items: Title[]; page: number; pages: number; total?: number; errors: AppError[] }
 export interface Target { via: "seerr" | "direct"; app: AppRef | null; problem: string | null }
 export interface KindSettings { app: number | null; profile_id: number | null; root: string | null; availability?: string; monitor?: string }
 export interface DiscoverSettings { via: "auto" | "seerr" | "direct"; movie: KindSettings; series: KindSettings }
@@ -100,17 +100,24 @@ export function useSaveKey() {
   });
 }
 
-// ---- synced lists ----------------------------------------------------------------------------------
+// ---- lists ----------------------------------------------------------------------------------
 export interface ListOptions { media: "both" | Kind; limit: number; every_hours: number; min_rating: number; min_year: number | null }
 export interface SyncResult { at: string; ok: boolean; error: string | null; requested: string[]; failed: { title: string; error: string }[]; counts?: Record<string, number> }
+/** auto: requests new titles by itself. manual: only shows them, you request what you want. */
+export type ListMode = "auto" | "manual";
 export interface SyncedList extends ListOptions {
+  mode: ListMode;
   id: string; kind: string; value: string; name: string; enabled: boolean; needs: "trakt" | "tmdb" | "tmdb_or_seerr"; last: SyncResult | null; next: string | null; syncing: boolean;
   handled: { requested?: number; exists?: number; failed?: number };
 }
 export interface ListsState { lists: SyncedList[]; keys: { tmdb: boolean; trakt: boolean }; provider: "tmdb" | "seerr" | null; targets: Record<Kind, Target>; suggestions: { source: string; label: string; from: "TMDB" | "Trakt" }[] }
+/** The key a list can't be read without, if it isn't there. */
+export const missingKey = (l: SyncedList, d: ListsState): "tmdb" | "trakt" | null =>
+  l.needs === "trakt" ? (d.keys.trakt ? null : "trakt") : (l.needs === "tmdb" ? d.keys.tmdb : d.provider) ? null : "tmdb";
 export type Verdict = "next" | "later" | "have" | "handled" | "skip";
 export interface ListPreview { name: string; kind: string; value: string; items: (Title & { verdict: Verdict; note: string | null })[]; counts: Record<Verdict, number>; errors: AppError[] }
 export const DEFAULT_LIST: ListOptions = { media: "both", limit: 10, every_hours: 12, min_rating: 0, min_year: null };
 
 export const listsKey = ["lists"] as const;
 export const useLists = () => useQuery({ queryKey: listsKey, queryFn: () => api<ListsState>("/api/lists"), refetchInterval: (q) => (q.state.data?.lists.some((l) => l.syncing) ? 2000 : 30_000) });
+export const useListTitles = (id: string) => usePages(["list", id], (p) => `/api/lists/${id}/titles?page=${p}`);

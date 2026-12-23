@@ -21,7 +21,9 @@ On top of managing each app, ArrHub ties them together: **[Discover](#discover-f
 ### Discover: find it, request it
 - **Browse** what's trending, popular and coming to cinemas, filter by genre, or search any movie or show. Every title shows whether you already have it, have part of it, or it's downloading.
 - **Request with one click.** Requests go to Seerr if you have it, otherwise straight to Radarr and Sonarr, with the quality profile and folder you use most (change this in *Discover → Settings*). For shows you can pick seasons. `Ctrl K`, a title, and **Find "…" to request** works from any page.
-- **Lists:** paste a public Trakt list, watchlist or chart, or a TMDB list, and new titles are requested automatically, a few at a time. A preview shows exactly what will be requested before you add the list. Filter by rating and year. Each title is handled once: if you delete it later, the list doesn't bring it back.
+- **Lists:** paste a public Trakt list, watchlist or chart, or a TMDB list, and choose what happens with its titles. Filter by rating and year either way, and switch whenever you like.
+  - **Request automatically:** new titles are requested a few at a time. A preview shows exactly what will be requested before you add the list. Each title is handled once: if you delete it later, the list doesn't bring it back.
+  - **I'll pick:** nothing is requested on its own. Open the list, see what you already have, and request what you want.
 - **Keys:** charts need a free [TMDB API key](https://www.themoviedb.org/settings/api), or Seerr. Trakt lists need a free Trakt Client ID. Without either, searching still works through your own apps. Keys are encrypted and never sent to the browser.
 
 ### Brain: your apps, working as one
