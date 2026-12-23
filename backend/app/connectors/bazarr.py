@@ -7,6 +7,7 @@ recent versions and is read softly.
 import re
 from typing import Any
 
+from ..reasons import explain_all, reason
 from .bazarr_settings import BazarrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section
 
@@ -33,6 +34,10 @@ def _flag(b: bool) -> str:
 def _code(sub: dict) -> str | None:
     c = sub.get("code2") or sub.get("code3")
     return str(c).lower() if c else None
+
+
+def _throttled(p: dict) -> bool:
+    return str(p.get("status") or "").lower() not in ("good", "ok", "")
 
 
 class BazarrConnector(BazarrSettingsMixin, BaseConnector):
@@ -65,7 +70,8 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
             "missing_movies": b.get("movies"),
             "providers_throttled": b.get("providers"),
             "health_issues": b.get("status"),
-            "throttled": [{"name": p.get("name"), "status": p.get("status"), "retry": p.get("retry")} for p in (prov or [])][:5],
+            "throttled": [{"name": p.get("name"), "status": p.get("status"), "retry": p.get("retry"), "reasons": explain_all([p.get("status")], "Bazarr")}
+                          for p in (prov or []) if _throttled(p)][:5],
         }
 
     # ---- status ----------------------------------------------------------------------
@@ -95,7 +101,7 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
     async def providers(self) -> list[dict[str, Any]]:
         data = await self.get("/api/providers")
         return [{"name": p.get("name"), "status": p.get("status"), "retry": p.get("retry") if p.get("retry") not in ("-", "") else None,
-                 "throttled": bool(p.get("status")) and str(p.get("status")).lower() not in ("good", "ok", "")}
+                 "throttled": _throttled(p), "reasons": explain_all([p.get("status")], "Bazarr") if _throttled(p) else []}
                 for p in (data or {}).get("data") or []]
 
     async def providers_reset(self) -> None:
@@ -234,6 +240,15 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
                 return {"status": "running", "message": x.get("name") or "Searching wanted subtitles", "progress": None}
         return None
 
+    async def _paused_providers(self) -> list[dict[str, Any]]:
+        """Subtitles can stay missing because Bazarr is resting the providers it searches."""
+        try:
+            paused = [p for p in await self.providers() if p["throttled"]]
+        except ConnectorError:
+            return []
+        return [reason(f"Bazarr paused {p['name']}" + (f" (retry {p['retry']})" if p["retry"] else "") + "." + (f" {r['why']}" if r["why"] else ""), r["fix"], r["said"])
+                for p in paused[:5] for r in p["reasons"][:1]]
+
     async def subtitles_for(self, kind: str, arr_id: int, title: str = "") -> dict[str, Any] | None:
         if kind == "movie":
             data = await self.get("/api/movies", params={"radarrid[]": arr_id})
@@ -244,7 +259,8 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
             missing = sorted({s.get("name") or s.get("code2") for s in m.get("missing_subtitles") or []})
             return {"have": sorted({s.get("name") or s.get("code2") for s in m.get("subtitles") or [] if s.get("path") or s.get("name")}),
                     "missing": missing, "episodes_missing": None,
-                    "searching": await self.searching_for(kind, title) if missing else None}
+                    "searching": await self.searching_for(kind, title) if missing else None,
+                    "reasons": await self._paused_providers() if missing else []}
         data = await self.get("/api/episodes", params={"seriesid[]": arr_id})
         eps = (data or {}).get("data") or []
         if not eps:
@@ -257,7 +273,8 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
                      "total": len(eps)} for n in names]
         return {"have": sorted(x for x in have if x), "missing": sorted(missing), "per_language": per_lang,
                 "episodes_missing": sum(1 for e in eps if e.get("missing_subtitles")),
-                "searching": await self.searching_for(kind, title) if missing else None}
+                "searching": await self.searching_for(kind, title) if missing else None,
+                    "reasons": await self._paused_providers() if missing else []}
 
     async def subtitle_coverage(self, kind: str, arr_id: int) -> dict[str, dict[str, Any]]:
         """Per episode ("season:episode") or per movie ("movie"): every language Bazarr knows about and whether

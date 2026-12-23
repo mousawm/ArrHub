@@ -1,8 +1,10 @@
+import asyncio
 import re
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+from ..reasons import Reason, explain, reason
 from .qbittorrent_settings import QBittorrentSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event
 
@@ -25,6 +27,10 @@ def _iso(epoch: int | None) -> str | None:
     if not epoch or epoch < 0:
         return None
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+
+def _gb(n: float) -> str:
+    return f"{n / 1024**3:.1f} GB" if n >= 1024**3 else f"{n / 1024**2:.0f} MB"
 
 
 class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
@@ -102,16 +108,74 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         torrents = r["torrents"] if isinstance(r["torrents"], list) else []
         groups = [STATES.get(x.get("state", ""), ("other", ""))[0] for x in torrents]
         incomplete = [x for x in torrents if (x.get("progress") or 0) < 1]
+        failed = [x for x in torrents if STATES.get(x.get("state", ""), ("", ""))[0] == "error"][:3]
+        why = await self._reasons(failed)
         top = sorted(incomplete, key=lambda x: (x.get("dlspeed") or 0, x.get("progress") or 0), reverse=True)[:3]
         return {
             "dl_speed": t.get("dl_info_speed"), "ul_speed": t.get("up_info_speed"),
             "downloading": groups.count("downloading"), "stalled": groups.count("stalled"),
             "paused": groups.count("paused") + groups.count("completed"), "seeding": groups.count("seeding"),
             "errored": groups.count("error"), "total": len(torrents) if r["torrents"] is not None else None,
+            "problems": [{"name": x.get("name"), "reasons": why.get((x.get("hash") or "").lower(), [])} for x in failed],
             "alt_speed": (r["alt"].text.strip() == "1") if r["alt"] is not None else None,
             "top": [{"name": x.get("name"), "progress": round(100 * (x.get("progress") or 0), 1), "speed": x.get("dlspeed"),
                      "eta": x.get("eta"), "state": x.get("state"), "category": x.get("category")} for x in top],
         }
+
+    # ---- why a torrent isn't moving ---------------------------------------------------
+    TRACKER_CHECKS = 15  # torrents whose tracker is asked about per listing; the others are explained by their numbers
+
+    async def _tracker_says(self, torrent_hash: str) -> str | None:
+        """The tracker's own complaint ("unregistered torrent", "timed out"), when it isn't working."""
+        async def load() -> str | None:
+            rows = await self.get("/api/v2/torrents/trackers", params={"hash": torrent_hash}, retry=False)
+            rows = [r for r in rows or [] if not str(r.get("url")).startswith("** [")]  # DHT, PeX and LSD are not trackers
+            if any(r.get("status") == 2 for r in rows):  # one working tracker is enough
+                return None
+            return next((str(r["msg"]).strip() for r in rows if r.get("status") == 4 and str(r.get("msg") or "").strip()), None)
+        try:
+            return await self.memoized(f"tracker:{torrent_hash}", 300, load)
+        except ConnectorError:
+            return None
+
+    async def _reasons(self, torrents: list[dict]) -> dict[str, list[Reason]]:
+        """Why each stuck or failed torrent isn't moving, by hash. qBittorrent only gives a state: the rest is worked out."""
+        name = self.meta.name
+        failed = [x for x in torrents if x.get("state") == "error"]
+        waiting = [x for x in torrents if x.get("state") in ("stalledDL", "metaDL", "forcedMetaDL") and x.get("hash")]
+        free = None
+        if failed:
+            try:
+                free = await self.free_space()
+            except ConnectorError:
+                pass
+        said = dict(zip((x["hash"] for x in waiting), await asyncio.gather(*(self._tracker_says(x["hash"].lower()) for x in waiting[:self.TRACKER_CHECKS]))))
+        out: dict[str, list[Reason]] = {}
+        for x in torrents:
+            state, key = x.get("state"), (x.get("hash") or "").lower()
+            if state == "missingFiles":
+                out[key] = [explain("missing files", name) | {"said": None}]
+            elif state == "error":
+                left = x.get("amount_left") or 0
+                if free is not None and left and free < left:
+                    out[key] = [reason(f"The download disk is full: {_gb(free)} free and {_gb(left)} still to download.", "Free up some space, then resume it.")]
+                else:
+                    out[key] = [reason(f"{name} stopped it with an error. Usually the disk is full or not mounted, or {name} can't write to the save folder.",
+                                       f"Check the free space and the save folder, then resume it. {name}'s own log has the exact error.")]
+            elif state in ("stalledDL", "metaDL", "forcedMetaDL"):
+                seeds = x.get("num_complete") or 0
+                if state != "stalledDL":
+                    base = explain("downloading metadata", name)
+                elif seeds > 0:
+                    base = reason(f"{seeds} {'person has' if seeds == 1 else 'people have'} the full file, but nobody is sending it right now.",
+                                  "Give it some time. If it stays like this, check that the port is open, or search for another release.")
+                else:
+                    base = reason("Nobody who has the full file is online (0 seeders).", "Give it some time, or block this release and search for one with more seeders.")
+                out[key] = [reason(base["why"], base["fix"])]
+                msg = said.get(x.get("hash"))
+                if msg:
+                    out[key].insert(0, reason(explain(msg)["why"], explain(msg)["fix"], f"Tracker: {msg}"))
+        return out
 
     # ---- generic app API -------------------------------------------------------
     async def downloads(self) -> dict[str, Any]:
@@ -123,6 +187,7 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         if r["torrents"] is None:
             raise ConnectorError("bad_response", "; ".join(self.partial_errors) or "Couldn't list torrents")
         t = r["transfer"] or {}
+        reasons = await self._reasons(r["torrents"])
         items = []
         for x in r["torrents"]:
             group, label = STATES.get(x.get("state", ""), ("other", x.get("state") or "Unknown"))
@@ -136,6 +201,7 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
                 "tags": [t_.strip() for t_ in (x.get("tags") or "").split(",") if t_.strip()],
                 "added": _iso(x.get("added_on")), "completed": _iso(x.get("completion_on")), "save_path": x.get("save_path"),
                 "tracker": urlparse(x.get("tracker") or "").hostname, "uploaded": x.get("uploaded"), "downloaded": x.get("downloaded"),
+                "reasons": reasons.get((x.get("hash") or "").lower(), []),
                 "content_path": x.get("content_path"), "seeding_time": x.get("seeding_time"), "last_activity": _iso(x.get("last_activity")),
                 # only reported by qBittorrent 5+; see is_private() for older versions
                 "private": x.get("private") if isinstance(x.get("private"), bool) else None,

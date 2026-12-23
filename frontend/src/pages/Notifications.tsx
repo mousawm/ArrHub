@@ -110,7 +110,7 @@ export function NotificationsPage() {
                   {a.state === "acknowledged" && <span className="rounded-full border border-border px-1.5 text-[11px] text-muted">Acknowledged</span>}
                   {a.state === "snoozed" && <span className="flex items-center gap-1 rounded-full border border-border px-1.5 text-[11px] text-muted"><Clock className="size-3" />until {new Date(utc(a.snoozed_until)!).toLocaleString()}</span>}
                 </div>
-                {a.message && <p className="mt-0.5 break-words text-[13px] text-muted">{a.message}</p>}
+                {a.message && <p className="mt-0.5 whitespace-pre-line break-words text-[13px] text-muted">{a.message}</p>}
                 <p className="mt-1 text-xs text-faint">
                   {a.integration_name ?? "ArrHub"} · {a.category} · {tab === "open" ? `since ${timeAgo(utc(a.first_seen))}` : `resolved ${timeAgo(utc(a.resolved_at))}`}
                 </p>

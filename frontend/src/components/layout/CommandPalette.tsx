@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { timelineHref, useSearch, type SearchItem } from "@/lib/crossapp";
+import { appErrorLines } from "@/lib/reasons";
 import { api } from "@/lib/api";
 import { ARR_ACTIONS, appErr, followCommand, isReadOnly, type CommandState } from "@/lib/apps";
 import type { HomeData } from "@/lib/home";
@@ -45,6 +46,7 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
   useEffect(() => { const t = setTimeout(() => setTerm(input), 250); return () => clearTimeout(t); }, [input]);
   useEffect(() => { if (!open) { setInput(""); setTerm(""); } }, [open]);
   const search = useSearch(term);
+  const palErr = appErrorLines(search.data?.errors ?? []).map((l) => `${l.name}: ${l.text}`);
   const searching = input.trim().length >= 2 && (search.isFetching || term !== input);
   const openItem = (i: SearchItem) => run(() => {
     const tl = timelineHref(i.timeline);
@@ -111,11 +113,11 @@ export function CommandPalette({ open, onOpenChange, sections, onRefresh, onLogo
               ))}
             </Command.Group>
           </Command.List>
-          <div className="flex items-center justify-between border-t border-border px-4 py-2 text-[11px] text-faint">
-            <span className="flex items-center gap-1.5">{searching ? <><LoaderCircle className="size-3 animate-spin" /> Searching your apps…</>
-              : search.data?.errors.length && input.trim().length >= 2 ? <><TriangleAlert className="size-3 text-warn" /> {search.data.errors.map((e) => e.name).join(", ")} didn't answer</>
+          <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2 text-[11px] text-faint">
+            <span className="flex min-w-0 items-center gap-1.5">{searching ? <><LoaderCircle className="size-3 animate-spin" /> Searching your apps…</>
+              : search.data?.errors.length && input.trim().length >= 2 ? <><TriangleAlert className="size-3 shrink-0 text-warn" /> <span className="min-w-0 break-words">Couldn't search {palErr.join(" · ")}</span></>
               : "Type 2+ letters to search every app's library."}</span>
-            <span><kbd className="rounded border border-border px-1">↵</kbd> select · <kbd className="rounded border border-border px-1">esc</kbd> close</span>
+            <span className="shrink-0"><kbd className="rounded border border-border px-1">↵</kbd> select · <kbd className="rounded border border-border px-1">esc</kbd> close</span>
           </div>
         </Command>
       </DialogContent>

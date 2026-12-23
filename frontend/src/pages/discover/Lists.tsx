@@ -23,7 +23,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { cn, timeAgo } from "@/lib/utils";
 import { KeyForm } from "./Settings";
-import { Art, KindIcon, PartialNote } from "./shared";
+import { AppErrors } from "@/components/Reasons";
+import { Art, KindIcon } from "./shared";
 
 const VERDICT: Record<Verdict, { label: string; tone: "ok" | "info" | "muted" | "warn" }> = {
   next: { label: "Requested first", tone: "info" }, later: { label: "Later sync", tone: "muted" }, have: { label: "In your apps", tone: "ok" },
@@ -216,7 +217,7 @@ function Preview({ p, limit, manual }: { p: ListPreview; limit: number; manual: 
         <h3 id="list-preview" className="text-sm font-semibold">{manual ? `${p.items.length} title${p.items.length === 1 ? "" : "s"} on this list` : `What happens with ${p.items.length} titles`}</h3>
         <p className="mt-0.5 text-xs text-muted">{(manual ? [open && `${open} to pick from`, c.have && `${c.have} already in your apps`, c.skip && `${c.skip} left out`] : [c.next && `${c.next} requested now`, c.later && `${c.later} later, ${limit} per sync`, c.have && `${c.have} already in your apps`, c.skip && `${c.skip} left out`, c.handled && `${c.handled} stay removed`]).filter(Boolean).join(" · ") || "This list is empty."}</p>
       </div>
-      <PartialNote errors={p.errors} what={manual ? "you may already have some of these." : "the first sync waits until it answers."} />
+      <AppErrors errors={p.errors} what={manual ? "you may already have some of these." : "the first sync waits until it answers."} />
       <ul className="divide-y divide-border">
         {p.items.slice(0, 40).map((t, i) => (
           <li key={`${titleKey(t)}-${i}`} className="flex items-center gap-3 py-2">

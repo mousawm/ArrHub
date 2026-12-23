@@ -13,6 +13,7 @@ import {
   langLabel, type LangProfile, type Provider, type SubHistoryItem, type SubHistoryPage, type SubLang, type SubStats, type WantedItem, type WantedPage,
 } from "@/lib/subtitles";
 import type { Integration } from "@/lib/types";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -88,6 +89,7 @@ function ProvidersCard({ app }: { app: Integration }) {
                 {p.throttled
                   ? <><Pill tone="warn"><ShieldAlert className="size-3" />{p.status || "Throttled"}</Pill>{p.retry && <span className="text-xs text-faint">retry {p.retry}</span>}</>
                   : <Pill tone="ok"><CheckCircle2 className="size-3" />Active</Pill>}
+                {p.throttled && <Reasons reasons={p.reasons} app={app.name} tone="warn" className="basis-full" />}
               </li>
             ))}
           </ul>

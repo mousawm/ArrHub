@@ -6,6 +6,8 @@ import { foundKey, openFinds, useAdopt, useConnect, useFix, useRefreshConnect, u
 import { appErr } from "@/lib/apps";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import { AppIcon } from "@/components/AppIcon";
+import { appErrorLines } from "@/lib/reasons";
+import { AppErrors } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
 import { Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
@@ -135,7 +137,7 @@ function Wiring({ d }: { d: ConnectState }) {
     onSettled: () => setConfirm(null),
   });
   if (!d.links.length) {
-    return <EmptyState icon={Unplug} title="Nothing to connect yet">{d.errors.length ? `Couldn't check ${d.errors.map((e) => e.name).join(", ")}.` : "Add Sonarr or Radarr and one more app. ArrHub then checks that they know each other, and connects them for you if they don't."}</EmptyState>;
+    return <EmptyState icon={Unplug} title="Nothing to connect yet">{d.errors.length ? <>Couldn't check every app. {appErrorLines(d.errors).map((l) => `${l.name}: ${l.text}`).join(" ")}</> : "Add Sonarr or Radarr and one more app. ArrHub then checks that they know each other, and connects them for you if they don't."}</EmptyState>;
   }
   return (
     <section aria-labelledby="wiring" className="space-y-3">
@@ -144,7 +146,7 @@ function Wiring({ d }: { d: ConnectState }) {
           <p className="text-sm text-muted">{broken.length ? `${broken.length} of ${d.links.length} connections need attention.` : `All ${d.links.length} connections are in place.`}</p></div>
         {fixable.length > 1 && <Button variant="primary" size="sm" onClick={() => setConfirm(fixable)}><Wand2 /> Fix all {fixable.length}</Button>}
       </div>
-      {d.errors.length > 0 && <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-xs"><TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" /> Couldn't check {[...new Set(d.errors.map((e) => e.name))].join(", ")}; some connections aren't shown.</p>}
+      <AppErrors errors={d.errors} what="some connections aren't shown." />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {kinds.map((k) => (
           <Card key={k} className="p-5">

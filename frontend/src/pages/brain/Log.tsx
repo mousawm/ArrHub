@@ -5,6 +5,7 @@ import { RULE_ICON, useBrainActions, useBrainLog, type BrainState, type Decision
 import { timelineHref } from "@/lib/crossapp";
 import { appErr } from "@/lib/apps";
 import { utc } from "@/lib/home";
+import { Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -51,7 +52,7 @@ function LogRow({ i }: { i: Decision }) {
         <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="min-w-0 flex-1 text-start">
           <span className={cn("block text-sm font-medium", !open && "truncate")}>{i.title}</span>
-          <span className={cn("block text-xs text-muted", !open && "truncate")}>{i.error ? i.error : `${i.action}${i.size ? ` · ${formatBytes(i.size)}` : ""}`}</span>
+          <span className={cn("block text-xs text-muted", !open && !i.error && "truncate")}>{i.error ? <Reasons reasons={i.reasons ?? [{ why: null, fix: null, said: i.error }]} app={i.app?.name} brief={!open} /> : `${i.action}${i.size ? ` · ${formatBytes(i.size)}` : ""}`}</span>
         </button>
         <RulePill d={i} />
         {tl && <Link to={tl} className="shrink-0 rounded-md p-1 text-faint hover:bg-fg/5 hover:text-fg" aria-label={`Media timeline for ${i.title}`} title="Media timeline"><GitCommitHorizontal className="size-4" /></Link>}

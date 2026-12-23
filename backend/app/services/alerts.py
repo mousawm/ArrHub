@@ -107,6 +107,19 @@ def _gb(n: float | None) -> str:
     return f"{(n or 0) / 1024**3:.0f} GB"
 
 
+def _why(x: dict) -> str:
+    """What's wrong and what to do, for a notification that is read away from ArrHub."""
+    first = (x.get("reasons") or [None])[0]
+    return " ".join(filter(None, (first["why"] or first["said"], first["fix"]))) if first else x.get("message") or ""
+
+
+def _when(ts: str | None) -> str:
+    try:
+        return f"{datetime.fromisoformat((ts or '').replace('Z', '+00:00')):%H:%M on %d %b} UTC"
+    except ValueError:
+        return "an unknown time"
+
+
 def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: dict[str, dict] | None = None) -> list[Candidate]:
     rules = rules or default_rules()
     DISK_USED_PCT = float(rules["disk_full"].get("threshold", 85.0))  # noqa: N806
@@ -137,10 +150,10 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
                                  f"{r.name}: {h.get('message')}", h.get("source") or "", h.get("wiki_url") or link, r.id))
         q = s.get("queue") or {}
         if q.get("attention"):
-            titles = ", ".join(i.get("title") or "?" for i in q.get("attention_items", [])[:3])
+            stuck = [f"{i.get('title') or '?'}" + (f": {_why(i)}" if _why(i) else "") for i in q.get("attention_items", [])[:3]]
             out.append(Candidate(f"queue:{r.id}", "warning", "download",
                                  f"{r.name}: {_n(q['attention'], 'download')} {'needs' if q['attention'] == 1 else 'need'} attention",
-                                 f"Import blocked or failed: {titles}", f"{link}/queue", r.id))
+                                 "\n".join(stuck), f"{link}/queue", r.id))
         for st in s.get("storage") or []:
             if st.get("total") and st.get("free") is not None:
                 used = 100 * (1 - st["free"] / st["total"])
@@ -149,14 +162,15 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
                                          f"{r.name}: {st.get('path')} is {used:.0f}% full", f"{_gb(st['free'])} free", link, r.id))
         for f in s.get("failing") or []:
             out.append(Candidate(f"indexer:{r.id}:{_h(f.get('name', ''))}", "warning", "indexer",
-                                 f"Indexer {f.get('name')} is failing", f"Disabled until {f.get('disabled_till')}", f"{link}/indexers", r.id))
+                                 f"Indexer {f.get('name')} is failing", " ".join(x for x in (_why(f), f"Prowlarr tries it again at {_when(f.get('disabled_till'))}.") if x), f"{link}/indexers", r.id))
         if r.type == "bazarr":
             missing = (s.get("missing_movies") or 0) + (s.get("missing_episodes") or 0)
             if missing:
                 out.append(Candidate(f"subs:{r.id}", "info", "subtitles", f"{_n(missing, 'item')} missing subtitles",
                                      f"{s.get('missing_movies') or 0} movies, {s.get('missing_episodes') or 0} episodes", f"{link}/wanted", r.id))
             if s.get("providers_throttled"):
-                out.append(Candidate(f"subsprov:{r.id}", "warning", "subtitles", f"{r.name}: {_n(s['providers_throttled'], 'subtitle provider')} throttled", "", link, r.id))
+                out.append(Candidate(f"subsprov:{r.id}", "warning", "subtitles", f"{r.name}: {_n(s['providers_throttled'], 'subtitle provider')} throttled",
+                                     "\n".join(f"{p.get('name')}: {_why(p) or p.get('status') or 'no reason given'}" for p in s.get("throttled") or []), link, r.id))
         if r.type == "recyclarr":
             last = s.get("last_sync") or {}
             if last.get("status") in ("failed", "partial", "interrupted"):
@@ -168,7 +182,8 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
         if r.type == "seerr" and s.get("pending"):
             out.append(Candidate(f"requests:{r.id}", "info", "requests", f"{_n(s['pending'], 'request')} awaiting approval", "", f"{link}/requests", r.id))
         if r.type == "qbittorrent" and s.get("errored"):
-            out.append(Candidate(f"qbit-err:{r.id}", "warning", "download", f"{r.name}: {_n(s['errored'], 'torrent')} errored", "", f"{link}/queue", r.id))
+            out.append(Candidate(f"qbit-err:{r.id}", "warning", "download", f"{r.name}: {_n(s['errored'], 'torrent')} errored",
+                                 "\n".join(f"{p.get('name')}: {_why(p)}" for p in s.get("problems") or []), f"{link}/queue", r.id))
         if r.type == "proxmox":
             if (s.get("mem_pct") or 0) >= HOST_RAM:
                 out.append(Candidate(f"pve-ram:{r.id}", "warning", "proxmox", f"{s.get('node')} RAM at {s['mem_pct']:.0f}%", "", link, r.id))

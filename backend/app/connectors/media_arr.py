@@ -9,7 +9,8 @@ import re
 import time
 from typing import Any, ClassVar
 
-from .arr import ServarrConnector
+from ..reasons import explain, explain_all, reason
+from .arr import ServarrConnector, messages
 from .arr_automation import ArrAutomationMixin
 from .arr_settings import ArrSettingsMixin
 from .base import ConnectorError, event, ref
@@ -23,11 +24,19 @@ def progress(size: float | None, left: float | None) -> float | None:
     return round(max(0.0, min(100.0, 100.0 * (size - (left or 0)) / size)), 1)
 
 
-def messages(r: dict) -> list[str]:
-    out = [m for s in (r.get("statusMessages") or []) for m in (s.get("messages") or [])]
-    if r.get("errorMessage"):
-        out.insert(0, r["errorMessage"])
-    return out
+def queue_reasons(r: dict, attention: bool, app: str) -> list[dict]:
+    """Why a queue item is held up, also when the app itself doesn't say."""
+    found = explain_all(messages(r), app)
+    if found or not attention:
+        if not found and (r.get("status") or "").lower() == "downloadclientunavailable":
+            return [reason(f"{app} can't reach its download client, so it doesn't know how far this is.",
+                           f"Check that the client is running, then test it in {app} (Settings → Download clients).")]
+        return found
+    if r.get("trackedDownloadState") == "importBlocked":
+        return [reason(f"{app} won't import it without you, but doesn't say why.", "Scan it, check what each file is and import it by hand.")]
+    if r.get("trackedDownloadState") == "failedPending":
+        return [reason(f"The download failed. {app} is about to deal with it.", "Wait a minute, then refresh.")]
+    return [reason(f"{app} flagged this download without saying why.", f"Look at it in {r.get('downloadClient') or 'the download client'}.")]
 
 
 class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
@@ -65,6 +74,7 @@ class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
             media, label, media_id = self.queue_media(r)
             tds = (r.get("trackedDownloadStatus") or "ok").lower()
             state = r.get("trackedDownloadState") or ""
+            attention = tds in ("warning", "error") or state in ("importBlocked", "failedPending")
             items.append({
                 "id": r.get("id"), "release": r.get("title"), "media_title": media, "label": label, "media_id": media_id,
                 "quality": ((r.get("quality") or {}).get("quality") or {}).get("name"),
@@ -72,7 +82,7 @@ class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
                 "size": r.get("size"), "size_left": r.get("sizeleft"), "progress": progress(r.get("size"), r.get("sizeleft")),
                 "time_left": r.get("timeleft"), "eta": r.get("estimatedCompletionTime"),
                 "status": (r.get("status") or "").lower(), "tracked_status": tds, "tracked_state": state,
-                "attention": tds in ("warning", "error") or state in ("importBlocked", "failedPending"),
+                "attention": attention, "reasons": queue_reasons(r, attention, self.meta.name),
                 "messages": messages(r), "protocol": r.get("protocol"), "client": r.get("downloadClient"),
                 "download_id": r.get("downloadId"), "indexer": r.get("indexer"), "output_path": r.get("outputPath"),
                 "added": r.get("added"), "episode_id": r.get("episodeId"),
@@ -155,6 +165,8 @@ class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
             params["folder"] = folder
         data = await self.get(f"{self.api_prefix}/manualimport", params=params)
         items = [self._scan_item(x) for x in data or []]
+        for it in items:
+            it["rejections"] = [{**x, **explain(x["reason"], self.meta.name)} for x in it["rejections"]]
         # Remember scanned paths: only these may be submitted for import.
         allowed = self.memo.get("scan_paths", (0, {}))[1]
         now = time.monotonic()
@@ -273,6 +285,8 @@ class TimelineMixin:
             label = self._history_label(h)
             ev = event(h.get("date"), kind, label, _history_detail(kind, h), path=f"library?item={item_id}")
             ev["download_id"] = h.get("downloadId")
+            if kind == "failed":
+                ev["reasons"] = explain_all([ev["detail"]], self.meta.name)
             ev["indexer"] = (h.get("data") or {}).get("indexer")
             ev["client"] = (h.get("data") or {}).get("downloadClientName") or (h.get("data") or {}).get("downloadClient")
             out.append(ev)
@@ -318,6 +332,8 @@ class TimelineMixin:
                        path=f"library?item={media_id}" if media_id else None, timeline=self._history_ref(h))
             ev["image"] = self.poster((h.get("series") or h.get("movie") or {}).get("images"), media_id)
             ev["media_id"], ev["episode_id"] = media_id, h.get("episodeId")
+            if kind == "failed":
+                ev["reasons"] = explain_all([ev["detail"]], self.meta.name)
             out.append(ev)
         return out
 

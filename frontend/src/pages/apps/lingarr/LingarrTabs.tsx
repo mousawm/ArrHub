@@ -15,6 +15,7 @@ import {
   type TranslateTarget, type TranslationJob,
 } from "@/lib/subtitles";
 import type { Integration } from "@/lib/types";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -164,7 +165,7 @@ function JobRow({ app, j, ro, open, onToggle, onAction, busy }: {
           {j.status === "in_progress" && j.progress != null && (
             <div className="mt-1.5 flex max-w-sm items-center gap-2"><Meter value={j.progress} accent={app.accent} label={`${j.title} progress`} /><span className="text-xs tabular text-muted">{j.progress}%</span></div>
           )}
-          {j.error && (j.status === "failed" || j.status === "interrupted") && <p className="mt-1 truncate text-xs text-err" title={j.error}>{j.error}</p>}
+          <Reasons reasons={j.reasons} app={app.name} brief={!open} className="mt-1" />
         </div>
         <JobStatusPill s={j.status} />
         {!ro && (
@@ -205,7 +206,7 @@ function JobDetails({ app, id }: { app: Integration; id: number }) {
           ))}
         </ol>
       )}
-      {d.error && <p className="text-xs text-err">{d.error}</p>}
+      {d.error && !d.reasons?.length && <p className="text-xs text-err">{d.error}</p>}
       {d.stack && <details><summary className="cursor-pointer text-xs text-faint">Technical details</summary><pre className="mt-2 max-h-48 overflow-auto text-[11px] text-muted scrollbar-thin">{d.stack}</pre></details>}
     </div>
   );

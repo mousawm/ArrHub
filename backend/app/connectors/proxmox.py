@@ -1,6 +1,7 @@
 import re
 from typing import Any
 
+from ..reasons import explain_all
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, event, iso_ts, pct
 
 
@@ -203,7 +204,7 @@ class ProxmoxConnector(BaseConnector):
                         "id": t.get("id") or None, "guest": names.get(str(t.get("id"))), "user": t.get("user"),
                         "start": iso_ts(t.get("starttime")), "end": iso_ts(t.get("endtime")),
                         "state": "running" if not t.get("endtime") else ("ok" if st == "OK" else ("warning" if (st or "").startswith("WARNINGS") else "error")),
-                        "status": st})
+                        "status": st, "reasons": explain_all([st], "Proxmox") if t.get("endtime") and st != "OK" else []})
         return sorted(out, key=lambda t: t["start"] or "", reverse=True)[:100]
 
     async def guest_power(self, vmid: int, action: str) -> dict[str, Any]:

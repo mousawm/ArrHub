@@ -12,7 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { KeyForm } from "./Settings";
 import { TitlePanel } from "./TitlePanel";
-import { Art, GRID, HavePill, KindIcon, PartialNote, RequestButton, TitleTile, useHave } from "./shared";
+import { AppErrors } from "@/components/Reasons";
+import { Art, GRID, HavePill, KindIcon, RequestButton, TitleTile, useHave } from "./shared";
 
 /** Discover → Browse: shelves of what's trending, search, and a full list per shelf. All of it lives in the address. */
 export function Browse() {
@@ -132,7 +133,7 @@ export function Grid({ q, s, open, empty }: { q: Pages; s: DiscoverState; open: 
   if (!items.length) return <EmptyState icon={Compass} title="Nothing found">{empty}</EmptyState>;
   return (
     <div className="space-y-4">
-      <PartialNote errors={q.data!.pages.flatMap((p) => p.errors)} what="you may already have some of these." />
+      <AppErrors errors={q.data!.pages.flatMap((p) => p.errors)} what="you may already have some of these." />
       <ul className={cn(GRID, q.isPlaceholderData && "opacity-60")} aria-label="Titles" aria-busy={q.isPlaceholderData}>
         {items.map((t) => <li key={titleKey(t)}><TitleTile t={t} blocked={s.targets[t.type].problem} onOpen={(x) => open(titleParam(x))} /></li>)}
       </ul>

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Reasons } from "@/components/Reasons";
 import { Pill } from "@/components/widgets/primitives";
 import { cn } from "@/lib/utils";
 import type { QueueItem } from "./QueueTab";
@@ -92,6 +93,7 @@ function DownloadPicker({ app, open, onOpen }: { app: Integration; open: string 
                   <Pill tone={st.tone}>{st.label}</Pill>
                   <ScanToggle open={active} primary={i.attention} onClick={() => { setRow(i.id); onOpen(active ? null : i.download_id!); }} />
                 </div>
+                <Reasons reasons={i.reasons} app={app.name} brief={!active} tone={i.attention ? "warn" : "muted"} className={cn("-mt-1 px-3 pb-2.5", active && "bg-fg/[0.04]")} />
                 {active && <div className="border-t border-border"><ScanResults key={open} app={app} source={{ kind: "download", id: i.download_id! }} /></div>}
               </li>
             );

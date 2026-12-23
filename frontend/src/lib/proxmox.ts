@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "./api";
 import { appErr } from "./apps";
+import type { Reason } from "./reasons";
 
 export type PowerAction = "start" | "shutdown" | "reboot";
 export type Timeframe = "hour" | "day" | "week" | "month";
@@ -20,7 +21,7 @@ export interface NodeStatus {
   storage: { id: string; type: string; content: string | null; shared: boolean; active: boolean; used: number | null; total: number | null; pct: number | null }[];
 }
 export interface RrdPoint { t: number; cpu?: number | null; mem?: number | null; maxmem?: number | null; netin?: number | null; netout?: number | null; load?: number | null; diskread?: number | null; diskwrite?: number | null }
-export interface PveTask { upid: string; node: string; type: string; label: string; id: string | null; guest: string | null; user: string; start: string | null; end: string | null; state: "running" | "ok" | "warning" | "error"; status: string | null }
+export interface PveTask { upid: string; node: string; type: string; label: string; id: string | null; guest: string | null; user: string; start: string | null; end: string | null; state: "running" | "ok" | "warning" | "error"; reasons?: Reason[]; status: string | null }
 
 export const POWER_LABEL: Record<PowerAction, string> = { start: "Start", shutdown: "Shut down", reboot: "Reboot" };
 export const guestLabel = (g: { vmid: number; name?: string | null; type: string }) => `${g.type === "lxc" ? "LXC" : "VM"} ${g.vmid}${g.name ? ` (${g.name})` : ""}`;

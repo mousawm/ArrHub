@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, ClassVar
 
+from ..reasons import explain_all
 from .base import BaseConnector, ConnectorError
 
 
@@ -143,7 +144,16 @@ def summarize_health(items: Any) -> list[dict]:
             for h in items if h.get("type") in ("warning", "error")]
 
 
-def summarize_queue(q: Any) -> dict:
+def messages(r: dict) -> list[str]:
+    """What the app says about a queue item. A status message is {title: file, messages: [...]}, or only a title when the
+    problem is about the whole download ("One or more episodes expected in this release were not imported…")."""
+    out = [r["errorMessage"]] if r.get("errorMessage") else []
+    for s in r.get("statusMessages") or []:
+        out += s.get("messages") or ([s["title"]] if s.get("title") else [])
+    return list(dict.fromkeys(m for m in out if m))
+
+
+def summarize_queue(q: Any, app: str = "The app") -> dict:
     if not isinstance(q, dict):
         return {"total": None, "attention": None, "attention_items": []}
     records = q.get("records") or []
@@ -153,7 +163,7 @@ def summarize_queue(q: Any) -> dict:
         "total": q.get("totalRecords", len(records)),
         "attention": len(bad),
         "attention_items": [{"title": r.get("title"), "state": r.get("trackedDownloadState"),
-                             "message": "; ".join(m for s in (r.get("statusMessages") or []) for m in (s.get("messages") or []))[:300]}
+                             "message": "; ".join(messages(r))[:300], "reasons": explain_all(messages(r), app)}
                             for r in bad[:5]],
     }
 

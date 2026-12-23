@@ -9,6 +9,7 @@ import { SYNC_LEVEL, type AppsData, type TestOutcome } from "@/lib/prowlarr";
 import { useConnectorMap } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -43,7 +44,7 @@ export function LinkedAppsTab({ app }: { app: Integration }) {
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold">Indexer sync</h2>
           <p className="text-sm text-muted">
-            {last_sync ? <>Last sync {timeAgo(last_sync.ended ?? last_sync.queued)} · <span className={syncOk ? "text-ok" : last_sync.status === "failed" ? "text-err" : "text-muted"}>{last_sync.status}</span></>
+            {last_sync ? <>Last sync {timeAgo(last_sync.ended ?? last_sync.queued)} · <span className={syncOk ? "text-ok" : last_sync.status === "failed" ? "text-err" : "text-muted"}>{last_sync.status}</span>{last_sync.status === "failed" && last_sync.message ? <>: {last_sync.message}</> : null}</>
               : "No sync recorded since Prowlarr last restarted."}
           </p>
         </div>
@@ -77,6 +78,7 @@ export function LinkedAppsTab({ app }: { app: Integration }) {
                     </div>
                     {a.failing ? <Pill tone="err"><XCircle className="size-3" />Unreachable</Pill> : <Pill tone="ok"><CheckCircle2 className="size-3" />Healthy</Pill>}
                   </div>
+                  {a.failing && <Reasons reasons={a.reasons} app={app.name} className="mt-3" />}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <Tooltip content={level.help}><span><Pill tone={a.sync_level === "disabled" ? "muted" : "info"}>{level.label}</Pill></span></Tooltip>
                     {a.integration ? (

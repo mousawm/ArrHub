@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
 import { indexerCounts, type Indexer, type TestOutcome } from "@/lib/prowlarr";
 import type { Integration } from "@/lib/types";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -87,7 +88,7 @@ export function IndexersTab({ app }: { app: Integration }) {
       </Card>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="Indexer filter" className="flex rounded-xl border border-border bg-card p-0.5">
+        <div role="tablist" aria-label="Indexer filter" className="flex flex-wrap rounded-xl border border-border bg-card p-0.5">
           {([["all", "All"], ["enabled", "Enabled"], ["failing", "Failing"], ["disabled", "Disabled"]] as [Filter, string][]).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className={cn("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm", filter === k ? "bg-fg/[0.08] font-medium" : "text-muted hover:text-fg")}>
               {l}<span className={cn("rounded-full px-1.5 text-[11px] tabular", k === "failing" && counts.failing ? "bg-err/15 text-err" : "bg-fg/[0.06] text-faint")}>{counts[k]}</span>
@@ -138,7 +139,7 @@ export function IndexersTab({ app }: { app: Integration }) {
                   {i.state === "failing" && (
                     <p className="mt-3 flex gap-1.5 rounded-lg border border-err/20 bg-err/[0.06] px-2.5 py-2 text-xs text-muted">
                       <ShieldAlert className="mt-px size-3.5 shrink-0 text-err" />
-                      <span>Prowlarr paused it after failures{i.initial_failure ? ` (since ${timeAgo(i.initial_failure)})` : ""}. Retries {i.disabled_till ? new Date(i.disabled_till).toLocaleString() : "soon"}.</span>
+                      <span className="min-w-0"><Reasons reasons={i.reasons} app={app.name} className="mb-1.5" />Prowlarr paused it after failures{i.initial_failure ? ` (since ${timeAgo(i.initial_failure)})` : ""}. Retries {i.disabled_till ? new Date(i.disabled_till).toLocaleString() : "soon"}.</span>
                     </p>
                   )}
                   <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">

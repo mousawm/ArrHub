@@ -1,8 +1,10 @@
+import type { Reason } from "./reasons";
+
 export interface Indexer {
   id: number; name: string; enabled: boolean; protocol: "torrent" | "usenet" | string; privacy: string | null; priority: number | null;
   definition: string | null; tags: number[]; added: string | null; state: "ok" | "failing" | "disabled";
   disabled_till: string | null; most_recent_failure: string | null; initial_failure: string | null;
-  today: { queries: number; grabs: number; failed: number; avg_response_ms: number | null };
+  today: { queries: number; grabs: number; failed: number; avg_response_ms: number | null }; reasons?: Reason[];
 }
 export interface TestOutcome { id: number; ok: boolean; errors: string[] }
 export interface DayStat { date: string; queries: number; grabs: number; failed: number; rss: number; avg_response_ms: number | null }
@@ -10,7 +12,7 @@ export interface IndexerStat { id: number; name: string; queries: number; grabs:
 export interface StatsData { days: number; series: DayStat[]; indexers: IndexerStat[]; user_agents: { name: string; queries: number; grabs: number }[] }
 export interface LinkedApp {
   id: number; name: string; implementation: string; sync_level: string; base_url: string | null; prowlarr_url: string | null;
-  tags: number[]; failing: boolean; integration: { id: number; name: string; type: string } | null;
+  tags: number[]; failing: boolean; reasons?: Reason[]; integration: { id: number; name: string; type: string } | null;
 }
 export interface AppsData {
   items: LinkedApp[];

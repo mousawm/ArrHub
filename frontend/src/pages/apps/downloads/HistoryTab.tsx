@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Reasons } from "@/components/Reasons";
 import { Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
 import { cn, formatBytes, timeAgo } from "@/lib/utils";
@@ -61,7 +62,7 @@ export function HistoryTab({ app }: { app: Integration }) {
               {i.status === "Failed" ? <XCircle className="mt-0.5 size-4 shrink-0 text-err" /> : i.status === "Completed" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" /> : <History className="mt-0.5 size-4 shrink-0 text-faint" />}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium" title={i.name}>{i.name}</p>
-                {i.fail_message && <p className="text-xs text-err">{i.fail_message}</p>}
+                {i.reasons?.length ? <Reasons reasons={i.reasons} app={app.name} className="my-0.5" /> : i.fail_message ? <p className="text-xs text-err">{i.fail_message}</p> : null}
                 <p className="text-xs text-faint">{[i.category || null, formatBytes(i.size), i.completed ? timeAgo(i.completed) : null, i.download_time ? `took ${Math.round(i.download_time / 60)} min` : null].filter(Boolean).join(" · ")}</p>
               </div>
               <Pill tone={i.status === "Failed" ? "err" : i.status === "Completed" ? "ok" : "info"}>{i.status}</Pill>

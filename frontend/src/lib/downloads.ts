@@ -1,10 +1,12 @@
+import type { Reason } from "./reasons";
+
 export interface Owner { integration_id: number; name: string; type: string; guessed?: boolean }
 
 export interface DownloadItem {
   id: string; name: string; state: string; group: string; label: string; progress: number; size: number | null; size_left: number | null;
   dl_speed: number | null; ul_speed: number | null; eta?: number | null; time_left?: string | null; ratio?: number; seeds?: number; seeds_total?: number;
   peers?: number; peers_total?: number; category: string; tags: string[]; added?: string | null; completed?: string | null; save_path?: string | null;
-  tracker?: string | null; priority?: string | null; age?: string | null; owner?: Owner | null;
+  tracker?: string | null; priority?: string | null; age?: string | null; owner?: Owner | null; reasons?: Reason[];
 }
 
 export interface DownloadsData {
@@ -16,7 +18,7 @@ export interface DownloadsData {
 
 export interface HistoryItem {
   id: string; name: string; status: string; fail_message: string; category: string; size: number | null; completed: string | null;
-  download_time: number | null; storage: string | null; action: string;
+  download_time: number | null; storage: string | null; action: string; reasons?: Reason[];
 }
 
 export const GROUPS: Record<DownloadsData["client"], { id: string; label: string }[]> = {

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "./api";
 import { appErr } from "./apps";
+import type { Reason } from "./reasons";
 
 // ---- Bazarr --------------------------------------------------------------------------
 export interface SubLang { code: string; name: string; forced: boolean; hi: boolean }
@@ -19,7 +20,7 @@ export interface SubHistoryItem {
 }
 export interface SubHistoryPage { items: SubHistoryItem[]; total: number; start: number; length: number }
 export interface SubStats { timeframe: string; days: { date: string; episodes: number; movies: number }[]; total_episodes: number; total_movies: number }
-export interface Provider { name: string; status: string | null; retry: string | null; throttled: boolean }
+export interface Provider { name: string; status: string | null; retry: string | null; throttled: boolean; reasons?: Reason[] }
 export interface LangProfile {
   id: number; name: string; cutoff: string | null; tag: string | null; must_contain: string[]; must_not_contain: string[];
   languages: { code: string; name: string; forced: boolean; hi: boolean; audio_exclude: boolean }[];
@@ -33,7 +34,7 @@ export function langLabel(l: { name: string; forced?: boolean; hi?: boolean }) {
 export type JobStatus = "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "interrupted";
 export interface TranslationJob {
   id: number; title: string; source: string | null; target: string | null; media_type: string; media_id: number | null;
-  status: JobStatus; created: string | null; updated: string | null; completed: string | null; error: string | null; progress: number | null;
+  status: JobStatus; created: string | null; updated: string | null; completed: string | null; error: string | null; reasons?: Reason[]; progress: number | null;
 }
 export interface JobPage { items: TranslationJob[]; total: number; page: number; page_size: number }
 export interface JobDetail extends TranslationJob {

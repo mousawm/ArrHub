@@ -44,7 +44,8 @@ async def test_sonarr_summary():
         {"series": {"title": "Severance"}, "seasonNumber": 2, "episodeNumber": 3, "title": "Who Is Alive?", "airDateUtc": "2026-12-04T02:00:00Z"}]))
     s = await SonarrConnector(cfg(8989)).fetch_summary()
     assert s["series"] == 2 and s["missing"] == 37
-    assert s["queue"] == {"total": 4, "attention": 1, "attention_items": [{"title": "Show.S01E01", "state": "importBlocked", "message": "No files found"}]}
+    assert s["queue"] == {"total": 4, "attention": 1, "attention_items": [{"title": "Show.S01E01", "state": "importBlocked", "message": "No files found",
+                                                                            "reasons": [{"why": None, "fix": None, "said": "No files found"}]}]}
     assert s["upcoming"][0]["subtitle"] == "S02E03 · Who Is Alive?"
     assert [h["source"] for h in s["health"]] == ["IndexerStatusCheck"]
     assert s["storage"] == [{"path": "/data/tv", "free": 200, "total": 1000}]  # matched to the /data disk, not /
@@ -84,9 +85,11 @@ async def test_prowlarr_summary():
         {"indexerId": 1, "numberOfQueries": 10, "numberOfGrabs": 2, "averageResponseTime": 300},
         {"indexerId": 2, "numberOfQueries": 5, "numberOfGrabs": 1, "numberOfFailedQueries": 5, "averageResponseTime": 900}]}))
     respx.get(f"{H}:9696/api/v1/health").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{H}:9696/api/v1/log").mock(return_value=httpx.Response(200, json={"records": [
+        {"level": "warn", "logger": "Cardigann", "message": "1337x HTTP request failed: [403:Forbidden] Blocked by Cloudflare"}]}))
     s = await ProwlarrConnector(cfg(9696)).fetch_summary()
     assert (s["indexers_enabled"], s["indexers_total"], s["queries_today"], s["grabs_today"], s["avg_response_ms"]) == (2, 3, 15, 3, 600)
-    assert [f["name"] for f in s["failing"]] == ["1337x"]
+    assert [f["name"] for f in s["failing"]] == ["1337x"] and "browser check" in s["failing"][0]["reasons"][0]["why"]
 
 
 @respx.mock
@@ -95,6 +98,7 @@ async def test_bazarr_summary():
     respx.get(f"{H}:6767/api/providers").mock(return_value=httpx.Response(200, json={"data": [{"name": "opensubtitles", "status": "Throttled", "retry": "1h"}]}))
     s = await BazarrConnector(cfg(6767)).fetch_summary()
     assert (s["missing_episodes"], s["missing_movies"], s["providers_throttled"]) == (12, 3, 1)
+    assert "too many requests" in s["throttled"][0]["reasons"][0]["why"]
 
 
 @respx.mock

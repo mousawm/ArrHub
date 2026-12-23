@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Import, Loader2, Lock, ScanSearch } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Import, Loader2, Lock, ScanSearch } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp, type CommandState } from "@/lib/apps";
 import { refreshJourney } from "@/lib/journey";
 import { rowErrors, targetLabel, toPayload, toRows, type Episode, type ImportRow, type Lang, type Quality, type ScanItem } from "@/lib/manualImport";
 import type { Integration } from "@/lib/types";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -98,7 +99,11 @@ export function ScanResults({ app, source }: { app: Integration; source: Source 
                     <p className="truncate font-medium" title={r.path}>{r.relative_path}</p>
                     <p className="text-xs text-faint">{formatBytes(r.size)}{r.folder_name ? ` · ${r.folder_name}` : ""}</p>
                     {r.rejections.length > 0 && (
-                      <ul className="mt-1 space-y-0.5">{r.rejections.map((x, i) => <li key={i} className={cn("flex gap-1 text-xs", x.type === "permanent" ? "text-err" : "text-warn")}><AlertTriangle className="mt-px size-3 shrink-0" />{x.reason}</li>)}</ul>
+                      <ul className="mt-1 space-y-1 max-sm:max-w-[12rem]">{r.rejections.map((x, i) => <li key={i} className={cn("flex gap-1 text-xs", x.type === "permanent" ? "text-err" : "text-warn")}><AlertTriangle className="mt-px size-3 shrink-0" />
+                        <Reasons reasons={[{ why: x.why ?? null, fix: x.fix ?? null, said: x.said ?? x.reason }]} app={app.name} tone={x.type === "permanent" ? "err" : "warn"} /></li>)}</ul>
+                    )}
+                    {!r.rejections.length && !errs.length && (
+                      <p className="mt-1 flex gap-1 text-xs text-ok max-sm:max-w-[12rem]"><CheckCircle2 className="mt-px size-3 shrink-0" />{app.name} can read this file and knows what it is. Nothing stops the import now.</p>
                     )}
                     {r.selected && errs.length > 0 && <p className="mt-1 text-xs text-err" role="alert">{errs.join(" · ")}</p>}
                   </td>

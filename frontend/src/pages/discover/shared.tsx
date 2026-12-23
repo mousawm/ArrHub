@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { CheckCircle2, CircleDashed, Clapperboard, Clock, Download, EyeOff, Loader2, PieChart, Plus, Star, TriangleAlert, Tv, type LucideIcon } from "lucide-react";
+import { CheckCircle2, CircleDashed, Clapperboard, Clock, Download, EyeOff, Loader2, PieChart, Plus, Star, Tv, type LucideIcon } from "lucide-react";
 import { titleKey, useRequested, useRequestTitle, type Have, type HaveState, type Title } from "@/lib/discover";
-import type { AppError } from "@/lib/crossapp";
 import { Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -73,11 +72,3 @@ export function TitleTile({ t, onOpen, blocked }: { t: Title; onOpen: (t: Title)
 
 export const GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6";
 
-export function PartialNote({ errors, what }: { errors: AppError[]; what: string }) {
-  if (!errors.length) return null;
-  return (
-    <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-xs">
-      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" /> Couldn't check {[...new Set(errors.map((e) => e.name))].join(", ")}; {what}
-    </p>
-  );
-}

@@ -5,9 +5,11 @@ import { Captions, CircleAlert, Clapperboard, Languages, LoaderCircle, PartyPopp
 import { api } from "@/lib/api";
 import { appErr, isReadOnly } from "@/lib/apps";
 import {
-  canTranslate, episodeRanges, langState, translateSource, type Coverage, type CoverageItem, type Gap, type LangState, type Unit,
+  canTranslate, episodeRanges, langState, translateSource, type Coverage, type CoverageItem, type Gap, type LangState, type TranslationState, type Unit,
 } from "@/lib/journey";
+import { appErrorLines, whyText, type Reason } from "@/lib/reasons";
 import { useIntegrations } from "@/lib/queries";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -142,9 +144,9 @@ export function WhatsMissing({ units, gaps, cov, actions, kind, video, children 
       rows.push(<GapRow key={`r-${g.lang.code}`} icon={LoaderCircle} spin tone="info" units={kind === "series" ? g.units : []}
         text={<><b>{g.lang.name}</b> translation{kind === "movie" ? "" : `s`} under way{count}{pct != null ? ` · ${Math.round(pct)}%` : ""}</>} />);
     } else {
-      const err = langState(cov?.items[g.units[0].key], g.lang.code).tr?.error;
+      const why = differentReasons(g.units.map((u) => langState(cov?.items[u.key], g.lang.code).tr));
       rows.push(<GapRow key={`f-${g.lang.code}`} icon={CircleAlert} tone="err" units={kind === "series" ? g.units : []}
-        text={<><b>{g.lang.name}</b> translation failed{count}{err ? <span className="text-muted">: {err}</span> : null}</>}
+        text={<><b>{g.lang.name}</b> translation failed{count}<Reasons reasons={why} app={actions.names.lingarr} className="mb-1 mt-0.5" /></>}
         action={actions.can.translate && <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask({ kind: "retry", lang: g.lang.code, units: g.units })}><RotateCcw /> Retry</Button>} />);
     }
   }
@@ -163,7 +165,7 @@ export function WhatsMissing({ units, gaps, cov, actions, kind, video, children 
         </p>
       )}
       {!cov?.bazarr && !cov?.lingarr && cov && <p className="mt-2 px-1 text-xs text-faint">Add Bazarr (and Lingarr) to see which subtitles and translations are missing too.</p>}
-      {cov && cov.errors.length > 0 && <p className="mt-2 px-1 text-xs text-warn">Couldn't check {cov.errors.map((e) => e.name).join(", ")} just now.</p>}
+      {cov && cov.errors.length > 0 && <ul className="mt-2 px-1 text-xs text-warn">{appErrorLines(cov.errors).map((l) => <li key={l.name}>Couldn't check {l.name}: {l.text}</li>)}</ul>}
       {confirm && (
         <ConfirmDialog open onOpenChange={(o) => !o && setConfirm(null)} busy={actions.busy}
           title={confirm.kind === "search" ? `Search ${actions.names.bazarr} for ${actions.name(confirm.lang)} subtitles?` : confirm.kind === "translate" ? `Translate ${confirm.units.length} episodes into ${actions.name(confirm.lang)}?` : `Retry ${confirm.units.length} translations?`}
@@ -175,6 +177,12 @@ export function WhatsMissing({ units, gaps, cov, actions, kind, video, children 
       )}
     </section>
   );
+}
+
+/** Why these translations failed, each reason once: a whole season usually fails for the same one. */
+function differentReasons(trs: (TranslationState | undefined)[]): Reason[] {
+  const all = trs.flatMap((t) => t?.reasons ?? (t?.error ? [{ why: null, fix: null, said: t.error }] : []));
+  return all.filter((r, i) => all.findIndex((x) => (r.why ? x.why === r.why : x.said === r.said)) === i).slice(0, 3);
 }
 
 const gapTotal = (gaps: Gap[], g: Gap) => gaps.find((x) => x.kind === "subs" && x.lang.code === g.lang.code)?.units.length ?? g.units.length;
@@ -213,7 +221,7 @@ export function LangBadges({ unit, cov, actions }: { unit: Unit; cov: Coverage |
         const { state, tr } = langState(item, l.code);
         if (state === "none") return null;
         const b = BADGE[state];
-        const desc = `${l.name}: ${b.label}${tr?.status === "in_progress" && tr.progress != null ? ` (${Math.round(tr.progress)}%)` : ""}${state === "failed" && tr?.error ? ` (${tr.error})` : ""}`;
+        const desc = `${l.name}: ${b.label}${tr?.status === "in_progress" && tr.progress != null ? ` (${Math.round(tr.progress)}%)` : ""}${state === "failed" && (whyText(tr?.reasons) || tr?.error) ? `. ${whyText(tr?.reasons) || tr?.error}` : ""}`;
         const chip = (
           <span className={cn("inline-flex h-5 min-w-7 items-center justify-center gap-0.5 rounded-md border px-1 font-mono text-[10px] font-semibold uppercase", b.cls,
             state === "translating" && "animate-pulse")}>{l.code}</span>

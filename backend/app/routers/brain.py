@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..db import BrainAction, User, get_db, utcnow
+from ..reasons import explain_all
 from ..security import get_current_user
 from ..services.brain import engine as brain
 from ..services.brain.rules import RULES
@@ -22,7 +23,7 @@ router = APIRouter(prefix="/api/brain", tags=["brain"], dependencies=[Depends(ge
 def _action(a: BrainAction, apps: dict[int, dict]) -> dict[str, Any]:
     rule = RULES.get(a.rule)
     return {"id": a.id, "ts": a.created, "rule": a.rule, "rule_label": rule.label if rule else "Synced lists", "status": a.status, "title": a.title, "action": a.action,
-            "reason": a.reason, "automatic": a.automatic, "app": apps.get(a.integration_id or 0), "error": a.error or None, "destructive": bool(rule and rule.destructive),
+            "reason": a.reason, "automatic": a.automatic, "app": apps.get(a.integration_id or 0), "error": a.error or None, "reasons": explain_all([a.error], (apps.get(a.integration_id or 0) or {}).get("name") or "The app"), "destructive": bool(rule and rule.destructive),
             "size": (a.data or {}).get("size"), "image": (a.data or {}).get("image"), "timeline": (a.data or {}).get("timeline"), "details": (a.data or {}).get("details") or []}
 
 

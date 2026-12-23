@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { isReadOnly } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import type { LayoutItem, WidgetData } from "@/lib/home";
+import type { Reason } from "@/lib/reasons";
+import { Reasons } from "@/components/Reasons";
 import { formatBytes, formatEta, formatNumber, formatSpeed, shortDate } from "@/lib/utils";
 import { Bar, Empty, Pill, Poster, Row, Section, Stat, StatGrid } from "./primitives";
 import { METHOD } from "@/lib/media";
@@ -18,8 +20,20 @@ function HealthLine({ items }: { items?: { type: string; message: string; source
   return (
     <div className="mt-3 flex items-start gap-2 rounded-lg border border-warn/20 bg-warn/[0.06] px-2.5 py-2 text-xs">
       <AlertTriangle className="mt-px size-3.5 shrink-0 text-warn" />
-      <span className="min-w-0"><strong className="font-semibold">{items.length} health {items.length === 1 ? "warning" : "warnings"}</strong><span className="block truncate text-muted">{items[0].message}</span></span>
+      <span className="min-w-0"><strong className="font-semibold">{items.length} health {items.length === 1 ? "warning" : "warnings"}</strong>{items.slice(0, 3).map((h, k) => <span key={k} className="mt-0.5 block break-words text-muted">{h.message}</span>)}{items.length > 3 && <span className="mt-0.5 block text-faint">and {items.length - 3} more</span>}</span>
     </div>
+  );
+}
+
+/** Downloads that are stuck, each with its reason. */
+function Problems({ title, items, max, tone }: { title: string; items?: { title?: string; name?: string; reasons?: Reason[] }[]; max: number; tone?: "err" | "warn" }) {
+  if (!items?.length) return null;
+  return (
+    <Section title={title}>
+      <ul className="divide-y divide-border">
+        {items.slice(0, max).map((p, k) => <Row key={k} title={p.title ?? p.name ?? "Unknown title"}><Reasons reasons={p.reasons} brief tone={tone} /></Row>)}
+      </ul>
+    </Section>
   );
 }
 
@@ -35,6 +49,7 @@ export function ArrBody({ app, data, size }: BodyProps) {
         <Stat label="Queue" value={formatNumber(q.total)} hint={q.attention ? `${q.attention} need attention` : undefined} tone={q.attention ? "warn" : undefined} />
         <Stat label={isSonarr ? "Next 7 days" : "Next 30 days"} value={formatNumber(s.upcoming_count)} />
       </StatGrid>
+      <Problems title="Needs attention" items={q.attention_items} max={big(size) ? 3 : 1} tone="warn" />
       <HealthLine items={s.health} />
       {big(size) && (
         <Section title="Upcoming">
@@ -66,7 +81,7 @@ export function ProwlarrBody({ data, size }: BodyProps) {
       <HealthLine items={s.health} />
       {big(size) && failing.length > 0 && (
         <Section title="Failing indexers">
-          <ul className="divide-y divide-border">{failing.map((f: { name: string; disabled_till: string }) => <Row key={f.name} title={f.name} right={<Pill tone="err">until {shortDate(f.disabled_till)}</Pill>} />)}</ul>
+          <ul className="divide-y divide-border">{failing.map((f: { name: string; disabled_till: string; reasons?: Reason[] }) => <Row key={f.name} title={f.name} right={<Pill tone="err">until {shortDate(f.disabled_till)}</Pill>}><Reasons reasons={f.reasons} brief /></Row>)}</ul>
         </Section>
       )}
     </>
@@ -84,7 +99,7 @@ export function BazarrBody({ data, size }: BodyProps) {
       </StatGrid>
       {big(size) && s.throttled?.length > 0 && (
         <Section title="Provider status">
-          <ul className="divide-y divide-border">{s.throttled.map((p: { name: string; status: string; retry: string }) => <Row key={p.name} title={p.name} subtitle={p.status} right={p.retry ? `retry ${p.retry}` : undefined} />)}</ul>
+          <ul className="divide-y divide-border">{s.throttled.map((p: { name: string; status: string; retry: string; reasons?: Reason[] }) => <Row key={p.name} title={p.name} subtitle={p.reasons?.length ? undefined : p.status} right={p.retry ? `retry ${p.retry}` : undefined}><Reasons reasons={p.reasons} brief tone="warn" /></Row>)}</ul>
         </Section>
       )}
     </>
@@ -265,6 +280,7 @@ export function DownloadBody({ app, data, size }: BodyProps) {
         {isQb ? <Stat label="Paused" value={s.paused ?? "–"} /> : <Stat label="Time left" value={s.time_left ?? "–"} />}
         {isQb ? <Stat label="Errored" value={s.errored ?? "–"} tone={s.errored ? "err" : undefined} /> : <Stat label="Left" value={s.size_left ?? "–"} />}
       </StatGrid>
+      <Problems title="Stopped with an error" items={s.problems} max={big(size) ? 3 : 1} />
       {(big(size) || (s.top?.length ?? 0) > 0) && (
         <Section title="Top downloads">
           {s.top?.length ? (

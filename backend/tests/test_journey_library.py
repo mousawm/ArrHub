@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import respx
 
+from app.reasons import explain_all
 from app.services import crossapp
 from app.services.poller import poller
 
@@ -170,7 +171,7 @@ def test_coverage_lays_subtitles_and_translations_over_episodes(authed):
     assert {s["code"]: s["state"] for s in e2["subs"]} == {"en": "have", "ar": "missing"}
     assert e2["bazarr_id"] == 11 and e2["lingarr_id"] == 71
     assert e2["translations"] == [{"job_id": 3, "target": "ar", "source": "en", "status": "failed", "progress": None,
-                                   "error": "Rate limited", "updated": None}]  # only the newest job per language
+                                   "error": "Rate limited", "reasons": explain_all(["Rate limited"], "Lingarr"), "updated": None}]  # only the newest job per language
     assert e1["translations"] == []
     assert d["lingarr"]["id"] == ling and d["lingarr"]["media_id"] == 7 and d["lingarr"]["targets"] == ["ar"] and d["lingarr"]["sources"] == ["en"]
 

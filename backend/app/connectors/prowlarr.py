@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from ..reasons import Reason, explain, reason
 from .arr import ServarrConnector, iso, summarize_health
 from .arr_settings import ArrSettingsMixin
 from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
@@ -46,8 +47,11 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
             except ValueError:
                 active = False
             if active:
-                failing.append({"name": names.get(s.get("indexerId"), f"#{s.get('indexerId')}"), "disabled_till": until,
+                failing.append({"id": s.get("indexerId"), "name": names.get(s.get("indexerId"), f"#{s.get('indexerId')}"), "disabled_till": until,
                                 "since": s.get("initialFailure") or s.get("mostRecentFailure")})
+        why = await self._why_failing([f["name"] for f in failing])
+        for f in failing:
+            f["reasons"] = why[f["name"]]
         rows = (r["stats"] or {}).get("indexers") or [] if isinstance(r["stats"], dict) else []
         queries = sum(x.get("numberOfQueries") or 0 for x in rows)
         resp = [x.get("averageResponseTime") for x in rows if x.get("averageResponseTime")]
@@ -61,6 +65,30 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
             "avg_response_ms": round(sum(resp) / len(resp)) if resp else None,
             "health": summarize_health(r["health"]),
         }
+
+    async def _why_failing(self, names: list[str]) -> dict[str, list[Reason]]:
+        """Prowlarr says that an indexer is paused, but the cause is only in its log: the newest warning that names it."""
+        rows: list[dict] = []
+        if names:
+            async def load() -> list[dict]:
+                return [x for x in await self.logs(200) if x["level"] in ("warn", "error", "fatal")]
+            try:
+                rows = await self.memoized("problem-logs", 120, load)
+            except ConnectorError:
+                pass
+        out: dict[str, list[Reason]] = {}
+        for name in names:
+            rx = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", re.I)
+            hit = next((x for x in rows if rx.search(x["message"] or "")), None)
+            if not hit:
+                out[name] = [reason("Prowlarr can't use it right now and its log doesn't say why.", "Test it to see the error.")]
+                continue
+            said = rx.sub("", hit["message"], count=1).strip(" :-")[:300]
+            known = explain((hit["exception"] or "").split("\n", 1)[0], "Prowlarr")  # the message can be vague ("check the log"), this isn't
+            if not known["why"]:
+                known = explain(said, "Prowlarr")
+            out[name] = [reason(known["why"], known["fix"], said or hit["message"])]
+        return out
 
     # ---- generic app API -------------------------------------------------------
     @staticmethod
@@ -97,6 +125,9 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
                           "failed": (sx.get("numberOfFailedQueries") or 0) + (sx.get("numberOfFailedGrabs") or 0),
                           "avg_response_ms": sx.get("averageResponseTime")},
             })
+        why = await self._why_failing([i["name"] for i in items if i["state"] == "failing"])
+        for i in items:
+            i["reasons"] = why[i["name"]] if i["state"] == "failing" else []
         return {"items": items, "_partial": self.partial_errors or None}
 
     # Tests make Prowlarr contact the indexers (or apps) themselves: testall runs every indexer, and paused or
@@ -195,8 +226,10 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
                             commands=self.get("/api/v1/command"))
         if r["apps"] is None:
             raise ConnectorError("bad_response", "; ".join(self.partial_errors) or "Couldn't list applications")
-        failing_text = " ".join(h.get("message") or "" for h in r["health"] or []
-                                if (h.get("source") or "").startswith("Application") and h.get("type") in ("warning", "error"))
+        complaints = [h.get("message") or "" for h in r["health"] or []
+                      if (h.get("source") or "").startswith("Application") and h.get("type") in ("warning", "error")]
+        failing = {a.get("name"): any(re.search(rf"\b{re.escape(a['name'])}\b", m) for m in complaints) for a in r["apps"] if a.get("name")}
+        why = await self._why_failing([n for n, bad in failing.items() if bad])
         apps = []
         for a in r["apps"]:
             fields = {f.get("name"): f.get("value") for f in a.get("fields") or []}
@@ -204,7 +237,8 @@ class ProwlarrConnector(ArrSettingsMixin, ServarrConnector):
             apps.append({
                 "id": a.get("id"), "name": name, "implementation": a.get("implementation") or a.get("implementationName"),
                 "sync_level": a.get("syncLevel"), "base_url": fields.get("baseUrl"), "prowlarr_url": fields.get("prowlarrUrl"),
-                "tags": a.get("tags") or [], "failing": bool(name) and re.search(rf"\b{re.escape(name)}\b", failing_text) is not None,
+                "tags": a.get("tags") or [], "failing": failing.get(name, False),
+                "reasons": why.get(name, []),
             })
         syncs = [c for c in r["commands"] or [] if c.get("name") == "ApplicationIndexerSync"]
         last = max(syncs, key=lambda c: c.get("queued") or "", default=None)

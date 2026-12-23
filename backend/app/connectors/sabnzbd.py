@@ -2,6 +2,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from ..reasons import explain, explain_all, reason
 from .sabnzbd_settings import SABnzbdSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event
 
@@ -61,6 +62,14 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
                      "state": s.get("status"), "category": s.get("cat")} for s in slots[:3]],
         }
 
+    @staticmethod
+    def _held_up(slot: dict) -> list[dict]:
+        """SABnzbd pauses what it doesn't trust and only says so with a label ("ENCRYPTED", "DUPLICATE")."""
+        if slot.get("status") not in ("Paused", "Queued"):
+            return []
+        known = (explain(x, "SABnzbd") for x in slot.get("labels") or [] if isinstance(x, str))
+        return [reason(r["why"], r["fix"]) for r in known if r["why"]]
+
     # ---- generic app API -------------------------------------------------------
     async def downloads(self) -> dict[str, Any]:
         r = await self.soft(queue=self.api("queue", limit=500), cats=self.memoized("cats", 600, lambda: self.api("get_cats")))
@@ -76,7 +85,7 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
                 "progress": _num(s.get("percentage")) or 0.0, "size": mb * MIB if mb is not None else None,
                 "size_left": left * MIB if left is not None else None, "time_left": s.get("timeleft"),
                 "category": s.get("cat") if s.get("cat") not in (None, "*") else "", "priority": s.get("priority"),
-                "age": s.get("avg_age"), "dl_speed": None, "ul_speed": None, "tags": [],
+                "reasons": self._held_up(s), "age": s.get("avg_age"), "dl_speed": None, "ul_speed": None, "tags": [],
             })
         cats = (r["cats"] or {}).get("categories") or [] if isinstance(r["cats"], dict) else []
         limit_pct = _num(q.get("speedlimit"))
@@ -96,11 +105,18 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
             completed = s.get("completed")
             items.append({
                 "id": s.get("nzo_id"), "name": s.get("name"), "status": s.get("status"), "fail_message": s.get("fail_message") or "",
+                "reasons": self._failed(s),
                 "category": s.get("category") if s.get("category") not in (None, "*") else "", "size": s.get("bytes"),
                 "completed": datetime.fromtimestamp(completed, timezone.utc).isoformat() if completed else None,
                 "download_time": s.get("download_time"), "storage": s.get("storage"), "action": s.get("action_line") or "",
             })
         return {"items": items, "day_size": h.get("day_size"), "week_size": h.get("week_size"), "total_size": h.get("total_size")}
+
+    @staticmethod
+    def _failed(slot: dict) -> list[dict]:
+        if slot.get("status") != "Failed":
+            return []
+        return explain_all([slot.get("fail_message")], "SABnzbd") or [reason("SABnzbd marked it as failed without saying why.", "Retry it, or search for another release.")]
 
     ACTIONS = {"pause", "resume", "delete", "retry", "history_delete"}
 
@@ -147,7 +163,8 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
         done = next((i for i in h["items"] if i["id"] == download_id), None)
         if done:
             return {"id": done["id"], "name": done["name"], "group": "completed" if done["status"] == "Completed" else "error",
-                    "label": done["status"], "progress": 100.0 if done["status"] == "Completed" else 0.0, "completed": done["completed"], "category": done["category"]}
+                    "label": done["status"], "progress": 100.0 if done["status"] == "Completed" else 0.0, "completed": done["completed"], "category": done["category"],
+                    "reasons": done["reasons"]}
         return None
 
     async def search(self, q: str) -> list[dict[str, Any]]:

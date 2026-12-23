@@ -12,7 +12,8 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatBytes } from "@/lib/utils";
-import { Art, HavePill, KindIcon, PartialNote, useHave } from "./shared";
+import { AppErrors } from "@/components/Reasons";
+import { Art, HavePill, KindIcon, useHave } from "./shared";
 
 
 export function TitlePanel({ r, onClose, onOpen }: { r: { type: Kind; tmdb: number | null; tvdb: number | null } | null; onClose: () => void; onOpen: (param: string) => void }) {
@@ -72,7 +73,7 @@ function Body({ t, onOpen }: { t: TitleDetail; onOpen: (param: string) => void }
             {t.trailer && <Button size="sm" variant="ghost" asChild><a href={t.trailer} target="_blank" rel="noreferrer"><ExternalLink /> Watch the trailer</a></Button>}
           </div>
         )}
-        <PartialNote errors={t.errors} what="it may already be there." />
+        <AppErrors errors={t.errors} what="it may already be there." />
         <p className="text-sm leading-relaxed text-muted">{t.overview || "No description available."}</p>
 
         {!have && t.type === "series" && t.seasons.length > 1 && (

@@ -422,7 +422,7 @@ class Imports(Rule):
             poller.poke(a.id)
         action, why = {
             "dangerous": ("Remove it, blocklist the release and search for another", "It contains an executable or other dangerous file"),
-            "empty": ("Remove it, blocklist the release and search for another", "There's no video in it that can be imported"),
+            "empty": ("Remove it, blocklist the release and search for another", "The app found no video in it that it could import"),
             "not_better": ("Take it off the queue and let it seed", "You already have this in the same or better quality"),
         }[verdict]
         return Proposal(self.id, f"import:{a.id}:{did}", items[0]["media_title"], action, f"{why}.", run, a.id,

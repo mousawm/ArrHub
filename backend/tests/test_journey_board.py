@@ -47,6 +47,7 @@ def seerr(authed, *requests, path="tv/95396", body={"name": "Severance", "firstA
     add(authed, type="seerr", name="Seerr", host="10.0.0.6", port=5055, credentials={"api_key": "k"})
     respx.get(f"{SE}/request").mock(return_value=httpx.Response(200, json={"results": [{"id": n, **r} for n, r in enumerate(requests, 1)]}))
     respx.get(f"{SE}/{path}").mock(return_value=httpx.Response(200, json=body))
+    respx.get(f"{SE}/settings/logs").mock(return_value=httpx.Response(200, json={"results": []}))
 
 
 def tv(status, created, updated=None, media=4):
@@ -103,7 +104,7 @@ def test_a_grab_that_vanished_needs_attention(authed):
     sonarr(authed, [("grabbed", 5, 5)])
     i = only(authed)
     assert (i["stage"], i["state"], i["group"]) == ("grabbed", "waiting", "attention")
-    assert i["detail"] == "S02E05 · no longer in the download queue"
+    assert i["detail"].startswith("S02E05 · Sonarr grabbed it, but it left the download queue without being imported.")
 
 
 @respx.mock
@@ -151,7 +152,7 @@ def test_several_downloads_show_the_one_that_is_stuck(authed):
     sonarr(authed, [], [(4, 40, 2, {}), (5, 100, 3, bad), (6, 10, 1, {})])
     i = only(authed)
     assert (i["state"], i["group"], i["progress"]) == ("failed", "attention", 50.0)
-    assert i["detail"].startswith("3 episodes · 1 needs attention") and "eligible for import" in i["detail"]
+    assert i["detail"].startswith("3 episodes · 1 needs attention") and "Sonarr found no video it could import" in i["detail"]
     assert i["href"].endswith("queue?id=95")
 
 

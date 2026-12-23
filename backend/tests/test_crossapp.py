@@ -59,6 +59,8 @@ def test_timeline_links_every_app(authed):
         {"Id": "j1", "Name": "Dune", "Type": "Movie", "ProductionYear": 2021, "ProviderIds": {"Tmdb": "438631"}, "UserData": {"PlayCount": 2}}]}))
     respx.get(f"{B}/movies").mock(return_value=httpx.Response(200, json={"data": [{"subtitles": [{"name": "English", "path": "/x.srt"}],
                                                                                     "missing_subtitles": [{"name": "Arabic"}]}]}))
+    respx.get(f"{B}/providers").mock(return_value=httpx.Response(200, json={"data": [
+        {"name": "podnapisi", "status": "Good", "retry": "-"}, {"name": "opensubtitlescom", "status": "DownloadLimitExceeded", "retry": "in 3 hours"}]}))
     r = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631})
     assert r.status_code == 200, r.text
     t = r.json()
@@ -74,6 +76,7 @@ def test_timeline_links_every_app(authed):
     assert byk["available"]["detail"] == "Ready to play" and "plays" not in byk["available"] and byk["available"]["external"].startswith("http://10.0.0.8:8096/web/")
     # Arabic is missing but Bazarr isn't searching: outstanding, not "in progress"
     assert byk["subtitles"]["state"] == "waiting" and "Arabic" in byk["subtitles"]["detail"]
+    assert [r["why"] for r in byk["subtitles"]["reasons"]] == ["Bazarr paused opensubtitlescom (retry in 3 hours). The daily limit of your account there is used up."]
     assert t["meta"]["poster"] == f"/api/integrations/{ids['seerr']}/image?path=/t/p/w342/abc.jpg" or t["meta"]["poster"].startswith(f"/api/integrations/{ids['seerr']}/image")
     assert t["errors"] == []
 
@@ -92,6 +95,7 @@ def test_timeline_in_progress_only_while_apps_are_working(authed):
         {"job_id": 3, "job_name": "Searching subtitles", "status": "running", "progress_message": "Dune (2021)",
          "progress_value": 1, "progress_max": 4, "is_progress": True}]}))
     respx.get(f"{B}/system/tasks").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{B}/providers").mock(return_value=httpx.Response(500))  # a nicety: without it the step still works
     t = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()
     byk = {s["key"]: s for s in t["steps"]}
     assert byk["requested"]["state"] == "waiting"  # awaiting approval is not work in progress
@@ -112,7 +116,8 @@ def test_timeline_degrades_per_app(authed):
     respx.get(f"{J}/Items").mock(return_value=httpx.Response(401))
     t = authed.get("/api/timeline", params={"type": "movie", "title": "Dune", "year": 2021}).json()
     assert [e["name"] for e in t["errors"]] == ["Jellyfin"]
-    assert any(s["key"] == "available" and s["state"] == "unknown" for s in t["steps"])
+    unknown = next(s for s in t["steps"] if s["key"] == "available" and s["state"] == "unknown")
+    assert unknown["reasons"][0]["why"] == t["errors"][0]["reasons"][0]["why"] == "The login or API key was refused."
     assert any(s["key"] == "imported" and s["state"] == "done" for s in t["steps"])
     # No Seerr configured -> no "requested" step at all
     assert not any(s["key"] == "requested" for s in t["steps"])
