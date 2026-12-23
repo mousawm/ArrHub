@@ -311,12 +311,13 @@ class TimelineMixin:
         out = []
         for h in (data or {}).get("records") or []:
             kind = HISTORY_KINDS.get(h.get("eventType") or "")
-            if not kind or kind == "ignored":
+            if not kind:
                 continue
             media_id = h.get(self.media_key)
             ev = event(h.get("date"), kind, self._history_label(h), _history_detail(kind, h),
                        path=f"library?item={media_id}" if media_id else None, timeline=self._history_ref(h))
             ev["image"] = self.poster((h.get("series") or h.get("movie") or {}).get("images"), media_id)
+            ev["media_id"], ev["episode_id"] = media_id, h.get("episodeId")
             out.append(ev)
         return out
 

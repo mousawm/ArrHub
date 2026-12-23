@@ -9,6 +9,8 @@ export type StepState = "done" | "active" | "waiting" | "failed" | "pending" | "
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
+  /** Downloaded but not imported: where to import it by hand. */
+  manual_import?: string | null;
   /** Lingarr step: lets the Timeline start a translation for this title (D27). */
   translate?: { integration_id: number; media_type: "Movie" | "Show"; media_id: number; title: string; targets: { code: string; name: string }[]; done: string[] };
 }

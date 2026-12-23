@@ -161,7 +161,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
                   <button type="button" onClick={() => toggle(s.season)} aria-expanded={isOpen} className="flex min-w-0 flex-1 basis-full items-center gap-3 text-start sm:basis-0">
                     <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform", !isOpen && "-rotate-90 rtl:rotate-90")} />
                     <span className="w-20 shrink-0 text-sm font-medium">{s.season === 0 ? "Specials" : `Season ${s.season}`}</span>
-                    <Bar value={s.episodes.length ? (100 * s.have) / s.episodes.length : 0} accent={s.missing ? "var(--color-warn)" : "var(--color-ok)"} label={`${label} on disk`} className="hidden max-w-48 sm:block" />
+                    <Bar value={s.episodes.length ? (100 * s.have) / s.episodes.length : 0} accent={s.missing ? "var(--color-warn)" : "var(--color-ok)"} label={`${label} on disk`} className="hidden max-w-48 lg:block" />
                     <SeasonLangs units={s.episodes.map(unitOfEpisode)} cov={cov.data} />
                     <SeasonCounts s={s} />
                   </button>
@@ -216,7 +216,7 @@ function askText(arr: string, eps: Episode[], seriesOff: boolean): string {
 
 function SeasonCounts({ s }: { s: Season }) {
   return (
-    <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 text-xs tabular text-muted">
+    <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 whitespace-nowrap text-xs tabular text-muted">
       <span><span className="font-medium text-fg">{s.have}</span>/{s.episodes.length}</span>
       {s.missing > 0 && <span className="text-warn">{s.missing} missing</span>}
       {s.downloading > 0 && <span className="text-sky-500">{s.downloading} downloading</span>}
