@@ -33,6 +33,7 @@ class World:
         self.torrents = [{"hash": A, "name": "Dune.2021.1080p", "state": "stalledUP", "progress": 1, "size": 5000, "save_path": "/dl", "content_path": "/dl/Dune.2021.1080p"},
                          {"hash": B, "name": "Dune.1984.1080p", "state": "stalledUP", "progress": 1, "size": 4000, "save_path": "/dl", "content_path": "/dl/Dune.1984.1080p"}]
         self.history = [{"movieId": 4, "eventType": "grabbed", "downloadId": A.upper()}, {"movieId": 5, "eventType": "grabbed", "downloadId": B.upper()}]
+        self.episodes = []
         self.queue, self.folder_stays, self.fail = [], False, set()
         self.jelly = [{"Id": "j1", "Name": "Dune", "ProviderIds": {"Tmdb": "438631"}, "Path": "/media/movies/Dune (2021)/Dune.mkv", "MediaSources": [{"Size": 5000}]},
                       {"Id": "j2", "Name": "Dune", "ProviderIds": {"Tmdb": "841"}, "Path": "/media/movies/Dune (1984)/Dune.mkv"}]
@@ -68,6 +69,8 @@ class World:
         """Like the real one: a title in a collection is only listed when it's asked not to list the collection instead."""
         p = q.url.params
         apart = "Ids" in p or p.get("CollapseBoxSetItems") == "false"
+        if "ParentId" in p:
+            return ok({"Items": self.episodes})
         return ok({"Items": [x for x in self.jelly if x["Id"] in p.get("Ids", x["Id"]).split(",") and (apart or not x.get("in_collection"))]})
 
     def _movie(self, q):
@@ -184,10 +187,36 @@ def test_read_only_apps_are_left_alone(world):
 
 
 def test_a_copy_only_the_media_server_has(world):
-    world.jelly.append({"Id": "j3", "Name": "Duna", "ProviderIds": {"Tmdb": "438631"}, "Path": "/media/old/Duna.mkv", "MediaSources": [{"Size": 700}]})
+    world.jelly.append({"Id": "j3", "Name": "Duna", "ProviderIds": {"Tmdb": "438631"}, "Path": "/media/old/Duna.mkv", "MediaSources": [{"Size": 7 * 10**9}]})
     p = world.plan()
-    assert [(i["title"], i["detail"], i["size"]) for i in p["items"] if i["what"] == "media"] == [("Another copy of it", "/media/old/Duna.mkv", 700)]
+    assert [(i["title"], i["detail"], i["size"]) for i in p["items"] if i["what"] == "media"] == [("Another copy of it", "/media/old/Duna.mkv", 7 * 10**9)]
     assert world.run(p["key"]).json()["ok"] and "jellyfin j3" in world.log and "jellyfin j1" not in world.log
+
+
+@pytest.mark.parametrize("file,size", [("Dune.strm", 42), ("Dune.mp4", 900_000)])
+def test_a_placeholder_is_called_one(world, file, size):
+    world.jelly.append({"Id": "j3", "Name": "Dune", "ProviderIds": {"Tmdb": "438631"}, "Path": f"/config/missing/Dune/{file}", "MediaSources": [{"Size": size}]})
+    p = world.plan()
+    assert [i["title"] for i in p["items"] if i["what"] == "media"] == ["Placeholder file, not the movie"]
+    assert world.run(p["key"]).json()["ok"] and "jellyfin j3" in world.log
+
+
+def test_a_placeholder_in_a_folder_of_the_same_name_isnt_radarrs(world):
+    world.movies[0].update(hasFile=False, sizeOnDisk=0)
+    world.jelly = [{"Id": "j3", "Name": "Dune", "ProviderIds": {"Tmdb": "438631"}, "Path": "/config/missing/Dune (2021)/Dune.strm"}]
+    p = world.plan()
+    assert [i["what"] for i in p["items"]].count("media") == 1 and not p["follows"]  # Radarr has nothing there to delete
+
+
+@pytest.mark.parametrize("episodes,label", [
+    (["/config/missing/Harbor/S01E01.strm"], "Placeholder files, not the show"),
+    (["/config/missing/Harbor/S01E01.strm", None], "Placeholder files, not the show"),
+    (["/tv2/Harbor/S01E01.strm", "/tv2/Harbor/S01E02.mkv"], "Its files"), ([], "Its files")])
+def test_a_series_is_only_a_placeholder_when_every_episode_is(world, episodes, label):
+    world.jelly = [{"Id": "s1", "Name": "Harbor", "ProviderIds": {"Tvdb": "70"}, "Path": "/config/missing/Harbor"}]
+    world.episodes = [{"Id": f"e{n}", "Path": p} for n, p in enumerate(episodes)]
+    p = world.c.post("/api/titles/removal", json={"type": "series", "tvdb": 70}).json()
+    assert [i["title"] for i in p["items"] if i["what"] == "media"] == [label]
 
 
 @pytest.mark.parametrize("want,have,kind,same", [

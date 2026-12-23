@@ -13,7 +13,7 @@ from typing import Any
 
 from ..connectors.base import ConnectorError, how_far_text
 from ..db import Integration
-from .crossapp import _run, _usable, app_ref, gather
+from .crossapp import STUB_BELOW, _run, _usable, app_ref, gather
 from .poller import poller
 
 WRITE_TIMEOUT_S = 120  # deleting big files takes a while on a slow disk
@@ -114,10 +114,12 @@ async def _build(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]:
             media.append(_item("media", row, "?", "Its entry", keep=f"{row.name} can't be reached. It drops the title at its next library scan."))
         for _, found in ok:
             for m in found:
-                if folders & {p.lower() for p in _parts(m["path"])}:
+                stub = m["stub"] or (kind == "movie" and bool(m["size"]) and m["size"] < STUB_BELOW)
+                # a placeholder in a folder of the same name isn't Sonarr's/Radarr's when they have no files at all
+                if folders & {p.lower() for p in _parts(m["path"])} and not (stub and not any(c["size"] for c in copies)):
                     follows.append({"app": app_ref(row), "note": "drops it once the files are gone", "_row": row, "_path": m["path"]})
                 else:
-                    media.append(_item("media", row, m["id"], "Another copy of it" if copies else "Its files", m["path"] or "", m["size"],
+                    media.append(_item("media", row, m["id"], _media_label(kind, stub, bool(copies)), m["path"] or "", m["size"],
                                        keep=f"{row.name} is in read-only mode." if _read_only(row) else None))
     if copies:
         follows += [{"app": app_ref(x), "note": f"drops it at its next sync with {copies[0]['app']['name']}"} for x in rows if x.type in ("bazarr", "lingarr")]
@@ -129,6 +131,12 @@ async def _build(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]:
         blocked = "There's nothing left of it that ArrHub can delete."
     key = hashlib.sha256("\n".join(sorted(i["key"] for i in todo)).encode()).hexdigest()[:16]
     return {"title": r.get("title"), "year": r.get("year"), "type": kind, "key": key, "blocked": blocked, "items": items, "follows": follows}
+
+
+def _media_label(kind: str, stub: bool, copies: bool) -> str:
+    if stub:
+        return "Placeholder file, not the movie" if kind == "movie" else "Placeholder files, not the show"
+    return "Another copy of it" if copies else "Its files"
 
 
 async def _downloads(rows: list[Integration], wanted: dict[str, None]) -> list[dict]:
