@@ -56,7 +56,8 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                           "subtitle": f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}" + (f" · {e['title']}" if e.get("title") else ""),
                           "date": e.get("airDateUtc"), "has_file": e.get("hasFile")} for e in cal[:5]],
             "health": summarize_health(common["health"]),
-            "storage": summarize_storage(common["roots"], common["disks"]),
+            "storage": summarize_storage(common["roots"], common["disks"], [
+                (s.get("path") or "", bool((s.get("statistics") or {}).get("episodeFileCount"))) for s in (r["series"] if isinstance(r["series"], list) else [])]),
         }
 
     def queue_params(self) -> dict[str, Any]:

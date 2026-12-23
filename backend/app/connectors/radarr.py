@@ -75,7 +75,7 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
             "upcoming_count": len(upcoming) if r["calendar"] is not None else None,
             "upcoming": upcoming[:5],
             "health": summarize_health(common["health"]),
-            "storage": summarize_storage(common["roots"], common["disks"]),
+            "storage": summarize_storage(common["roots"], common["disks"], [(m.get("path") or "", bool(m.get("hasFile"))) for m in movies or []]),
         }
 
     def queue_params(self) -> dict[str, Any]:

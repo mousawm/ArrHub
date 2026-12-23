@@ -158,19 +158,45 @@ def summarize_queue(q: Any) -> dict:
     }
 
 
-def summarize_storage(roots: Any, disks: Any) -> list[dict]:
-    """Free space for the disks that actually hold root folders."""
+def inside(path: str, folder: str) -> bool:
+    """Whether path is folder or lies in it. "/data2" isn't in "/data"."""
+    path, folder = (x.replace("\\", "/").rstrip("/") + "/" for x in (path, folder))
+    return path.startswith(folder)
+
+
+def folders_in_use(roots: list[dict], library: list[tuple[str, bool]]) -> list[dict]:
+    """The root folders that hold media, from (title's path, has files). A folder that was added once and never used
+    says nothing about the media disks. Before anything is stored: those with titles, or else all of them."""
+    stored, assigned = set(), set()
+    for path, has_files in library:
+        root = max((r.get("path") or "" for r in roots if r.get("path") and inside(path, r["path"])), key=len, default=None)
+        if root:
+            assigned.add(root)
+            if has_files:
+                stored.add(root)
+    keep = stored or assigned
+    return [r for r in roots if r.get("path") in keep] if keep else roots
+
+
+def summarize_storage(roots: Any, disks: Any, library: list[tuple[str, bool]] | None = None) -> list[dict]:
+    """Free space for the disks that actually hold root folders (with a library: only the folders media is stored in).
+
+    The app says how much is free at each root folder, but only its disk list has the total. That list can miss a disk
+    (some container mounts), and then the best match is the system disk: a different free space gives that away."""
     if not isinstance(roots, list):
         return []
     disks = disks if isinstance(disks, list) else []
+    roots = folders_in_use(roots, library or [])
     out: dict[str, dict] = {}
     for r in roots:
         path = r.get("path") or ""
-        match = max((d for d in disks if path.startswith(d.get("path") or "\0")), key=lambda d: len(d.get("path") or ""), default=None)
-        free = (match or {}).get("freeSpace", r.get("freeSpace"))
-        total = (match or {}).get("totalSpace", r.get("totalSpace"))
-        key = (match or {}).get("path") or path
-        out[key] = {"path": path, "free": free, "total": total}
+        match = max((d for d in disks if d.get("path") and inside(path, d["path"])), key=lambda d: len(d["path"]), default=None) or {}
+        free = r.get("freeSpace")
+        if free is None:
+            free = match.get("freeSpace")
+        elif match and abs(free - (match.get("freeSpace") or 0)) > 0.01 * (match.get("totalSpace") or 0):
+            match = {}
+        out[match.get("path") or path] = {"path": path, "free": free, "total": match.get("totalSpace", r.get("totalSpace"))}
     return list(out.values())
 
 

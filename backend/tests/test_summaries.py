@@ -3,6 +3,7 @@ import httpx
 import respx
 
 from app.connectors import ConnectionConfig
+from app.connectors.arr import summarize_storage
 from app.connectors.bazarr import BazarrConnector
 from app.connectors.jellyfin import JellyfinConnector
 from app.connectors.plex import PlexConnector
@@ -29,7 +30,7 @@ def arr_common(port, prefix="/api/v3"):
         {"title": "Show.S01E01", "trackedDownloadStatus": "warning", "trackedDownloadState": "importBlocked",
          "statusMessages": [{"messages": ["No files found"]}]},
         {"title": "ok", "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading"}]}))
-    respx.get(f"{H}:{port}{prefix}/rootfolder").mock(return_value=httpx.Response(200, json=[{"path": "/data/tv", "freeSpace": 100}]))
+    respx.get(f"{H}:{port}{prefix}/rootfolder").mock(return_value=httpx.Response(200, json=[{"path": "/data/tv", "freeSpace": 200}]))
     respx.get(f"{H}:{port}{prefix}/diskspace").mock(return_value=httpx.Response(200, json=[
         {"path": "/", "freeSpace": 5, "totalSpace": 10}, {"path": "/data", "freeSpace": 200, "totalSpace": 1000}]))
 
@@ -175,3 +176,41 @@ async def test_proxmox_summary():
     s = await ProxmoxConnector(cfg(8006, {"token_id": "a@pve!b", "token_secret": "s"}, https=True)).fetch_summary()
     assert (s["cpu"], s["mem_pct"], s["guests_running"], s["guests_stopped"]) == (12.0, 50.0, 1, 1)
     assert s["guests"]["101"]["mem_pct"] == 95.0 and [x["id"] for x in s["storage"]] == ["local-lvm"]
+
+
+def test_storage_belongs_to_the_disk_the_folder_is_on():
+    system = {"path": "/", "freeSpace": 20, "totalSpace": 80}
+    # a mount the disk list doesn't know: the folder's own free space, not the system disk's
+    assert summarize_storage([{"path": "/anime", "freeSpace": 9000}], [system]) == [{"path": "/anime", "free": 9000, "total": None}]
+    # /data2 isn't in /data, even with the same free space
+    assert summarize_storage([{"path": "/data2/tv", "freeSpace": 200}], [{"path": "/data", "freeSpace": 200, "totalSpace": 1000}])[0]["total"] is None
+    # two folders on one disk count once
+    data = {"path": "/data/", "freeSpace": 201, "totalSpace": 1000}
+    assert summarize_storage([{"path": "/data/tv", "freeSpace": 200}, {"path": "/data/anime", "freeSpace": 200}], [system, data]) == [
+        {"path": "/data/anime", "free": 200, "total": 1000}]
+    # an app that doesn't say: fall back to the disk
+    assert summarize_storage([{"path": "/data/tv"}], [system, data])[0]["free"] == 201
+
+
+def test_storage_only_counts_folders_that_hold_media():
+    roots = [{"path": "/home", "freeSpace": 2}, {"path": "/movies/", "freeSpace": 800}, {"path": "/movies/kids", "freeSpace": 700}]
+
+    def paths(library):
+        return [s["path"] for s in summarize_storage(roots, [], library)]
+    assert paths([("/movies/Dune (2021)", True), ("/movies/kids/Up (2009)", True)]) == ["/movies/", "/movies/kids"]
+    assert paths([("/movies/Dune (2021)", True), ("/home/Never Found (2020)", False)]) == ["/movies/"]  # nothing stored there
+    assert paths([("/movies/Dune (2021)", False)]) == ["/movies/"]          # nothing stored anywhere yet
+    assert paths([]) == paths(None) == paths([("/elsewhere/X", True)]) == ["/home", "/movies/", "/movies/kids"]
+
+
+@respx.mock
+async def test_radarr_and_sonarr_leave_out_an_unused_root_folder():
+    for port, lib in ((7878, "movie"), (8989, "series")):
+        arr_common(port)
+        respx.get(f"{H}:{port}/api/v3/rootfolder").mock(return_value=httpx.Response(200, json=[{"path": "/home", "freeSpace": 5}, {"path": "/data/tv", "freeSpace": 200}]))
+        respx.get(f"{H}:{port}/api/v3/{lib}").mock(return_value=httpx.Response(200, json=[
+            {"id": 1, "path": "/data/tv/A", "hasFile": True, "statistics": {"episodeFileCount": 3}}]))
+        respx.get(f"{H}:{port}/api/v3/calendar").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{H}:8989/api/v3/wanted/missing").mock(return_value=httpx.Response(200, json={"totalRecords": 0}))
+    for c in (RadarrConnector(cfg(7878)), SonarrConnector(cfg(8989))):
+        assert (await c.fetch_summary())["storage"] == [{"path": "/data/tv", "free": 200, "total": 1000}]
