@@ -1,5 +1,5 @@
 import {
-  Captions, CircleCheck, CircleDashed, CircleHelp, CirclePause, CircleX, Download, FolderInput, Inbox, Languages, Library, LoaderCircle, Search, Tv,
+  Captions, CircleCheck, CircleDashed, CircleHelp, CirclePause, CircleX, Download, FolderInput, HardDrive, Inbox, Languages, Library, LoaderCircle, Search, Tv,
   type LucideIcon,
 } from "lucide-react";
 import type { StepState } from "@/lib/crossapp";
@@ -14,7 +14,7 @@ export const STATE: Record<StepState, { icon: LucideIcon; label: string; text: s
 };
 
 export const STAGE_ICON: Record<string, LucideIcon> = {
-  requested: Inbox, approved: CircleCheck, added: Library, search: Search, grabbed: Search, download: Download, downloading: Download,
+  have: HardDrive, requested: Inbox, approved: CircleCheck, added: Library, search: Search, grabbed: Search, download: Download, downloading: Download,
   import: FolderInput, imported: FolderInput, subtitles: Captions, translate: Languages, translated: Languages, available: Tv,
 };
 

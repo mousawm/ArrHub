@@ -293,6 +293,9 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             steps.append(_step("available", "unknown", f"{e['name']} unavailable", e["message"], app=e, extra={"reasons": e["reasons"]}))
 
     order = {k: n for n, k in enumerate(["requested", "added", *STEP_ORDER[1:]])}
+    live = [s for s in steps if s.get("queue")]
+    if live and all(s.get("upgrade") for s in live):  # what you have comes first, then the new file on its way to replace it
+        order.update(grabbed=len(order), downloading=len(order) + 1)
     steps.sort(key=lambda s: (order.get(s["key"], 99), s["ts"] or "~"))
     return {"ref": r, "meta": meta, "steps": steps, "events": sorted(events, key=lambda e: e["ts"] or ""), "errors": errors,
             "apps_considered": sorted({x.type for x in rows})}

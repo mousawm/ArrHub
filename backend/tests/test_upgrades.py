@@ -43,6 +43,7 @@ def test_a_movie_that_is_on_disk_is_being_upgraded(authed):
     by = {s["key"]: s for s in movie_steps(authed)}
     assert by["downloading"]["upgrade"] == {"have": "WEBDL-1080p", "size": 4 * GB, "new": "Bluray-2160p", "new_size": 20 * GB}
     assert by["imported"]["title"] == "On disk"  # what you have doesn't vanish because a better one is on its way
+    assert [s["key"] for s in movie_steps(authed)] == ["added", "imported", "downloading"]  # what you have, then what's coming
     item = authed.get("/api/journeys").json()["items"][0]
     assert item["upgrade"] is True and item["progress"] == 50 and "you have WEBDL-1080p" in item["detail"]
     assert authed.get("/api/journeys/library", params={"type": "movie"}).json()["items"][0]["journey"]["upgrade"] is True
@@ -52,7 +53,7 @@ def test_a_movie_that_is_on_disk_is_being_upgraded(authed):
 def test_a_first_download_is_not_an_upgrade(authed):
     radarr(authed, has_file=False)
     by = {s["key"]: s for s in movie_steps(authed)}
-    assert by["downloading"]["upgrade"] is None and "imported" not in by
+    assert by["downloading"]["upgrade"] is None and list(by) == ["added", "downloading"]
     item = authed.get("/api/journeys").json()["items"][0]
     assert item["upgrade"] is False and "you have" not in item["detail"]
 
