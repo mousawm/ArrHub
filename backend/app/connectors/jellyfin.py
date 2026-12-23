@@ -253,7 +253,15 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
             return []
         more = await self.get("/Items", params={"Ids": ",".join(it["Id"] for it in hits), "Fields": "Path,MediaSources"})
         size = {it.get("Id"): sum(s.get("Size") or 0 for s in it.get("MediaSources") or []) for it in (more or {}).get("Items") or []}
-        return [{"id": it["Id"], "title": it.get("Name"), "path": it.get("Path"), "size": size.get(it["Id"]) or None} for it in hits]
+        return [{"id": it["Id"], "title": it.get("Name"), "path": it.get("Path"), "size": size.get(it["Id"]) or None, "stub": await self._only_stubs(it, r["type"])} for it in hits]
+
+    async def _only_stubs(self, it: dict, kind: str) -> bool:
+        """Whether an entry has nothing but placeholders: files that point somewhere, without a video in them."""
+        files = [it]
+        if kind == "series":
+            eps = await self.get("/Items", params={**EACH_TITLE, "ParentId": it["Id"], "IncludeItemTypes": "Episode", "Fields": "Path"})
+            files = [e for e in (eps or {}).get("Items") or [] if e.get("Path")]  # without one it's an episode Jellyfin only knows of
+        return bool(files) and all((f.get("Path") or "").lower().endswith(".strm") or bool(f.get("IsPlaceHolder")) for f in files)
 
     async def remove_item(self, item_id: str) -> None:
         """Delete an entry together with its files."""
