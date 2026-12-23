@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import Counter
 from urllib.parse import quote
 from typing import Any, Awaitable, Callable
 
@@ -420,6 +421,7 @@ async def _mark_upgrades(c: Any, item: dict, hist: list[dict], queue: list[dict]
             files = await c.files_for(item)
         except Exception:  # then the queue still says whether there's a file, only not which
             pass
+    packs = Counter(q.get("download_id") for q in queue if q.get("download_id"))
     just_in = {(h.get("download_id"), h["title"]) for h in hist if h["kind"] == "imported" and h.get("download_id")}
     for q in queue:
         code = (q.get("label") or "").split(" · ")[0] if q.get("episode_id") else ""
@@ -429,7 +431,7 @@ async def _mark_upgrades(c: Any, item: dict, hist: list[dict], queue: list[dict]
         if f or q.get("has_file"):
             f = f or {}
             q["upgrade"] = {"have": f.get("quality"), "size": f.get("size"), "file": f.get("file"), "new": q.get("quality"),
-                            "new_size": None if q.get("episode_id") else q.get("size")}  # a season pack lists its whole size for every episode
+                            "new_size": None if packs[q.get("download_id")] > 1 else q.get("size")}  # a season pack lists its whole size for every episode
 
 
 # Download-client group -> step state. Only groups where the client is moving data count as in progress.

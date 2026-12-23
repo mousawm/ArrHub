@@ -97,6 +97,13 @@ function stageOf(s: TimelineStep): StageKey | null {
   }
 }
 
+/** stageOf for all steps of a title: what the download client says goes with the Sonarr/Radarr step about the same download, also when that one is waiting to import. */
+function placed(steps: TimelineStep[]): (s: TimelineStep) => StageKey | null {
+  const at = new Map<string, StageKey | null>();
+  for (const s of steps) if (s.queue?.download_id && at.get(s.queue.download_id) !== "download") at.set(s.queue.download_id, stageOf(s));
+  return (s) => (s.key === "downloading" && !s.queue && s.download_id && at.get(s.download_id)) || stageOf(s);
+}
+
 /** The state that counts among some steps, as they're shown: a download is as far as its client says, not Sonarr/Radarr's older news. */
 const stateOf = (steps: TimelineStep[]): StepState => { const shown = shownSteps(steps); return PRIORITY.find((p) => shown.some((s) => s.state === p)) ?? "pending"; };
 
@@ -106,9 +113,9 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
   if (live.length && live.every((s) => s.upgrade)) return upgradeStages(t);
   const have = new Set(t.apps_considered);
   const arr = kind === "movie" ? "radarr" : "sonarr";
-  const byStage = new Map<StageKey, TimelineStep[]>();
+  const byStage = new Map<StageKey, TimelineStep[]>(), place = placed(t.steps);
   for (const s of t.steps) {
-    const k = stageOf(s);
+    const k = place(s);
     if (k) byStage.set(k, [...(byStage.get(k) ?? []), s]);
   }
   const stages: JourneyStage[] = STAGES
@@ -147,12 +154,13 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
 /** The route of an upgrade: what you have (and can watch) comes first, then the new file on its way to take its place. */
 function upgradeStages(t: Pick<Timeline, "steps" | "apps_considered">): JourneyStage[] {
   const have = new Set(t.apps_considered);
-  const of = (...keys: StageKey[]) => t.steps.filter((s) => keys.includes(stageOf(s)!));
+  const place = placed(t.steps);
+  const of = (...keys: StageKey[]) => t.steps.filter((s) => keys.includes(place(s)!));
   const stage = (key: StageKey, over: Partial<JourneyStage>): JourneyStage => ({ ...STAGES.find((d) => d.key === key)!, state: "pending", steps: [], implied: false, optional: false, upgrade: true, ...over });
-  const swap = of("import").filter((s) => s.queue), get = of("download");
+  const swap = of("import").filter((s) => s.key === "downloading"), get = of("download");
   return [
     stage("import", { key: "have", label: "On disk", what: "The file you have now. It stays, and you can watch it, until the new one takes its place.", state: "done",
-      steps: [...of("requested").filter((s) => s.state !== "pending"), ...of("added"), ...of("import").filter((s) => !s.queue), ...of("available")] }),
+      steps: [...of("requested").filter((s) => s.state !== "pending"), ...of("added"), ...of("import").filter((s) => s.key !== "downloading"), ...of("available")] }),
     ...(["subtitles", "translate"] as const).filter((k) => STAGES.find((d) => d.key === k)!.apps.some((a) => have.has(a)))
       .map((k) => stage(k, { steps: of(k), state: stateOf(of(k)), optional: stateOf(of(k)) === "pending" })),
     stage("search", { label: "New release", what: "A release to replace your file with is found and grabbed.", state: "done", steps: of("search") }),
@@ -254,7 +262,9 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     switch (k) {
       case "have:done": return `You have it already. The file stays where it is until ${n.arr} has imported the new one.`;
       case "search:done": return `A new release was picked and sent to ${n.client}.`;
-      case "download:active": return "The file you have stays, and you can watch it, until the new one is in place.";
+      case "download:active": return s.steps.some((x) => x.importing && x.state === "active")
+        ? `${n.arr} is copying the new file into the library. It removes the old one first, so it may not play until this is done.`
+        : "The file you have stays, and you can watch it, until the new one is in place.";
       case "download:done": return `${n.client} finished the download. ${n.arr} replaces your file next.`;
       case "import:pending": return `Once the download finishes, ${n.arr} puts the new file in the library and removes the old one.`;
       case "import:waiting": return `Downloaded, but ${n.arr} hasn't replaced your file yet. If it stays here, import it by hand below.`;
