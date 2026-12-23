@@ -163,7 +163,8 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 state = {"declined": "failed", "failed": "failed", "pending": "waiting"}.get(q["status"], "done")
                 steps.append(_step("requested", state, f"Requested{' (4K)' if q['is4k'] else ''}",
                                    f"by {q['requested_by'] or 'someone'} · {q['status']}" + (f" by {q['modified_by']}" if q.get("modified_by") and q["status"] in ("approved", "declined") else ""),
-                                   q["created_at"], app_ref(row), f"/app/{row.id}/requests", f"{web_base(row)}{d['external']}"))
+                                   q["created_at"], app_ref(row), f"/app/{row.id}/requests", f"{web_base(row)}{d['external']}",
+                                   extra={"request_id": q["id"]} if state == "waiting" else None))
         if not found and not errs:
             steps.append(_step("requested", "pending", "Not requested", "No request in Seerr — added directly or not yet requested", app=app_ref(seerr_rows[0])))
         for e in errs:
@@ -220,7 +221,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 st = DOWNLOAD_STATE.get(d.get("group") or "", "waiting")
                 steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
                                    f"{d.get('progress', 0):.0f}%" + (f" · {d['name']}" if d.get("name") else ""), None, app_ref(crow),
-                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress")}))
+                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), **_client_ref(d, st)}))
                 break
 
     # 4) Bazarr: subtitles
@@ -319,6 +320,8 @@ def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, An
     ts = max((j.get("completed") or j.get("updated") or "" for j in latest.values()), default="") or None
     newest = jobs[0] if jobs else None
     extra: dict[str, Any] = {"jobs": len(jobs)}
+    if state == "failed":
+        extra["failed_jobs"] = [{"id": j["id"], "target": lang([j])} for j in failed]
     if active:
         extra["progress"] = next((j.get("progress") for j in active if j.get("progress") is not None), None)
     if m:
@@ -346,6 +349,13 @@ DOWNLOAD_STATE = {"downloading": "active", "checking": "active", "processing": "
 # Sonarr/Radarr queue status -> (state, label) when not flagged for attention
 QUEUE_STATE = {"queued": ("waiting", "Queued in download client"), "paused": ("waiting", "Paused in download client"),
                "delay": ("waiting", "Delayed (delay profile)"), "downloadclientunavailable": ("waiting", "Download client unavailable")}
+
+
+def _client_ref(d: dict, state: str) -> dict:
+    """What to pause or resume. Finished downloads, and ones only left in the client's history, have nothing to pause."""
+    if state == "done" or not d.get("state"):
+        return {}
+    return {"download": {"id": d["id"], "name": d.get("name") or "", "paused": d.get("group") in ("paused", "error")}}
 
 
 def _manual_import(row: Integration, q: dict) -> str | None:
@@ -391,7 +401,8 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
             state, label = "active", f"In queue · {st or 'downloading'}"
         out.append(_step("downloading", state, label,
                          f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}" + (f" · {'; '.join(q['messages'])}" if q.get("messages") else ""),
-                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q)}))
+                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q),
+                                "queue": {**{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
     if imports:
         last = imports[-1]
         extra = f" · {len(imports)} files" if len(imports) > 1 else ""

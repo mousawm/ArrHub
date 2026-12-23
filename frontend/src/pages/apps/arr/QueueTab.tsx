@@ -1,23 +1,19 @@
 import { Fragment, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { AlertOctagon, AlertTriangle, ArrowDownUp, Ban, ChevronRight, Download, Import, Inbox, MoreHorizontal, RefreshCw, Search, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { Link } from "react-router-dom";
+import { AlertOctagon, AlertTriangle, ArrowDownUp, Ban, ChevronRight, ChevronUp, Download, Import, Inbox, MoreHorizontal, RefreshCw, Search, Trash2 } from "lucide-react";
 import { appErr, isReadOnly, useApp, useArrCommand } from "@/lib/apps";
 import { useLiveIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
 import { cn, formatBytes } from "@/lib/utils";
+import { QueueRemoveDialog, useQueueGrab } from "./QueueRemove";
+import { ScanResults } from "./ScanResults";
 
 export interface QueueItem {
   id: number; release: string; media_title: string; label: string; media_id: number | null; quality: string | null; languages: string[];
@@ -53,23 +49,18 @@ function prettyTime(t: string | null): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${Math.max(m, s > 0 ? 1 : 0)}m`;
 }
 
-interface RemoveOpts { remove_from_client: boolean; blocklist: boolean; skip_redownload: boolean }
-
 export function ArrQueueTab({ app }: { app: Integration }) {
   const q = useApp<{ total: number; items: QueueItem[] }>(app.id, "queue", { refetchMs: 5000 });
   const integrations = useLiveIntegrations();
-  const qc = useQueryClient();
   const cmd = useArrCommand(app);
-  const navigate = useNavigate();
-  const importLink = (i: QueueItem) => `/app/${app.id}/manual-import?downloadId=${encodeURIComponent(i.download_id ?? "")}`;
   const ro = isReadOnly(app);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "time", dir: 1 });
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  const [removing, setRemoving] = useState<{ items: QueueItem[]; preset: Partial<RemoveOpts> } | null>(null);
-  const [opts, setOpts] = useState<RemoveOpts>({ remove_from_client: true, blocklist: false, skip_redownload: false });
+  const [importing, setImporting] = useState<number | null>(null); // the line whose files are shown
+  const [removing, setRemoving] = useState<{ items: QueueItem[]; blocklist?: boolean } | null>(null);
 
   const items = q.data?.items ?? [];
   const counts = useMemo(() => {
@@ -84,22 +75,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
     return [...r].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * sort.dir);
   }, [items, filter, search, sort]);
 
-  const remove = useMutation({
-    mutationFn: (v: { items: QueueItem[]; opts: RemoveOpts }) =>
-      api(`/api/apps/${app.id}/queue/remove`, { method: "POST", json: { ids: v.items.map((i) => i.id), ...v.opts, labels: v.items.map((i) => `${i.media_title} ${i.label}`.trim()) } }),
-    onSuccess: (_d, v) => {
-      toast.success(`Removed ${v.items.length === 1 ? v.items[0].media_title : `${v.items.length} items`} from the queue`,
-        { description: [v.opts.remove_from_client && "deleted from client", v.opts.blocklist && "release blocklisted", v.opts.blocklist && !v.opts.skip_redownload && "searching for another release"].filter(Boolean).join(" · ") });
-      setSelected(new Set()); setRemoving(null);
-      qc.invalidateQueries({ queryKey: ["app", app.id, "queue"] });
-    },
-    onError: (e) => toast.error("Couldn't remove", { description: appErr(e) }),
-  });
-  const grab = useMutation({
-    mutationFn: (ids: number[]) => api(`/api/apps/${app.id}/queue/grab`, { method: "POST", json: { ids } }),
-    onSuccess: () => { toast.success("Sent to download client"); qc.invalidateQueries({ queryKey: ["app", app.id, "queue"] }); },
-    onError: (e) => toast.error("Couldn't grab", { description: appErr(e) }),
-  });
+  const grab = useQueueGrab(app);
 
   const clientLink = (i: QueueItem) => {
     const type = i.protocol === "usenet" ? "sabnzbd" : i.protocol === "torrent" ? "qbittorrent" : null;
@@ -107,11 +83,9 @@ export function ArrQueueTab({ app }: { app: Integration }) {
     const exact = match.find((x) => x.name.toLowerCase() === (i.client ?? "").toLowerCase()) ?? (match.length === 1 ? match[0] : undefined);
     return exact ? `/app/${exact.id}/queue${i.download_id ? `?id=${encodeURIComponent(i.download_id)}` : ""}` : null;
   };
-  const openRemove = (list: QueueItem[], preset: Partial<RemoveOpts> = {}) => {
-    setOpts({ remove_from_client: true, blocklist: false, skip_redownload: false, ...preset });
-    setRemoving({ items: list, preset });
-  };
+  const openRemove = (list: QueueItem[], o: { blocklist?: boolean } = {}) => setRemoving({ items: list, ...o });
   const toggleSel = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const importHere = (id: number) => { setExpanded((s) => new Set(s).add(id)); setImporting(id); };
   const allSel = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const selItems = items.filter((i) => selected.has(i.id));
 
@@ -196,7 +170,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                               <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`Actions for ${i.media_title}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
                               <DropdownMenuContent>
                                 {i.status === "delay" && <DropdownMenuItem onSelect={() => grab.mutate([i.id])}><Download /> Grab now</DropdownMenuItem>}
-                                {i.download_id && st.group !== "waiting" && <DropdownMenuItem onSelect={() => navigate(importLink(i))}><Import /> Import manually…</DropdownMenuItem>}
+                                {i.download_id && st.group !== "waiting" && <DropdownMenuItem onSelect={() => importHere(i.id)}><Import /> Import manually…</DropdownMenuItem>}
                                 <DropdownMenuItem onSelect={() => openRemove([i], { blocklist: true })}><Ban /> Blocklist & search again</DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem onSelect={() => openRemove([i])} className="text-err [&_svg]:text-err"><Trash2 /> Remove…</DropdownMenuItem>
@@ -209,7 +183,15 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                         <tr className="border-b border-border bg-bg-subtle/60">
                           <td colSpan={ro ? 8 : 9} className="px-10 py-3 text-xs">
                             {i.messages.length > 0 && <ul className="mb-2 space-y-1">{i.messages.map((m, k) => <li key={k} className={cn("flex gap-1.5", i.attention ? "text-warn" : "text-muted")}><AlertTriangle className="mt-px size-3 shrink-0" />{m}</li>)}</ul>}
-                            {i.attention && i.download_id && !ro && <Button size="sm" className="mb-3" onClick={() => navigate(importLink(i))}><Import /> Import manually</Button>}
+                            {i.download_id && !ro && (i.attention || importing === i.id) && (
+                              <Button size="sm" className="mb-3" aria-expanded={importing === i.id} onClick={() => (importing === i.id ? setImporting(null) : importHere(i.id))}>
+                                {importing === i.id ? <><ChevronUp /> Hide files</> : <><Import /> Import manually</>}
+                              </Button>
+                            )}
+                            {/* w-0 min-w-full: the results scroll by themselves instead of widening the queue */}
+                            {i.download_id && !ro && importing === i.id && (
+                              <div className="mb-3 w-0 min-w-full overflow-hidden rounded-xl border border-border bg-card"><ScanResults app={app} source={{ kind: "download", id: i.download_id }} /></div>
+                            )}
                             <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-muted sm:grid-cols-4">
                               <div><dt className="text-faint">Indexer</dt><dd>{i.indexer ?? "–"}</dd></div>
                               <div><dt className="text-faint">Protocol</dt><dd>{i.protocol ?? "–"}</dd></div>
@@ -230,31 +212,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
         </Card>
       )}
 
-      {removing && (
-        <ConfirmDialog open onOpenChange={(o) => !o && setRemoving(null)} destructive busy={remove.isPending}
-          title={removing.items.length === 1 ? `Remove "${removing.items[0].media_title}" from the queue?` : `Remove ${removing.items.length} items from the queue?`}
-          description={<ul className="mt-1 max-h-28 space-y-0.5 overflow-auto text-xs">{removing.items.slice(0, 6).map((i) => <li key={i.id} className="truncate">• {i.release}</li>)}{removing.items.length > 6 && <li>…and {removing.items.length - 6} more</li>}</ul>}
-          diff={[{ field: "In queue", from: `${removing.items.length} item${removing.items.length === 1 ? "" : "s"}`, to: "removed" },
-            ...(opts.remove_from_client ? [{ field: "Download client", from: "kept", to: "deleted (with data)" }] : []),
-            ...(opts.blocklist ? [{ field: "Release", from: "allowed", to: "blocklisted" }] : [])]}
-          confirmText={removing.items.length === 1 ? removing.items[0].media_title : `remove ${removing.items.length}`}
-          confirmLabel="Remove" onConfirm={() => remove.mutate({ items: removing.items, opts })}>
-          <div className="space-y-3 rounded-xl border border-border p-3">
-            <OptRow id="o-client" label="Remove from download client" help="Deletes the download and its files from the client." checked={opts.remove_from_client} onChange={(v) => setOpts((o) => ({ ...o, remove_from_client: v }))} />
-            <OptRow id="o-block" label="Add release to blocklist" help="Prevents this exact release from being grabbed again." checked={opts.blocklist} onChange={(v) => setOpts((o) => ({ ...o, blocklist: v, skip_redownload: v ? o.skip_redownload : false }))} />
-            {opts.blocklist && <OptRow id="o-skip" label="Don't search for a replacement" help="By default a blocklisted item triggers a new search." checked={opts.skip_redownload} onChange={(v) => setOpts((o) => ({ ...o, skip_redownload: v }))} />}
-          </div>
-        </ConfirmDialog>
-      )}
-    </div>
-  );
-}
-
-function OptRow({ id, label, help, checked, onChange }: { id: string; label: string; help: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-start justify-between gap-3">
-      <div><Label htmlFor={id}>{label}</Label><p className="text-xs text-faint">{help}</p></div>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      {removing && <QueueRemoveDialog app={app} items={removing.items} blocklist={removing.blocklist} onClose={() => setRemoving(null)} onDone={() => setSelected(new Set())} />}
     </div>
   );
 }

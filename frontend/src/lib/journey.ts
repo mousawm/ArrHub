@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { timelineHref, type AppError, type AppRef, type MediaRef, type StepState, type Timeline, type TimelineStep } from "./crossapp";
 import type { CommandState } from "./apps";
@@ -131,18 +131,13 @@ export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { l
 }
 const STATE_WORD: Record<StepState, string> = { done: "done", active: "in progress", waiting: "waiting", failed: "needs attention", pending: "not yet", unknown: "couldn't be checked" };
 
-/** Where to go to move a stage along, most direct first. One button per place: a season pack is in the queue once per episode. */
-export function stageActions(s: JourneyStage): { label: string; to: string }[] {
-  const out: { label: string; to: string }[] = [];
-  const add = (label: string, to?: string | null) => { if (to && !out.some((a) => a.to === to || a.label === label)) out.push({ label, to }); };
-  const open = s.steps.filter((x) => x.state === "failed" || x.state === "waiting");
-  for (const x of open) add("Import it by hand", x.manual_import);
-  for (const x of open) {
-    if (s.key === "requested" && x.state === "waiting") add("Review the request", x.href);
-    if (s.key === "download" || s.key === "import") add(x.href?.includes("/queue") ? `Open the ${x.app?.name ? `${x.app.name} ` : ""}queue` : `Open in ${x.app?.name ?? "the app"}`, x.href);
-    if (s.key === "translate" && x.state === "failed") add("Open the translation job", x.href);
-  }
-  return out.slice(0, 3);
+/** The queue items that are one download: a season pack is in the queue once per episode. */
+export const sameDownload = (x: TimelineStep, steps: TimelineStep[]) =>
+  (x.queue?.download_id ? steps.filter((s) => s.queue?.download_id === x.queue!.download_id && s.app?.id === x.app?.id) : [x]);
+
+/** After something was done about a title: its steps, the board and the library all show the new state. */
+export function refreshJourney(qc: QueryClient) {
+  for (const k of ["timeline", "journeys", "journey-library"]) void qc.invalidateQueries({ queryKey: [k] });
 }
 
 export interface AppNames { arr: string; seerr: string; client: string; bazarr: string; lingarr: string; media: string }
@@ -152,7 +147,7 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
   const k = `${s.key}:${s.state}`;
   if (s.implied) return "Done: later steps have happened, so this one did too (the app may not keep history this far back).";
   switch (k) {
-    case "requested:waiting": return `Waiting for approval in ${n.seerr}. Once an admin approves it (in ${n.seerr} or ArrHub → ${n.seerr} → Requests), ${n.seerr} sends it to ${n.arr}.`;
+    case "requested:waiting": return `Waiting for approval in ${n.seerr}. Once an admin approves it (below, or in ${n.seerr}), ${n.seerr} sends it to ${n.arr}.`;
     case "requested:failed": return `The request was declined or failed in ${n.seerr}. It won't go further unless someone requests it again or adds it to ${n.arr} directly.`;
     case "requested:pending": return `There's no request for it in ${n.seerr}: it was added to ${n.arr} directly, or nobody has asked for it yet.`;
     case "requested:done": return `Approved. ${n.seerr} handed it to ${n.arr}.`;
@@ -163,12 +158,12 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     case "search:pending": return `Not monitored, so ${n.arr} won't look for it. Ask for it below to start.`;
     case "search:done": return `A release was picked and sent to ${n.client}.`;
     case "download:active": return `Downloading in ${n.client}. Speed depends on seeders (torrents) or your Usenet provider.`;
-    case "download:waiting": return `Queued, paused or stalled in ${n.client}. Check the queue if it doesn't move.`;
-    case "download:failed": return `The download failed or needs attention. ${n.arr} grabs another release automatically when "Redownload failed" is on (Settings → Download clients).`;
+    case "download:waiting": return `Queued, paused or stalled in ${n.client}. If it doesn't move, resume it or pick another release below.`;
+    case "download:failed": return `The download failed or needs attention. ${n.arr} grabs another release automatically when "Redownload failed" is on (Settings → Download clients). If the download is still listed below, you can block it and search for another.`;
     case "download:done": return `${n.client} finished the download.`;
     case "download:pending": return `Nothing is downloading yet. This starts once a release is grabbed.`;
-    case "import:waiting": return `Downloaded and waiting for ${n.arr} to import it. If it stays here, something is blocking it: import it by hand.`;
-    case "import:failed": return `It's downloaded, but ${n.arr} couldn't import it on its own. Import it by hand and pick what each file is, or remove it from the queue and search again.`;
+    case "import:waiting": return `Downloaded and waiting for ${n.arr} to import it. If it stays here, something is blocking it: import it by hand below.`;
+    case "import:failed": return `It's downloaded, but ${n.arr} couldn't import it on its own. Import it by hand and pick what each file is, or block this release and search for another.`;
     case "import:active": return `${n.arr} is importing it now.`;
     case "import:done": return `Renamed and moved into your library folder.`;
     case "import:pending": return `${n.arr} imports it as soon as the download finishes.`;
@@ -178,7 +173,7 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     case "subtitles:pending": return `${n.bazarr} picks it up after its next sync with ${n.arr}, then searches for subtitles.`;
     case "translate:active": return `${n.lingarr} is translating subtitles now.`;
     case "translate:waiting": return `Translation is queued in ${n.lingarr}.`;
-    case "translate:failed": return `A translation failed in ${n.lingarr}. You can retry it from the timeline or ${n.lingarr}'s Jobs.`;
+    case "translate:failed": return `A translation failed in ${n.lingarr}. Retry it below.`;
     case "translate:done": return `Translated subtitles are ready.`;
     case "translate:pending": return `${n.lingarr} can translate existing subtitles into your missing languages. Nothing has been translated for this title yet.`;
     case "available:done": return `It's in ${n.media}, ready to play.`;

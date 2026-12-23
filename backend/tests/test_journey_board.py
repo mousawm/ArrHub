@@ -215,6 +215,7 @@ def test_the_title_page_gets_a_link_to_import_a_blocked_download(authed):
     steps = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()["steps"]
     dl = next(s for s in steps if s["key"] == "downloading")
     assert dl["state"] == "failed" and dl["manual_import"].endswith("/manual-import?downloadId=AB%2FC")
+    assert dl["queue"]["download_id"] == "AB/C" and dl["queue"]["media_title"] and dl["queue"]["delayed"] is False
 
 
 @respx.mock

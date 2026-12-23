@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { ArrowLeft, ChevronDown, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
 import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef } from "@/lib/crossapp";
 import {
-  STAGES, currentStage, journeyHref, journeyStages, journeySummary, stageActions, stageHint, useJourneyLibrary, useJourneys, whereLabel,
+  STAGES, currentStage, journeyHref, journeyStages, journeySummary, stageHint, useJourneyLibrary, useJourneys, whereLabel,
   type AppNames, type JourneyGroup, type JourneyItem,
 } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
@@ -22,6 +22,7 @@ import { cn, timeAgo } from "@/lib/utils";
 import { LibraryView } from "./journey/Library";
 import { LibraryContents } from "./journey/Contents";
 import { SearchMissing } from "./journey/SearchMissing";
+import { StepActions } from "./journey/StepActions";
 import { STAGE_ICON, STATE, TABS, tabOf, type JourneyTab } from "./journey/shared";
 
 /** Home → Media journey: every movie and show, what each has and misses, and where titles are on their way. */
@@ -306,7 +307,6 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const accent = (id: number) => integrations.find((i) => i.id === id)?.accent ?? "";
   const summary = stages.length ? journeySummary(stages, r.type === "series" ? t.meta.arr_items?.[0]?.missing ?? 0 : 0) : null;
   const hint = s ? stageHint(s, names) : "";
-  const actions = s ? stageActions(s) : [];
   return (
     <div className="space-y-5">
       <Link to={back != null ? `/journey${back}` : from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
@@ -374,11 +374,6 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                 {hint && (
                   <div className="mt-3 rounded-xl border border-border bg-bg-subtle/50 p-3 text-sm">
                     <p><span className="font-medium">{s.state === "done" ? "What happened: " : s.state === "failed" ? "What to do: " : "What's next: "}</span>{hint}</p>
-                    {actions.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {actions.map((a, k) => <Button key={a.to} size="sm" variant={k === 0 && s.state === "failed" ? "primary" : "secondary"} asChild><Link to={a.to}>{a.label}</Link></Button>)}
-                      </div>
-                    )}
                   </div>
                 )}
                 {s.steps.length > 0 && (
@@ -392,13 +387,14 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                         </div>
                         {x.detail && <p className="mt-0.5 break-words text-muted">{x.detail}</p>}
                         {x.progress != null && x.state === "active" && <Bar value={x.progress} accent="#0ea5e9" label={`${x.title} progress`} className="mt-2 max-w-sm" />}
-                        {(x.app || x.href || x.external) && (
+                        {(x.app || (x.external && x.key === "available")) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
                             {x.app && <span className="inline-flex items-center gap-1.5 text-faint"><AppIcon icon={meta[x.app.type]?.icon ?? ""} accent={accent(x.app.id)} size="xs" />{x.app.name}</span>}
-                            {x.href && <Link to={x.href} className="text-muted underline-offset-2 hover:text-fg hover:underline">View in ArrHub</Link>}
-                            {x.external && <a href={x.external} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted hover:text-fg"><ExternalLink className="size-3" />Open app</a>}
+                            {/* the one thing that can't be done here is watching it */}
+                            {x.external && x.key === "available" && <a href={x.external} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted hover:text-fg"><ExternalLink className="size-3" />Watch in {x.app?.name ?? "the app"}</a>}
                           </div>
                         )}
+                        <StepActions step={x} steps={s.steps} app={integrations.find((i) => i.id === x.app?.id)} title={title} year={t.meta.year} />
                       </li>
                     ))}
                   </ul>

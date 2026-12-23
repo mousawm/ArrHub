@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
 import { AlertOctagon, Check, ChevronLeft, ChevronRight, ExternalLink, GitCommitHorizontal, ImageOff, Inbox, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
@@ -10,11 +9,11 @@ import { seasonsLabel, type SeerrRequest } from "@/lib/media";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
 import { cn, timeAgo } from "@/lib/utils";
+import { RequestDecision, type Decision } from "./RequestDecision";
 
 const FILTERS = [["all", "All"], ["pending", "Pending"], ["approved", "Approved"], ["processing", "Processing"], ["available", "Available"], ["failed", "Failed"]] as const;
 const REQ_TONE: Record<string, "ok" | "warn" | "err" | "info" | "muted"> = { pending: "warn", approved: "info", declined: "err", failed: "err", completed: "ok" };
@@ -26,23 +25,10 @@ export function RequestsTab({ app }: { app: Integration }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("pending");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [pending, setPending] = useState<{ action: "approve" | "decline"; items: SeerrRequest[] } | null>(null);
-  const qc = useQueryClient();
+  const [pending, setPending] = useState<{ action: Decision; items: SeerrRequest[] } | null>(null);
   const ro = isReadOnly(app);
   const q = useQuery({ queryKey: ["app", app.id, "requests", filter, page], refetchInterval: 30_000,
     queryFn: () => api<Page>(`/api/apps/${app.id}/requests?filter=${filter}&page=${page}`) });
-  const act = useMutation({
-    mutationFn: (v: { action: "approve" | "decline"; items: SeerrRequest[] }) =>
-      api(`/api/apps/${app.id}/requests/action`, { method: "POST", json: { action: v.action, ids: v.items.map((i) => i.id), labels: v.items.map((i) => i.title ?? `#${i.id}`) } }),
-    onSuccess: (_d, v) => {
-      const what = v.items.length === 1 ? `"${v.items[0].title ?? `Request #${v.items[0].id}`}"` : `${v.items.length} requests`;
-      toast.success(`${v.action === "approve" ? "Approved" : "Declined"} ${what}`, { description: v.action === "approve" ? "Seerr sends it to Sonarr/Radarr to search." : undefined });
-      setPending(null); setSelected(new Set());
-      qc.invalidateQueries({ queryKey: ["app", app.id, "requests"] });
-    },
-    onError: (e) => toast.error("Couldn't update the request", { description: appErr(e) }),
-  });
-
   const data = q.data;
   const items = data?.items ?? [];
   const pendingItems = items.filter((i) => i.status === "pending");
@@ -99,15 +85,7 @@ export function RequestsTab({ app }: { app: Integration }) {
         </div>
       )}
 
-      {pending && (
-        <ConfirmDialog open onOpenChange={(o) => !o && setPending(null)} destructive={pending.action === "decline"} busy={act.isPending}
-          title={`${pending.action === "approve" ? "Approve" : "Decline"} ${pending.items.length === 1 ? `"${pending.items[0].title ?? `request #${pending.items[0].id}`}"` : `${pending.items.length} requests`}?`}
-          description={pending.action === "approve" ? "Seerr sends approved requests to Sonarr/Radarr, which start searching right away." : "The requester is notified. They can request it again later."}
-          diff={pending.items.slice(0, 6).map((i) => ({ field: `${i.title ?? `#${i.id}`}${i.year ? ` (${i.year})` : ""}`, from: "Pending", to: pending.action === "approve" ? "Approved" : "Declined" }))}
-          confirmLabel={pending.action === "approve" ? "Approve" : "Decline"} onConfirm={() => act.mutate(pending)}>
-          {pending.items.length > 6 && <p className="text-xs text-muted">…and {pending.items.length - 6} more.</p>}
-        </ConfirmDialog>
-      )}
+      {pending && <RequestDecision app={app} {...pending} onClose={() => setPending(null)} onDone={() => setSelected(new Set())} />}
     </div>
   );
 }

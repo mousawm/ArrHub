@@ -159,7 +159,7 @@ function Header({ app, icon, typeName, all, webUi }: { app: Integration; icon: s
           {isReadOnly(app) && <span className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-0.5 text-xs text-muted"><Lock className="size-3" /> Read-only</span>}
         </div>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="ghost" size="sm" onClick={() => recheck.mutate(app.id)} disabled={recheck.isPending} aria-label="Re-check now">
           <RefreshCw className={cn(recheck.isPending && "animate-spin")} /> Re-check
         </Button>
