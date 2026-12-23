@@ -139,7 +139,7 @@ function Header({ app, icon, typeName, all, webUi }: { app: Integration; icon: s
   return (
     <div className="flex flex-wrap items-center gap-4">
       <AppIcon icon={icon} accent={app.accent} size="lg" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 sm:min-w-72">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="truncate text-2xl font-semibold tracking-tight">{app.name}</h1>
           <StatusPill status={app.status} />

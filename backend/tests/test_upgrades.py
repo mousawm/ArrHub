@@ -111,14 +111,19 @@ def test_a_season_pack_with_some_episodes_on_disk(authed):
     ep = lambda n: {"id": 500 + n, "seasonNumber": 2, "episodeNumber": n, "hasFile": n == 1, "episodeFileId": 31 if n == 1 else 0}  # noqa: E731
     get(f"{S}/episode", [ep(1), ep(2)])
     get(f"{S}/episodefile", [{"id": 31, "size": GB, "quality": Q("HDTV-720p"), "relativePath": "Season 02/Severance.S02E01.mkv"}])
-    get(f"{S}/queue", {"records": [{"id": 90 + n, "seriesId": 7, "episodeId": 500 + n, "series": SHOW, "episode": ep(n), "title": "Severance.S02", "size": 100, "sizeleft": 50,
-                                    "status": "downloading", "downloadId": "P", "quality": Q("WEBDL-1080p"), "added": ago(1)} for n in (1, 2)]})
+    pack = {"records": [{"id": 90 + n, "seriesId": 7, "episodeId": 500 + n, "series": SHOW, "episode": ep(n), "title": "Severance.S02", "size": 100, "sizeleft": 50,
+                                    "status": "downloading", "downloadId": "P", "quality": Q("WEBDL-1080p"), "added": ago(1)} for n in (1, 2)]}
+    get(f"{S}/queue", pack)
     got = [s["upgrade"] for s in steps(authed, type="series", tvdb=371980) if s["key"] == "downloading"]
     assert got == [{"have": "HDTV-720p", "size": GB, "file": "Season 02/Severance.S02E01.mkv", "new": "WEBDL-1080p", "new_size": None}, None]
     item = authed.get("/api/journeys").json()["items"][0]
     assert item["upgrade"] is False and "1 of them is an upgrade" in item["detail"]
     rows = authed.get(f"/api/apps/{iid}/queue").json()["items"]
     assert [(r["has_file"], r.get("have")) for r in rows] == [(True, {"quality": "HDTV-720p", "size": GB, "file": "Season 02/Severance.S02E01.mkv"}), (False, None)]
+    get(f"{S}/queue", {"records": [{"id": 91, "seriesId": 7, "episodeId": 501, "series": SHOW, "episode": ep(1), "title": "Severance.S02E01", "size": 100, "sizeleft": 50,
+                                    "status": "downloading", "downloadId": "ONE", "quality": Q("WEBDL-1080p"), "added": ago(1)}]})
+    assert [s["upgrade"]["new_size"] for s in steps(authed, type="series", tvdb=371980) if s["key"] == "downloading"] == [100]  # on its own, so the size is its own
+    get(f"{S}/queue", pack)
     eps = authed.get(f"/api/apps/{iid}/library/7/episodes").json()
     assert [(e["quality"], e["download"]["quality"]) for e in eps] == [("HDTV-720p", "WEBDL-1080p"), (None, "WEBDL-1080p")]
 

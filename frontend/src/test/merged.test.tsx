@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineStep } from "@/lib/crossapp";
-import { journeyStages, shownSteps } from "@/lib/journey";
+import { journeyStages, shownSteps, stageHint } from "@/lib/journey";
 import { StepActions } from "@/pages/journey/StepActions";
 import { QueueRemoveDialog } from "@/pages/apps/arr/QueueRemove";
 import { groupLogs } from "@/pages/apps/arr/StatusTab";
@@ -39,6 +39,20 @@ describe("one download, one step", () => {
   it("puts the whole step at the client's state", () => {
     const at = (c: TimelineStep) => journeyStages({ apps_considered: ["radarr", "qbittorrent"], steps: [arr(), c] }, "movie").find((s) => s.key === "download")!.state;
     expect([at(client()), at(client({ state: "waiting", title: "Stalled in qBittorrent" }))]).toEqual(["active", "waiting"]);
+  });
+  it.each([true, false])("keeps them together while it waits to be imported (upgrade: %s)", (up) => {
+    const mine = arr({ state: "waiting", title: "Downloaded · waiting to import", importing: true, manual_import: "/x", upgrade: up ? { have: "HDTV-720p", size: 1, new: "WEBDL-1080p", new_size: 2 } : null });
+    const s = journeyStages({ apps_considered: ["radarr", "qbittorrent"], steps: [mine, client({ state: "waiting", title: "Queued (seed) in qBittorrent" })] }, "movie");
+    const at = Object.fromEntries(s.map((x) => [x.key, x]));
+    expect([at.download.state, at.download.steps.length, at.import.state]).toEqual(["done", 0, "waiting"]);
+    expect(shownSteps(at.import.steps).map((x) => [x.title, x.via?.app?.name])).toEqual([["Downloaded · waiting to import", "qBittorrent"]]);
+    if (up) expect(at.have.steps).toEqual([]);
+  });
+  it("doesn't promise the old file is still there while the new one is copied over it", () => {
+    const names = { arr: "Radarr", seerr: "", client: "qBittorrent", bazarr: "", lingarr: "", media: "" }, upgrade = { have: "HDTV-720p", size: 1, new: "WEBDL-1080p", new_size: 2 };
+    const says = (over: Partial<TimelineStep>) => stageHint(journeyStages({ apps_considered: ["radarr"], steps: [arr({ upgrade, ...over })] }, "movie").find((s) => s.key === "download")!, names);
+    expect(says({})).toMatch(/^The file you have stays/);
+    expect(says({ importing: true, title: "Importing" })).toMatch(/may not play until this is done/);
   });
   it("leaves other downloads, and a client that isn't connected, alone", () => {
     expect(shownSteps([arr(), client({ download_id: "OTHER" })])).toHaveLength(2);
