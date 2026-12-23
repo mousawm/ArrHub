@@ -1,6 +1,6 @@
 import type { Catalog, Integration, SectionId } from "./types";
 
-export interface NavApp { id: number; name: string; type: string; icon: string; accent: string; href: string; state: Integration["status"]["state"] }
+export interface NavApp { id: number; name: string; type: string; icon: string; accent: string; href: string; state: Integration["status"]["state"]; /** Problems it has while it's online. */ warnings: number }
 export interface NavSection { id: SectionId | "tools"; label: string; items: NavApp[]; tools?: { id: string; label: string; href: string }[] }
 
 /**
@@ -8,7 +8,7 @@ export interface NavSection { id: SectionId | "tools"; label: string; items: Nav
  * Disabled integrations and empty sections are omitted. TRaSH appears when Recyclarr (and then
  * links to it) or a Sonarr/Radarr instance is configured and enabled (then it explains the setup).
  */
-export function buildNav(catalog: Catalog | undefined, integrations: Integration[] | undefined, order: string[] = []): NavSection[] {
+export function buildNav(catalog: Catalog | undefined, integrations: Integration[] | undefined, order: string[] = [], problems: Record<string, number> = {}): NavSection[] {
   if (!catalog) return [];
   const meta = Object.fromEntries(catalog.connectors.map((c) => [c.type, c]));
   const enabled = (integrations ?? []).filter((i) => i.enabled && meta[i.type]).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
@@ -18,7 +18,7 @@ export function buildNav(catalog: Catalog | undefined, integrations: Integration
       label: s.label,
       items: enabled
         .filter((i) => meta[i.type].section === s.id && meta[i.type].nav !== "tools")
-        .map((i) => ({ id: i.id, name: i.name, type: i.type, icon: meta[i.type].icon, accent: i.accent, href: `/app/${i.id}`, state: i.status.state })),
+        .map((i) => ({ id: i.id, name: i.name, type: i.type, icon: meta[i.type].icon, accent: i.accent, href: `/app/${i.id}`, state: i.status.state, warnings: i.status.state === "online" ? problems[i.id] ?? 0 : 0 })),
     }))
     .filter((s) => s.items.length > 0);
 

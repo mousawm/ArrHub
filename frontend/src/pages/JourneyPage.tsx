@@ -69,7 +69,7 @@ function JourneyTabs({ tab, onChange }: { tab: JourneyTab; onChange: (t: Journey
     requestAnimationFrame(() => document.getElementById(`journey-tab-${next}`)?.focus());
   };
   return (
-    <div role="tablist" aria-label="Media journey" className="flex gap-1 overflow-x-auto border-b border-border scrollbar-thin">
+    <div role="tablist" aria-label="Media journey" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border scrollbar-thin">
       {TABS.map((t, i) => {
         const Icon = t.key === "movies" ? Clapperboard : t.key === "shows" ? Tv : Route;
         const on = t.key === tab;
@@ -78,7 +78,7 @@ function JourneyTabs({ tab, onChange }: { tab: JourneyTab; onChange: (t: Journey
             onClick={() => onChange(t.key)} onKeyDown={(e) => move(e, i)}
             className={cn("relative flex items-center gap-1.5 whitespace-nowrap px-3 pb-2.5 pt-1 text-sm transition-colors", on ? "text-fg" : "text-muted hover:text-fg")}>
             <Icon className="size-4" />{t.label}{count[t.key] != null && <span className="tabular text-xs text-faint">{count[t.key]}</span>}
-            {on && <motion.span layoutId="journey-tab" className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-fg" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
+            {on && <motion.span layoutId="journey-tab" className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-fg" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
           </button>
         );
       })}
@@ -257,7 +257,7 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
           <span className="min-w-0 truncate">{whereLabel(i)}</span>
         </p>
         {i.detail && <p className={cn("mt-1 break-words text-xs text-muted", i.group !== "attention" && i.state !== "failed" && "line-clamp-2")}>{i.detail}</p>}
-        {i.progress != null && i.state === "active" && <Bar value={i.progress} accent={accent || "#0ea5e9"} label={`${i.title} progress`} className="mt-2" />}
+        {i.progress != null && i.state === "active" && !i.importing && <Bar value={i.progress} accent={accent || "#0ea5e9"} label={`${i.title} progress`} className="mt-2" />}
         <div className="mt-2 flex items-center gap-2">
           <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${steps.filter((s) => s.at !== "todo").length} of ${steps.length} ${i.upgrade ? "upgrade steps" : "steps"}`}>
             {steps.map((s) => (

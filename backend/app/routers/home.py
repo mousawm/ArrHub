@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from ..connectors import get_connector_class
 from ..connectors.base import ConnectorError
-from ..db import Alert, Integration, get_db
+from ..db import Alert, Integration, User, get_db
 from ..security import get_current_user
+from ..services.attention import attention
 from ..services.integrations import connection_config
 from ..services.poller import poller
 
@@ -51,10 +52,11 @@ def lxc_for(vmid: str | None) -> dict | None:
     return None
 
 
-def build_strip(rows: list[Integration], warnings: int) -> dict:
+def build_strip(rows: list[Integration], warnings: int, rules_off: int = 0) -> dict:
     snaps = {r.id: poller.snapshot(r) for r in rows}
     online = [r for r in rows if snaps[r.id].state == "online"]
-    strip: dict = {"health": {"online": len(online), "total": len(rows), "warnings": warnings}}
+    strip: dict = {"health": {"online": len(online), "total": len(rows), "warnings": warnings, "rules_off": rules_off,
+                               "checking": sum(1 for s in snaps.values() if s.state == "pending")}}
     sums = {r.id: poller.summaries.get(r.id) or {} for r in online}
 
     dl = [r for r in rows if r.type in DOWNLOADERS]
@@ -63,6 +65,7 @@ def build_strip(rows: list[Integration], warnings: int) -> dict:
         strip["downloads"] = {
             "dl_speed": sum(s.get("dl_speed") or 0 for s in live) if live else None,
             "active": sum(s.get("downloading") or 0 for s in live) if live else None,
+            "waiting": sum(s.get("waiting") or 0 for s in live) if live else None,
             "clients_online": len(live), "clients": len(dl),
         }
     pl = [r for r in rows if r.type in PLAYERS]
@@ -92,7 +95,7 @@ def build_strip(rows: list[Integration], warnings: int) -> dict:
 
 
 @router.get("/home")
-def home(db: Session = Depends(get_db)):
+def home(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = db.query(Integration).filter(Integration.enabled.is_(True)).order_by(Integration.sort_order, Integration.id).all()
     widgets = {}
     for r in rows:
@@ -102,7 +105,8 @@ def home(db: Session = Depends(get_db)):
             "history": list(poller.history.get(r.id, [])),
             "lxc": lxc_for(r.proxmox_vmid),
         }
-    return {"strip": build_strip(rows, bell_count(db)), "widgets": widgets,
+    now = attention(db, rows, user.id)
+    return {"strip": build_strip(rows, len(now["items"]), now["rules_off"]), "attention": now["items"], "widgets": widgets,
             "generated_at": datetime.now(timezone.utc)}
 
 

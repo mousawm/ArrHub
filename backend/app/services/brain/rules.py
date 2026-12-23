@@ -62,8 +62,9 @@ class Context:
         self._cache: dict[str, asyncio.Task] = {}
         self._errors: set[int] = set()
 
-    def note(self, rule: str, text: str, row: Integration | None = None) -> None:
-        n = {"rule": rule, "text": text, "app_id": row.id if row else None}
+    def note(self, rule: str, text: str, row: Integration | None = None, queue: int | None = None) -> None:
+        """Something worth knowing about a run. `queue`: the rule only waits for that many downloads, so nothing is wrong."""
+        n = {"rule": rule, "text": text, "app_id": row.id if row else None, **({"queue": queue, "app": row.name} if queue is not None and row else {})}
         if n not in self.notes:
             self.notes.append(n)
 
@@ -452,7 +453,7 @@ class Search(Rule):
             if queue is None or read_only(a):
                 continue
             if len(queue) > int(cfg["max_queue"]):
-                ctx.note(self.id, f"{a.name} already has {len(queue)} downloads, so nothing new is searched for", a)
+                ctx.note(self.id, f"{a.name} already has {len(queue)} downloads, so nothing new is searched for", a, queue=len(queue))
                 continue
             run_key = f"search-run:{a.id}"
             last, sweep = Memory.get(run_key), Memory.get(f"search-all:{a.id}")
@@ -523,7 +524,7 @@ class SearchAll(Rule):
             if last and (hours_since(last.last, ctx.now) or 0) < every:
                 continue
             if len(queue) > int(cfg["max_queue"]):
-                ctx.note(self.id, f"{a.name} already has {len(queue)} downloads, so it isn't asked to search for everything", a)
+                ctx.note(self.id, f"{a.name} already has {len(queue)} downloads, so it isn't asked to search for everything", a, queue=len(queue))
                 continue
             out.append(self._proposal(ctx, a, key, missing, last))
         return out

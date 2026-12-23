@@ -13,8 +13,9 @@ export const STRIP_ITEMS: { id: StripItem; label: string }[] = [
 ];
 
 export interface HomeStrip {
-  health: { online: number; total: number; warnings: number };
-  downloads?: { dl_speed: number | null; active: number | null; clients_online: number; clients: number };
+  /** `warnings`: how many problems the attention list has. `rules_off`: alert rules that are off. `checking`: apps without a first answer yet. */
+  health: { online: number; total: number; warnings: number; rules_off?: number; checking?: number };
+  downloads?: { dl_speed: number | null; active: number | null; waiting?: number | null; clients_online: number; clients: number };
   playing?: { streams: number | null; transcode: number | null };
   requests?: { pending: number | null };
   storage?: { label: string; app: string; integration_id: number; free: number; total: number; pct_free: number; low: boolean; pools: number };
@@ -27,10 +28,17 @@ export interface LxcInfo { vmid: number; name: string; type: string; status: str
 export type Summary = Record<string, any> & { _partial?: string[] };
 
 export interface WidgetData { summary: Summary | null; summary_error: string | null; history: { t: number; dl: number; ul: number }[]; lxc: LxcInfo | null }
-export interface HomeData { strip: HomeStrip; widgets: Record<string, WidgetData>; generated_at: string }
+/** One thing that's wrong now, however many apps report it. */
+export interface AttentionItem {
+  key: string; severity: "warning" | "error"; title: string; detail: string; apps: { id: number; name: string; type: string }[];
+  action: { label: string; href: string }; since: string | null;
+  /** Its alert rule is off, so it's shown here but doesn't raise an alert. */
+  unalerted: boolean;
+}
+export interface HomeData { strip: HomeStrip; attention?: AttentionItem[]; widgets: Record<string, WidgetData>; generated_at: string }
 
-export interface HomeSettings { refresh_seconds: number; default_size: WidgetSize; strip_hidden: StripItem[] }
-export const DEFAULT_HOME_SETTINGS: HomeSettings = { refresh_seconds: 30, default_size: "s", strip_hidden: [] };
+export interface HomeSettings { refresh_seconds: number; default_size: WidgetSize; strip_hidden: StripItem[]; show_unalerted: boolean }
+export const DEFAULT_HOME_SETTINGS: HomeSettings = { refresh_seconds: 30, default_size: "s", strip_hidden: [], show_unalerted: true };
 
 export interface HomeLayout { order: number[]; sizes: Record<string, WidgetSize>; hidden: number[] }
 export const EMPTY_LAYOUT: HomeLayout = { order: [], sizes: {}, hidden: [] };
@@ -90,8 +98,9 @@ export function useAlerts(state: "open" | "resolved" | "all" = "open") {
   return useQuery({ queryKey: ["alerts", state], queryFn: () => api<AlertRow[]>(`/api/alerts?state=${state}`), refetchInterval: 20_000 });
 }
 
+/** The bell's count, and per app how many problems it has now. */
 export function useAlertCount() {
-  return useQuery({ queryKey: ["alerts", "count"], queryFn: () => api<{ count: number }>("/api/alerts/count"), refetchInterval: 15_000 });
+  return useQuery({ queryKey: ["alerts", "count"], queryFn: () => api<{ count: number; apps?: Record<string, number> }>("/api/alerts/count"), refetchInterval: 15_000 });
 }
 
 /** Server timestamps are UTC; SQLite may drop the offset. */

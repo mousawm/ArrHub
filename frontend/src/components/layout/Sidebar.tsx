@@ -4,7 +4,7 @@ import { useBrainBrief } from "@/lib/brain";
 import { useUpdateStatus } from "@/lib/updates";
 import type { NavSection } from "@/lib/nav";
 import { AppIcon } from "../AppIcon";
-import { StatusDot } from "../Status";
+import { StatusDot, needAttention } from "../Status";
 import { Tooltip } from "../ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -56,15 +56,16 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
               <div className="mx-auto mb-1 h-px w-6 bg-border" />
             )}
             {s.items.map((a) => (
-              <Item key={a.id} to={a.href} label={`${a.name} (${a.state})`} collapsed={collapsed} onNavigate={onNavigate}>
+              <Item key={a.id} to={a.href} label={`${a.name} (${a.state}${a.warnings ? `, ${needAttention(a.warnings)}` : ""})`} collapsed={collapsed} onNavigate={onNavigate}>
                 <span className="relative">
                   <AppIcon icon={a.icon} accent={a.accent} size="sm" />
-                  {collapsed && <StatusDot state={a.state} className="absolute -end-0.5 -top-0.5 ring-2 ring-bg rounded-full" />}
+                  {collapsed && <StatusDot state={a.state} warnings={a.warnings} className="absolute -end-0.5 -top-0.5 ring-2 ring-bg rounded-full" />}
                 </span>
                 {!collapsed && (
                   <>
                     <span className="min-w-0 flex-1 truncate">{a.name}</span>
-                    <StatusDot state={a.state} />
+                    {a.warnings > 0 && <span aria-hidden className="text-[11px] font-medium text-muted tabular">{a.warnings}</span>}
+                    <StatusDot state={a.state} warnings={a.warnings} />
                   </>
                 )}
               </Item>

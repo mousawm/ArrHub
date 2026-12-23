@@ -114,6 +114,8 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         return {
             "dl_speed": t.get("dl_info_speed"), "ul_speed": t.get("up_info_speed"),
             "downloading": groups.count("downloading"), "stalled": groups.count("stalled"),
+            # not finished, and it goes on by itself: in line for a slot, or nobody to download from right now
+            "waiting": groups.count("stalled") + sum(x.get("state") == "queuedDL" for x in torrents),
             "paused": groups.count("paused") + groups.count("completed"), "seeding": groups.count("seeding"),
             "errored": groups.count("error"), "total": len(torrents) if r["torrents"] is not None else None,
             "problems": [{"name": x.get("name"), "reasons": why.get((x.get("hash") or "").lower(), [])} for x in failed],

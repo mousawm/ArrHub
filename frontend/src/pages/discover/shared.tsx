@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CheckCircle2, CircleDashed, Clapperboard, Clock, Download, EyeOff, Loader2, PieChart, Plus, Star, Tv, type LucideIcon } from "lucide-react";
 import { titleKey, useRequested, useRequestTitle, type Have, type HaveState, type Title } from "@/lib/discover";
+import { downloadLabel } from "@/lib/journey";
 import { Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,7 @@ export const HAVE: Record<HaveState, { label: string; tone: "ok" | "warn" | "mut
 
 export function HavePill({ s }: { s: Have }) {
   const h = HAVE[s.state];
-  return <Pill tone={h.tone}><h.icon className="size-3" />{h.label}{s.state === "downloading" && s.progress != null ? ` ${s.progress}%` : s.state === "partial" && s.want ? ` ${s.have ?? 0}/${s.want}` : ""}</Pill>;
+  return <Pill tone={h.tone}><h.icon className="size-3" />{s.state === "downloading" ? downloadLabel(s) : h.label}{s.state === "partial" && s.want ? ` ${s.have ?? 0}/${s.want}` : ""}</Pill>;
 }
 
 /** A title's status, including a request made a moment ago. */

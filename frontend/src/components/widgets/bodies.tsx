@@ -276,7 +276,7 @@ export function DownloadBody({ app, data, size }: BodyProps) {
       <div className="mt-2"><SpeedChart history={data.history} accent={app.accent} /></div>
       <StatGrid>
         <Stat label="Downloading" value={s.downloading ?? "–"} />
-        {isQb ? <Stat label="Stalled" value={s.stalled ?? "–"} tone={s.stalled ? "warn" : undefined} /> : <Stat label="Queued" value={s.queued ?? "–"} />}
+        <Stat label="Waiting" value={formatNumber(s.waiting)} hint={s.stalled ? `${s.stalled} of them stalled: nobody to download from right now` : undefined} tone={s.stalled ? "warn" : undefined} />
         {isQb ? <Stat label="Paused" value={s.paused ?? "–"} /> : <Stat label="Time left" value={s.time_left ?? "–"} />}
         {isQb ? <Stat label="Errored" value={s.errored ?? "–"} tone={s.errored ? "err" : undefined} /> : <Stat label="Left" value={s.size_left ?? "–"} />}
       </StatGrid>

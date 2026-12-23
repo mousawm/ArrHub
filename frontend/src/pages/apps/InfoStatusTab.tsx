@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/States";
-import { cn } from "@/lib/utils";
+import { cn, timeAgo } from "@/lib/utils";
+
+/** Past moments (when an app started) come as ISO dates. */
+const DATE = /^\d{4}-\d\d-\d\dT\d\d:/;
 
 /** Generic server status: the connector returns titled sections of label/value rows plus notices. */
 export function InfoStatusTab({ app }: { app: Integration }) {
@@ -31,7 +34,7 @@ export function InfoStatusTab({ app }: { app: Integration }) {
                 <div key={r.label} className="flex justify-between gap-3">
                   <dt className="shrink-0 text-faint">{r.label}</dt>
                   <dd className={cn("truncate text-end font-medium", r.tone === "warn" && "text-warn", r.tone === "ok" && "text-ok", r.tone === "err" && "text-err",
-                    r.value.startsWith("/") && "font-mono text-xs")} title={r.value}>{r.value}</dd>
+                    r.value.startsWith("/") && "font-mono text-xs")} title={DATE.test(r.value) ? new Date(r.value).toLocaleString() : r.value}>{DATE.test(r.value) ? timeAgo(r.value) : r.value}</dd>
                 </div>
               ))}
             </dl>

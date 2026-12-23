@@ -9,7 +9,7 @@ import { Dialog, DialogContent } from "../ui/dialog";
 import { buildNav } from "@/lib/nav";
 import { useCatalog, useLiveIntegrations } from "@/lib/queries";
 import { api } from "@/lib/api";
-import { useAlertCount, usePref } from "@/lib/home";
+import { useAlertCount, usePref, useRefreshAll } from "@/lib/home";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ username }: { username: string }) {
@@ -23,8 +23,9 @@ export function AppShell({ username }: { username: string }) {
   const location = useLocation();
   const sidebar = usePref<{ order: string[] }>("sidebar", { order: [] });
   const orderKey = (sidebar.value.order ?? []).join(",");
-  const sections = useMemo(() => buildNav(catalog.data, integrations.data, orderKey ? orderKey.split(",") : []), [catalog.data, integrations.data, orderKey]);
-  const alertCount = useAlertCount().data?.count ?? 0;
+  const alerts = useAlertCount().data;
+  const alertCount = alerts?.count ?? 0;
+  const sections = useMemo(() => buildNav(catalog.data, integrations.data, orderKey ? orderKey.split(",") : [], alerts?.apps), [catalog.data, integrations.data, orderKey, alerts?.apps]);
 
   useEffect(() => localStorage.setItem("arrhub-sidebar", collapsed ? "collapsed" : "expanded"), [collapsed]);
   useEffect(() => {
@@ -38,7 +39,9 @@ export function AppShell({ username }: { username: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const refresh = () => qc.invalidateQueries();
+  // Ask the apps again too: the pages mostly show what ArrHub last heard from them
+  const refreshAll = useRefreshAll();
+  const refresh = () => { void qc.invalidateQueries(); if (!refreshAll.isPending) refreshAll.mutate(); };
   const logout = async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     qc.clear();
@@ -59,7 +62,7 @@ export function AppShell({ username }: { username: string }) {
         </DialogContent>
       </Dialog>
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar username={username} onOpenPalette={() => setPaletteOpen(true)} onRefresh={refresh} onLogout={logout} onOpenMenu={() => setMobileOpen(true)} alertCount={alertCount} />
+        <Topbar username={username} onOpenPalette={() => setPaletteOpen(true)} onRefresh={refresh} onLogout={logout} onOpenMenu={() => setMobileOpen(true)} alertCount={alertCount} refreshing={refreshAll.isPending} />
         <main id="main" className="flex-1 px-4 py-6 md:px-8 md:py-8">
             {/* Keyed per page so a new page fades in. No AnimatePresence: its "wait" mode remounted the
                 current page when unrelated data (app statuses) refreshed, wiping in-progress state. */}

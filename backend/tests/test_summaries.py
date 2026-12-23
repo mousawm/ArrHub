@@ -152,18 +152,20 @@ async def test_qbittorrent_summary():
         {"name": "a", "state": "downloading", "progress": 0.5, "dlspeed": 4_000_000, "category": "radarr"},
         {"name": "b", "state": "stalledDL", "progress": 0.1, "dlspeed": 0},
         {"name": "c", "state": "stoppedDL", "progress": 0.2},
+        {"name": "e", "state": "queuedDL", "progress": 0}, {"name": "f", "state": "queuedUP", "progress": 1},
         {"name": "d", "state": "uploading", "progress": 1}]))
     s = await QBittorrentConnector(cfg(8080, {"username": ""})).fetch_summary()
-    assert (s["downloading"], s["stalled"], s["paused"], s["seeding"], s["total"]) == (1, 1, 1, 1, 4)
+    assert (s["downloading"], s["stalled"], s["paused"], s["seeding"], s["total"]) == (1, 1, 1, 1, 6)
+    assert s["waiting"] == 2  # the stalled one and the queued one; paused and finished ones aren't waiting
     assert s["alt_speed"] is True and s["top"][0]["name"] == "a" and s["top"][0]["progress"] == 50.0
 
 
 @respx.mock
 async def test_sabnzbd_summary():
     respx.get(f"{H}:8080/api").mock(return_value=httpx.Response(200, json={"queue": {"kbpersec": "1024", "status": "Downloading", "paused": False,
-        "noofslots": 2, "slots": [{"filename": "x", "percentage": "40", "status": "Downloading", "cat": "tv"}, {"filename": "y", "percentage": "0", "status": "Queued"}]}}))
+        "noofslots": 70, "slots": [{"filename": "x", "percentage": "40", "status": "Downloading", "cat": "tv"}, {"filename": "y", "percentage": "0", "status": "Queued"}]}}))
     s = await SABnzbdConnector(cfg(8080)).fetch_summary()
-    assert s["dl_speed"] == 1024 * 1024 and s["downloading"] == 1 and s["queued"] == 1 and s["top"][0]["progress"] == 40.0
+    assert s["dl_speed"] == 1024 * 1024 and s["downloading"] == 1 and s["queued"] == 1 and s["waiting"] == 69 and s["top"][0]["progress"] == 40.0
 
 
 @respx.mock

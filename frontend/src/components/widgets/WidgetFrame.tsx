@@ -15,8 +15,8 @@ import { BODIES } from "./bodies";
 
 export interface DragHandle { attributes: DraggableAttributes; listeners: DraggableSyntheticListeners }
 
-export function WidgetFrame({ app, meta, data, item, editing, onSize, onToggleHidden, drag }: {
-  app: Integration; meta?: ConnectorMeta; data?: WidgetData; item: LayoutItem; editing?: boolean;
+export function WidgetFrame({ app, meta, data, item, warnings, editing, onSize, onToggleHidden, drag }: {
+  app: Integration; meta?: ConnectorMeta; data?: WidgetData; item: LayoutItem; warnings?: number; editing?: boolean;
   onSize?: (s: WidgetSize) => void; onToggleHidden?: () => void; drag?: DragHandle;
 }) {
   const navigate = useNavigate();
@@ -52,7 +52,7 @@ export function WidgetFrame({ app, meta, data, item, editing, onSize, onToggleHi
         )}
         <AppIcon icon={meta?.icon ?? ""} accent={app.accent} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><h2 className="truncate text-[15px] font-semibold tracking-tight">{app.name}</h2><StatusDot state={s.state} /></div>
+          <div className="flex items-center gap-2"><h2 className="truncate text-[15px] font-semibold tracking-tight">{app.name}</h2><StatusDot state={s.state} warnings={warnings} /></div>
           <p className="truncate text-xs text-faint">{meta?.name}{s.version ? ` · v${s.version}` : ""}{s.latency_ms != null && !bad ? ` · ${s.latency_ms} ms` : ""}</p>
         </div>
         {editing ? (

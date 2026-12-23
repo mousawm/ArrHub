@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from ..connectors.base import ConnectorError, ref
 from ..db import Integration, SessionLocal
 from . import sources
-from .crossapp import _connector, _run, _usable, app_ref, gather, image_url
+from .crossapp import QUEUE_STATE, _connector, _importing, _run, _usable, app_ref, gather, image_url
 from .kv import kv_get, kv_put
 from .poller import poller
 
@@ -89,10 +89,10 @@ async def library_index(rows: list[Integration]) -> dict[str, Any]:
     index: dict[tuple, dict] = {}
     for row, (lib, queue) in ok:
         kind = "movie" if row.type == "radarr" else "series"
-        dl: dict[int, list[float]] = {}
+        dl: dict[int, list[dict]] = {}
         for q in queue:
             if q.get("media_id"):
-                dl.setdefault(q["media_id"], []).append(q.get("progress") or 0)
+                dl.setdefault(q["media_id"], []).append(q)
         for x in lib:
             missing = x.get("missing") or 0
             if x["id"] in dl:
@@ -101,7 +101,9 @@ async def library_index(rows: list[Integration]) -> dict[str, Any]:
                 state = "available" if x.get("has_file") else "wanted" if x.get("monitored") else "unmonitored"
             else:
                 state = "partial" if x.get("has_file") and missing else "available" if x.get("has_file") else "wanted" if x.get("monitored") else "unmonitored"
-            entry = {"state": state, "app": app_ref(row), "item_id": x["id"], "progress": round(sum(dl[x["id"]]) / len(dl[x["id"]])) if x["id"] in dl else None,
+            mine = dl.get(x["id"]) or []
+            entry = {"state": state, "app": app_ref(row), "item_id": x["id"], "progress": round(sum(q.get("progress") or 0 for q in mine) / len(mine)) if mine else None,
+                     "importing": bool(mine) and all(_importing(q) for q in mine), "waiting": bool(mine) and all((q.get("status") or "").lower() in QUEUE_STATE for q in mine),
                      "have": x.get("have"), "want": x.get("want")}
             for idk in ("tmdb", "tvdb"):
                 if x.get(f"{idk}_id"):

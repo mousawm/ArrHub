@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from ..db import Alert, Integration, KeyValue, SessionLocal
@@ -93,6 +93,8 @@ class Candidate:
     message: str = ""
     link: str = ""
     integration_id: int | None = None
+    subject: str = ""  # the title without the app's name, for lists that show the app next to it
+    data: dict = field(default_factory=dict)  # what tells the same problem in two apps apart from two problems
 
 
 def _h(s: str) -> str:
@@ -147,22 +149,25 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
         for h in s.get("health") or []:
             out.append(Candidate(f"health:{r.id}:{_h(h.get('source', '') + h.get('message', ''))}",
                                  "error" if h.get("type") == "error" else "warning", "health",
-                                 f"{r.name}: {h.get('message')}", h.get("source") or "", h.get("wiki_url") or link, r.id))
+                                 f"{r.name}: {h.get('message')}", h.get("source") or "", h.get("wiki_url") or link, r.id,
+                                 str(h.get("message") or ""), {"health": h.get("message"), "source": h.get("source")}))
         q = s.get("queue") or {}
         if q.get("attention"):
             stuck = [f"{i.get('title') or '?'}" + (f": {_why(i)}" if _why(i) else "") for i in q.get("attention_items", [])[:3]]
             out.append(Candidate(f"queue:{r.id}", "warning", "download",
                                  f"{r.name}: {_n(q['attention'], 'download')} {'needs' if q['attention'] == 1 else 'need'} attention",
-                                 "\n".join(stuck), f"{link}/queue", r.id))
+                                 "\n".join(stuck), f"{link}/queue", r.id, f"{_n(q['attention'], 'download')} {'needs' if q['attention'] == 1 else 'need'} attention"))
         for st in s.get("storage") or []:
             if st.get("total") and st.get("free") is not None:
                 used = 100 * (1 - st["free"] / st["total"])
                 if used >= DISK_USED_PCT:
                     out.append(Candidate(f"disk:{r.id}:{_h(st.get('path', ''))}", "warning", "storage",
-                                         f"{r.name}: {st.get('path')} is {used:.0f}% full", f"{_gb(st['free'])} free", link, r.id))
+                                         f"{r.name}: {st.get('path')} is {used:.0f}% full", f"{_gb(st['free'])} free", link, r.id,
+                                         f"{st.get('path')} is {used:.0f}% full", {"label": st.get("path"), "total": st["total"], "free": st["free"], "used": used}))
         for f in s.get("failing") or []:
             out.append(Candidate(f"indexer:{r.id}:{_h(f.get('name', ''))}", "warning", "indexer",
-                                 f"Indexer {f.get('name')} is failing", " ".join(x for x in (_why(f), f"Prowlarr tries it again at {_when(f.get('disabled_till'))}.") if x), f"{link}/indexers", r.id))
+                                 f"Indexer {f.get('name')} is failing", " ".join(x for x in (_why(f), f"Prowlarr tries it again at {_when(f.get('disabled_till'))}.") if x), f"{link}/indexers", r.id,
+                                 data={"indexer": f.get("name")}))
         if r.type == "bazarr":
             missing = (s.get("missing_movies") or 0) + (s.get("missing_episodes") or 0)
             if missing:
@@ -170,7 +175,8 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
                                      f"{s.get('missing_movies') or 0} movies, {s.get('missing_episodes') or 0} episodes", f"{link}/wanted", r.id))
             if s.get("providers_throttled"):
                 out.append(Candidate(f"subsprov:{r.id}", "warning", "subtitles", f"{r.name}: {_n(s['providers_throttled'], 'subtitle provider')} throttled",
-                                     "\n".join(f"{p.get('name')}: {_why(p) or p.get('status') or 'no reason given'}" for p in s.get("throttled") or []), link, r.id))
+                                     "\n".join(f"{p.get('name')}: {_why(p) or p.get('status') or 'no reason given'}" for p in s.get("throttled") or []), link, r.id,
+                                     f"{_n(s['providers_throttled'], 'subtitle provider')} throttled"))
         if r.type == "recyclarr":
             last = s.get("last_sync") or {}
             if last.get("status") in ("failed", "partial", "interrupted"):
@@ -183,14 +189,16 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
             out.append(Candidate(f"requests:{r.id}", "info", "requests", f"{_n(s['pending'], 'request')} awaiting approval", "", f"{link}/requests", r.id))
         if r.type == "qbittorrent" and s.get("errored"):
             out.append(Candidate(f"qbit-err:{r.id}", "warning", "download", f"{r.name}: {_n(s['errored'], 'torrent')} errored",
-                                 "\n".join(f"{p.get('name')}: {_why(p)}" for p in s.get("problems") or []), f"{link}/queue", r.id))
+                                 "\n".join(f"{p.get('name')}: {_why(p)}" for p in s.get("problems") or []), f"{link}/queue", r.id,
+                                 f"{_n(s['errored'], 'torrent')} errored"))
         if r.type == "proxmox":
             if (s.get("mem_pct") or 0) >= HOST_RAM:
                 out.append(Candidate(f"pve-ram:{r.id}", "warning", "proxmox", f"{s.get('node')} RAM at {s['mem_pct']:.0f}%", "", link, r.id))
             for st in s.get("storage") or []:
                 if (st.get("used_pct") or 0) >= DISK_USED_PCT:
                     out.append(Candidate(f"pve-disk:{r.id}:{st['id']}", "warning", "storage",
-                                         f"Storage {st['id']} is {st['used_pct']:.0f}% full", f"{_gb((st.get('total') or 0) - (st.get('used') or 0))} free", link, r.id))
+                                         f"Storage {st['id']} is {st['used_pct']:.0f}% full", f"{_gb((st.get('total') or 0) - (st.get('used') or 0))} free", link, r.id,
+                                         data={"label": st["id"], "total": st.get("total"), "free": (st.get("total") or 0) - (st.get("used") or 0), "used": st["used_pct"]}))
             for g in (s.get("guests") or {}).values():
                 if g.get("status") == "running" and (g.get("mem_pct") or 0) >= GUEST_RAM:
                     out.append(Candidate(f"pve-guest-ram:{r.id}:{g['vmid']}", "warning", "proxmox",
@@ -203,13 +211,14 @@ def evaluate(rows: list[Integration], snapshots: dict, summaries: dict, rules: d
         for a in arrs:
             if not down(a):
                 out.append(Candidate(f"dep-prowlarr:{a.id}", "warning", "dependency", f"{a.name} can't search: Prowlarr offline",
-                                     "New releases won't be found until Prowlarr is reachable.", f"/app/{prowlarrs[0].id}", a.id))
+                                     "New releases won't be found until Prowlarr is reachable.", f"/app/{prowlarrs[0].id}", a.id, "Can't search: Prowlarr is offline"))
     clients = by_type.get("qbittorrent", []) + by_type.get("sabnzbd", [])
     if clients and all(down(c) for c in clients):
         for a in arrs:
             if not down(a):
                 out.append(Candidate(f"dep-dl:{a.id}", "warning", "dependency", f"{a.name} can't download: no download client reachable",
-                                     ", ".join(c.name for c in clients) + " offline", f"/app/{clients[0].id}", a.id))
+                                     ", ".join(c.name for c in clients) + " offline", f"/app/{clients[0].id}", a.id,
+                                     "Can't download: no download client is reachable"))
     return out
 
 

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import Alert, Integration, User, get_db
 from ..security import get_current_user
+from ..services.attention import attention, per_app
 from .home import _aware, bell_count
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"], dependencies=[Depends(get_current_user)])
@@ -42,8 +43,10 @@ def list_alerts(state: Literal["open", "resolved", "all"] = "open", db: Session 
 
 
 @router.get("/count")
-def count(db: Session = Depends(get_db)):
-    return {"count": bell_count(db)}
+def count(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The bell's count (alerts), and per app how many problems it has now (with or without an alert)."""
+    rows = db.query(Integration).filter(Integration.enabled.is_(True)).order_by(Integration.sort_order, Integration.id).all()
+    return {"count": bell_count(db), "apps": per_app(attention(db, rows, user.id)["items"])}
 
 
 class SnoozeIn(BaseModel):

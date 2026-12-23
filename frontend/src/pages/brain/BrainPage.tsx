@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
-import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Brain, Check, ChevronDown, Hourglass, Loader2, Plus, RefreshCw, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
 import { MODES, RULE_ICON, verb, useBrain, useBrainActions, type BrainState, type Decision, type Mode, type ParamValue, type Rule } from "@/lib/brain";
 import { timelineHref } from "@/lib/crossapp";
 import { appErr } from "@/lib/apps";
@@ -60,6 +60,8 @@ function Overview({ d }: { d: BrainState }) {
   const usable = d.rules.filter((r) => !r.needs.length);
   const waiting = d.rules.filter((r) => r.needs.length);
   const t = d.totals;
+  const notes = d.notes.filter((n) => n.queue == null);
+  const busy = d.notes.filter((n, i) => n.queue != null && d.notes.findIndex((x) => x.queue != null && x.app_id === n.app_id) === i); // once per app, whichever rules wait
   return (
     <div className={cn("space-y-6", !d.enabled && "opacity-60")}>
       <Card className="p-5">
@@ -70,9 +72,13 @@ function Overview({ d }: { d: BrainState }) {
           <Stat label="Searches and requests" value={formatNumber((t.by_rule.search ?? 0) + (t.by_rule.search_all ?? 0) + (t.by_rule.lists ?? 0))} />
         </StatGrid>
       </Card>
-      {d.enabled && d.notes.length > 0 && (
+      {d.enabled && busy.length > 0 && (
+        <p role="status" className="flex items-start gap-2 text-sm text-muted"><Hourglass className="mt-0.5 size-4 shrink-0" />
+          <span>Some searches wait until there are fewer downloads: {busy.map((n) => `${n.app} has ${n.queue}`).join(", ")}.</span></p>
+      )}
+      {d.enabled && notes.length > 0 && (
         <div role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-sm">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" /><ul className="space-y-1">{d.notes.map((n, i) => <li key={i}>{n.text}</li>)}</ul>
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" /><ul className="space-y-1">{notes.map((n, i) => <li key={i}>{n.text}</li>)}</ul>
         </div>
       )}
       {usable.length === 0 ? (

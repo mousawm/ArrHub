@@ -12,6 +12,8 @@ export interface JourneyItem {
   reached: string[]; events: number; group: JourneyGroup;
   /** The title is on disk already: this is about a new file for it. */
   upgrade?: boolean;
+  /** Downloaded: Sonarr/Radarr is taking it in, or is about to. */
+  importing?: boolean;
 }
 /** Sections of the board: something's wrong, still going on, or arrived (or declined). */
 export type JourneyGroup = "attention" | "moving" | "finished";
@@ -21,22 +23,30 @@ export function useJourneys() {
   return useQuery({ queryKey: ["journeys"], queryFn: () => api<JourneysData>("/api/journeys"), refetchInterval: 30_000, retry: 1 });
 }
 
+/** How a download is doing, in the same words on every page: waiting, downloading, importing. */
+export function downloadLabel(d: { attention?: boolean; waiting?: boolean; importing?: boolean; progress?: number | null; upgrade?: boolean }): string {
+  const w = d.attention ? "needs attention"
+    : d.importing ? (d.waiting ? "waiting to import" : "importing")
+    : d.waiting ? "waiting to download"
+    : `downloading${d.progress != null ? ` ${Math.min(99, Math.round(d.progress))}%` : ""}`; // 100% is importing
+  return d.upgrade ? `Upgrade: ${w}` : w[0].toUpperCase() + w.slice(1);
+}
+
 /** Where a title is now, in words that need no legend. */
-export function whereLabel(j: Pick<JourneyItem, "stage" | "state" | "progress" | "group" | "upgrade">): string {
+export function whereLabel(j: Pick<JourneyItem, "stage" | "state" | "progress" | "group" | "upgrade" | "importing">): string {
   switch (j.stage) {
     case "requested": return j.state === "waiting" ? "Waiting for approval" : j.state === "failed" ? "Request failed" : "Requested";
     case "approved": return j.state === "failed" ? "Declined" : "Approved, no release yet";
     case "grabbed": return j.group === "attention" ? "Never imported" : j.upgrade ? "Upgrade grabbed" : "Grabbed";
     case "downloading":
-      if (j.state === "failed") return j.upgrade ? "Upgrade needs attention" : "Needs attention";
-      return j.state === "waiting" ? (j.upgrade ? "Upgrade waiting" : "Download waiting") : `${j.upgrade ? "Upgrading" : "Downloading"}${j.progress != null ? ` ${Math.round(j.progress)}%` : ""}`;
+      return downloadLabel({ ...j, attention: j.state === "failed", waiting: j.state === "waiting" });
     case "imported": return j.upgrade ? "Upgraded" : "In your library";
     default: return j.stage;
   }
 }
 
 /** What an upgrade goes through: it starts from the file that's there, not from a request. */
-const UPGRADE_STEPS = [{ key: "have", label: "On disk" }, { key: "grabbed", label: "New release grabbed" }, { key: "downloading", label: "Downloading" }, { key: "imported", label: "File replaced" }];
+const UPGRADE_STEPS = [{ key: "have", label: "On disk" }, { key: "grabbed", label: "New release grabbed" }, { key: "downloading", label: "Download" }, { key: "imported", label: "File replaced" }];
 
 export interface CardStep { key: string; label: string; at: "done" | "now" | "todo" }
 /** The steps on a title's card, and how far it is. */

@@ -79,7 +79,7 @@ def test_home_strip_only_includes_configured_features(authed):
     js = add(authed, type="jellyfin", name="JF")
     add(authed, type="seerr", name="Seerr")  # never polled -> value None but item present
     poller.cache.update({qb: snap(qb), pve: snap(pve), js: snap(js)})
-    poller.summaries[qb] = {"dl_speed": 1000, "downloading": 3}
+    poller.summaries[qb] = {"dl_speed": 1000, "downloading": 3, "waiting": 64}
     poller.summaries[js] = {"stream_count": 2, "transcode": 1}
     poller.summaries[pve] = {"storage": [{"id": "local", "used": 50, "total": 100}], "guests": {"101": {"vmid": 101, "name": "sonarr", "cpu": 3.0, "mem_pct": 40}}}
     with SessionLocal() as db:
@@ -87,7 +87,7 @@ def test_home_strip_only_includes_configured_features(authed):
         db.commit()
     data = authed.get("/api/home").json()
     s = data["strip"]
-    assert s["downloads"]["dl_speed"] == 1000 and s["downloads"]["active"] == 3
+    assert s["downloads"]["dl_speed"] == 1000 and s["downloads"]["active"] == 3 and s["downloads"]["waiting"] == 64
     assert s["playing"] == {"streams": 2, "transcode": 1}
     assert s["requests"] == {"pending": None}
     assert s["storage"]["label"] == "/tv"  # 10% free beats Proxmox 50%

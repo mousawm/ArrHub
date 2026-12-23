@@ -253,3 +253,14 @@ def test_timeline_lingarr_step(authed):
     assert step["translate"]["integration_id"] == iid and step["translate"]["media_id"] == 4 and step["translate"]["media_type"] == "Movie"
     assert step["translate"]["done"] == ["fr"] and step["href"].startswith(f"/app/{iid}/jobs")
     assert rid
+
+
+@respx.mock
+def test_bazarr_says_when_it_started_as_a_date(authed):
+    iid = add(authed, type="bazarr", name="Bazarr", host="10.0.0.77", port=6767, credentials={"api_key": "k"})
+    b = "http://10.0.0.77:6767/api"
+    respx.get(f"{b}/system/status").respond(json={"data": {"bazarr_version": "1.5", "start_time": 1767225600.91}})
+    respx.get(f"{b}/system/health").respond(json={"data": []})
+    respx.get(f"{b}/badges").respond(json={})
+    rows = authed.get(f"/api/apps/{iid}/status").json()["sections"][0]["rows"]
+    assert {"label": "Started", "value": "2026-01-01T00:00:00+00:00", "tone": None} in rows
