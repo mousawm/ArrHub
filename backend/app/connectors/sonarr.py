@@ -50,7 +50,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
         return {
             "series": len(r["series"]) if isinstance(r["series"], list) else None,
             "missing": r["missing"].get("totalRecords") if isinstance(r["missing"], dict) else None,
-            "queue": summarize_queue(common["queue"]),
+            "queue": summarize_queue(common["queue"], self.meta.name),
             "upcoming_count": len(cal) if r["calendar"] is not None else None,
             "upcoming": [{"title": (e.get("series") or {}).get("title") or "Unknown series",
                           "subtitle": f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}" + (f" · {e['title']}" if e.get("title") else ""),
@@ -132,7 +132,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                 "quality": ((f.get("quality") or {}).get("quality") or {}).get("name") if f else None,
                 "size": f.get("size") if f else None, "file": f.get("relativePath") if f else None,
                 "download": {"progress": q.get("progress"), "status": q.get("status"), "state": q.get("tracked_state"),
-                             "attention": q.get("attention"), "messages": q.get("messages")} if q else None,
+                             "attention": q.get("attention"), "messages": q.get("messages"), "reasons": q.get("reasons")} if q else None,
             })
         return out
 

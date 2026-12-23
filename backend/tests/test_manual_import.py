@@ -35,7 +35,8 @@ async def test_scan_by_download_id_normalizes_and_remembers_paths():
     res = await son(memo).manual_import_scan(download_id="HASH")
     it = res["items"][0]
     assert (it["media_id"], it["media_title"], it["episode_ids"], it["quality_name"]) == (7, "Show", [70], "WEBDL-1080p")
-    assert it["rejections"] == [{"reason": "Not an upgrade", "type": "permanent"}]
+    assert (it["rejections"][0]["reason"], it["rejections"][0]["type"]) == ("Not an upgrade", "permanent")
+    assert it["rejections"][0]["why"] == "You already have this in the same or better quality."
     assert route.calls[0].request.url.params["downloadId"] == "HASH"
     assert "/dl/Show.S01E02/show.s01e02.mkv" in memo["scan_paths"][1]
 

@@ -84,7 +84,7 @@ export function WidgetFrame({ app, meta, data, item, editing, onSize, onToggleHi
 
       <footer className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-faint">
         <span>Updated {timeAgo(utc(s.checked_at))}</span>
-        {data?.summary?._partial?.length ? <span className="text-warn" title={data.summary._partial.join("\n")}>· some stats unavailable</span> : null}
+        {data?.summary?._partial?.length ? <span className="min-w-0 break-words text-warn">· Some stats are missing: {data.summary._partial.join("; ")}</span> : null}
         {lxc && (
           <span className="ms-auto flex items-center gap-2 rounded-md bg-fg/[0.05] px-1.5 py-0.5 tabular" title={`Proxmox ${lxc.type} ${lxc.vmid} (${lxc.name}) · ${lxc.status}`}>
             <span className="font-medium text-muted">{lxc.type.toUpperCase()} {lxc.vmid}</span>

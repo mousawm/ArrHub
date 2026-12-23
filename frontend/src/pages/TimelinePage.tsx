@@ -10,6 +10,7 @@ import type { TranslateTarget } from "@/lib/subtitles";
 import { TranslateDialog } from "@/components/TranslateDialog";
 import { AppIcon } from "@/components/AppIcon";
 import { EventIcon, EVENT_KINDS } from "@/components/ActivityFeed";
+import { AppErrors, Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
 import { Bar } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
@@ -78,13 +79,7 @@ export function TimelinePage() {
         </Button>
       </Card>
 
-      {t.errors.length > 0 && (
-        <div role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-sm">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
-          <div><p className="font-medium">Some apps couldn't be checked, so parts of this timeline may be missing.</p>
-            <ul className="mt-1 text-xs text-muted">{t.errors.map((e) => <li key={e.id}>{e.name}: {e.message}</li>)}</ul></div>
-        </div>
-      )}
+      <AppErrors errors={t.errors} what="parts of this timeline may be missing." />
 
       {nothing ? (
         <EmptyState icon={Search} title="Nothing found for this title">
@@ -108,11 +103,11 @@ export function TimelinePage() {
           {showHistory && (
             <ul className="mt-3 divide-y divide-border">
               {[...t.events].reverse().map((e, i) => (
-                <li key={i} className="flex items-center gap-3 py-2 text-[13px]">
+                <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[13px]">
                   <EventIcon kind={e.kind} />
                   <span className="w-28 shrink-0 font-medium">{EVENT_KINDS[e.kind]?.label ?? e.kind}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted">{e.title}{e.detail ? ` · ${e.detail}` : ""}</span>
-                  {e.ts && <time dateTime={e.ts} title={new Date(e.ts).toLocaleString()} className="shrink-0 text-xs text-faint tabular">{new Date(e.ts).toLocaleDateString()}</time>}
+                  <span className={cn("min-w-0 flex-1 text-muted", e.kind === "failed" ? "break-words max-sm:order-last max-sm:basis-full" : "truncate")}>{e.title}{e.detail ? ` · ${e.detail}` : ""}</span>
+                  {e.ts && <time dateTime={e.ts} title={new Date(e.ts).toLocaleString()} className="ms-auto shrink-0 text-xs text-faint tabular">{new Date(e.ts).toLocaleDateString()}</time>}
                 </li>
               ))}
             </ul>
@@ -140,6 +135,7 @@ function Step({ s, last, index, icon, accent, onTranslate }: { s: TimelineStep; 
         </div>
         <p className="mt-0.5 font-medium">{s.title}</p>
         {s.detail && <p className="mt-0.5 break-words text-sm text-muted">{s.detail}</p>}
+        <Reasons reasons={s.reasons} app={s.app?.name} tone={s.state === "failed" ? "err" : "warn"} className="mt-1.5 text-[13px]" />
         {s.progress != null && s.state === "active" && <Bar value={s.progress} accent="#0ea5e9" label={`${s.title} progress`} className="mt-2 max-w-sm" />}
         {onTranslate && <Button size="sm" className="mt-2" onClick={onTranslate}><Wand2 /> Translate…</Button>}
         {(s.app || s.href || s.external) && (

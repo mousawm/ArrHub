@@ -1,3 +1,5 @@
+import type { Reason } from "./reasons";
+
 export interface Stream {
   id: string; user: string | null; device: string | null; client: string | null; title: string; subtitle: string; kind: string | null;
   image: string | null; progress: number | null; position_ms: number | null; duration_ms: number | null;
@@ -14,14 +16,14 @@ export interface Library { id: string; name: string; type: string; count: number
 export interface RecentItem { id: string | number | null; title: string; subtitle: string; type: string | null; added_at: string | number | null; image: string | null }
 export interface ServerTask {
   id: string; name: string; category: string | null; description: string | null; state: string; progress: number | null;
-  last: { status: string | null; started: string | null; ended: string | null; error?: string | null } | null; enabled?: boolean; interval_days?: number; runnable: boolean;
+  last: { status: string | null; started: string | null; ended: string | null; error?: string | null; reasons?: Reason[] } | null; enabled?: boolean; interval_days?: number; runnable: boolean;
   next_run?: string | null; next_run_in?: string | null;
 }
 export interface InfoStatus { sections: { title: string; rows: { label: string; value: string; tone: string | null }[] }[]; notices: { tone: string; text: string }[]; _partial?: string[] | null }
 export interface SeerrRequest {
   id: number; type: "movie" | "tv"; is4k: boolean; status: string; media_status: string; requested_by: string | null; modified_by: string | null;
   created_at: string | null; updated_at: string | null; seasons: number[]; tmdb_id: number | null; tvdb_id: number | null;
-  title?: string; year?: number | null; poster?: string | null; overview?: string;
+  title?: string; year?: number | null; poster?: string | null; overview?: string; reasons?: Reason[];
 }
 export interface SeerrUser {
   id: number; name: string; type: string; admin: boolean; requests: number | null; created_at: string | null;

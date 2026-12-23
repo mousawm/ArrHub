@@ -2,6 +2,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { timelineHref, type AppError, type AppRef, type MediaRef, type StepState, type Timeline, type TimelineStep } from "./crossapp";
 import type { CommandState } from "./apps";
+import type { Reason } from "./reasons";
 
 // ---- the board: titles on their way (GET /api/journeys) ----------------------------------------------
 export interface JourneyItem {
@@ -234,7 +235,7 @@ export const SHELF: Record<Shelf, { label: string; tone: "ok" | "warn" | "muted"
 export interface Episode {
   id: number; season: number; episode: number; title: string | null; has_file: boolean; air_date: string | null; monitored: boolean; aired: boolean;
   quality: string | null; size: number | null; file: string | null;
-  download: { progress: number | null; status: string | null; state: string | null; attention: boolean; messages: string[] } | null;
+  download: { progress: number | null; status: string | null; state: string | null; attention: boolean; messages: string[]; reasons?: Reason[] } | null;
 }
 export type EpisodeState = "have" | "downloading" | "missing" | "upcoming";
 export const episodeState = (e: Episode): EpisodeState => (e.has_file ? "have" : e.download ? "downloading" : e.aired ? "missing" : "upcoming");
@@ -271,7 +272,7 @@ export function missingSummary(r: MissingResult, arr: string, kind: "movie" | "s
 
 // ---- coverage: subtitles (Bazarr) and translations (Lingarr) per episode or movie --------------------------
 export interface SubState { code: string; name: string; state: "have" | "embedded" | "missing"; forced: boolean; hi: boolean }
-export interface TranslationState { job_id: number; target: string; source: string | null; status: string; progress: number | null; error: string | null; updated: string | null }
+export interface TranslationState { job_id: number; target: string; source: string | null; status: string; progress: number | null; error: string | null; reasons?: Reason[]; updated: string | null }
 export interface CoverageItem { bazarr_id: number | null; subs: SubState[]; lingarr_id: number | null; translations: TranslationState[] }
 export interface Coverage {
   title: string; items: Record<string, CoverageItem>; languages: { code: string; name: string }[]; errors: AppError[];

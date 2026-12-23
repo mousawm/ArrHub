@@ -7,6 +7,7 @@ import { timelineHref } from "@/lib/crossapp";
 import { appErr, isReadOnly } from "@/lib/apps";
 import { seasonsLabel, type SeerrRequest } from "@/lib/media";
 import type { Integration } from "@/lib/types";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -113,6 +114,7 @@ function RequestCard({ app, r, ro, selected, open, onSelect, onAction }: {
           </div>
           {r.seasons.length > 0 && <p className="mt-1.5 text-xs text-muted">{seasonsLabel(r.seasons)}</p>}
           <p className="mt-1 text-xs text-faint">{r.requested_by ?? "Someone"} · {timeAgo(r.created_at)}{r.modified_by && r.status !== "pending" ? ` · ${r.status} by ${r.modified_by}` : ""}</p>
+          {r.status !== "declined" && <Reasons reasons={r.reasons} app={app.name} className="mt-1.5" />}
           <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-3">
             {!ro && r.status === "pending" && (
               <>

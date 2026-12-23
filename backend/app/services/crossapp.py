@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable
 from ..connectors import BaseConnector, get_connector_class
 from ..connectors.base import ConnectorError, ref
 from ..db import Integration
+from ..reasons import explain_all, reason, short
 from .integrations import connection_config
 from .poller import poller
 
@@ -62,7 +63,7 @@ async def gather(rows: list[Integration], fn: Callable[[BaseConnector], Awaitabl
     for row, res in zip(rows, results):
         if isinstance(res, BaseException):
             msg = res.message if isinstance(res, ConnectorError) else ("Timed out" if isinstance(res, (asyncio.TimeoutError, TimeoutError)) else "Unexpected error")
-            errors.append({**app_ref(row), "message": msg})
+            errors.append({**app_ref(row), "message": msg, "reasons": explain_all([msg], row.name)})
         else:
             ok.append((row, res))
     return ok, errors
@@ -99,7 +100,8 @@ async def activity(rows: list[Integration], limit: int = 50) -> dict[str, Any]:
     events = []
     for row, evs in ok:
         for e in sorted((e for e in evs or [] if e.get("ts") and e.get("kind") != "ignored"), key=lambda e: e["ts"], reverse=True)[:ACTIVITY_PER_DOWNLOADER if row.type in ("qbittorrent", "sabnzbd") else ACTIVITY_PER_APP]:
-            events.append({**{k: e.get(k) for k in ("ts", "kind", "title", "detail", "timeline")}, "app": app_ref(row),
+            why = short(e.get("reasons")) if e["kind"] in ("failed", "declined") else ""
+            events.append({**{k: e.get(k) for k in ("ts", "kind", "title", "detail", "timeline")}, "detail": why or e.get("detail"), "app": app_ref(row),
                            **link(row, e.get("path"), e.get("external"))})
     events.sort(key=lambda e: e["ts"], reverse=True)
     out = {"events": events[:limit], "errors": errors}
@@ -164,11 +166,11 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 steps.append(_step("requested", state, f"Requested{' (4K)' if q['is4k'] else ''}",
                                    f"by {q['requested_by'] or 'someone'} · {q['status']}" + (f" by {q['modified_by']}" if q.get("modified_by") and q["status"] in ("approved", "declined") else ""),
                                    q["created_at"], app_ref(row), f"/app/{row.id}/requests", f"{web_base(row)}{d['external']}",
-                                   extra={"request_id": q["id"]} if state == "waiting" else None))
+                                   extra={"request_id": q["id"]} if state == "waiting" else {"reasons": q.get("reasons") or []}))
         if not found and not errs:
             steps.append(_step("requested", "pending", "Not requested", "No request in Seerr — added directly or not yet requested", app=app_ref(seerr_rows[0])))
         for e in errs:
-            steps.append(_step("requested", "unknown", "Request status unavailable", e["message"], app=e))
+            steps.append(_step("requested", "unknown", "Request status unavailable", e["message"], app=e, extra={"reasons": e["reasons"]}))
 
     # 2) Sonarr/Radarr: library item, history, queue
     arr_rows = [x for x in by_type.get(arr_type, []) if _usable(x, "find_by_ids")]
@@ -178,7 +180,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
         errors += errs
         item_hits = [(row, it) for row, it in ok if it]
         for e in errs:
-            steps.append(_step("grabbed", "unknown", f"{e['name']} unavailable", e["message"], app=e))
+            steps.append(_step("grabbed", "unknown", f"{e['name']} unavailable", e["message"], app=e, extra={"reasons": e["reasons"]}))
         if not item_hits and not errs:
             steps.append(_step("grabbed", "pending", f"Not in {arr_rows[0].name}", "This title is not in your library yet", app=app_ref(arr_rows[0])))
     downloads: list[tuple[Integration, dict]] = []
@@ -202,8 +204,10 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
         hist, queue, searching = res[0][1]
         for ev in hist:
             events.append({**ev, "app": app_ref(row)})
-        steps += _arr_steps(row, hist, queue, it, searching)
-        downloads += [(row, q) for q in queue]
+        steps += _arr_steps(row, hist, queue or [], it, searching)
+        if queue is not None and not searching:
+            steps += _never_arrived(row, hist, queue, it)
+        downloads += [(row, q) for q in queue or []]
         steps.append(_step("added", "done", f"In {row.name}", "monitored" if it.get("monitored") else "not monitored",
                            it.get("added"), app_ref(row), f"/app/{row.id}/library?item={it['id']}"))
 
@@ -221,7 +225,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                 st = DOWNLOAD_STATE.get(d.get("group") or "", "waiting")
                 steps.append(_step("downloading", st, f"{d.get('label') or 'Downloading'} in {crow.name}",
                                    f"{d.get('progress', 0):.0f}%" + (f" · {d['name']}" if d.get("name") else ""), None, app_ref(crow),
-                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), **_client_ref(d, st)}))
+                                   f"/app/{crow.id}/queue?id={d['id']}", extra={"progress": d.get("progress"), "reasons": d.get("reasons") or [], **_client_ref(d, st)}))
                 break
 
     # 4) Bazarr: subtitles
@@ -246,13 +250,13 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
                     detail = f"Searching now · {srch.get('message') or 'looking for subtitles'} · " + detail
                 elif miss:
                     state = "waiting"
-                    detail += " · Bazarr isn't searching right now (it retries on its schedule)"
+                    detail += f" · {brow.name} isn't searching right now (it retries on its schedule)"
                 else:
                     state = "done" if s["have"] else "pending"
                 steps.append(_step("subtitles", state, "Searching for subtitles" if srch else "Subtitles", detail,
-                                   app=app_ref(brow), href=f"/app/{brow.id}", extra={"progress": (srch or {}).get("progress")}))
+                                   app=app_ref(brow), href=f"/app/{brow.id}", extra={"progress": (srch or {}).get("progress"), "reasons": s.get("reasons") or []}))
             for e in errs:
-                steps.append(_step("subtitles", "unknown", "Subtitles unavailable", e["message"], app=e))
+                steps.append(_step("subtitles", "unknown", "Subtitles unavailable", e["message"], app=e, extra={"reasons": e["reasons"]}))
 
     # 5) Lingarr: per-title translation jobs (matched by Radarr/Sonarr id, then title)
     if item_hits:
@@ -265,7 +269,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             for lrow, t in ok:
                 steps.append(_lingarr_step(lrow, t, title))
             for e in errs:
-                steps.append(_step("translated", "unknown", "Translation unavailable", e["message"], app=e))
+                steps.append(_step("translated", "unknown", "Translation unavailable", e["message"], app=e, extra={"reasons": e["reasons"]}))
 
     # 6) Media servers: availability (watch history is per user, so it isn't part of the journey)
     ms_rows = [x for x in rows if x.type in ("jellyfin", "plex") and _usable(x, "find")]
@@ -282,7 +286,7 @@ async def timeline(rows: list[Integration], r: dict[str, Any]) -> dict[str, Any]
             if f.get("external"):
                 meta["links"].append({"app": app_ref(mrow), "href": None, "external": f"{web_base(mrow)}{f['external']}"})
         for e in errs:
-            steps.append(_step("available", "unknown", f"{e['name']} unavailable", e["message"], app=e))
+            steps.append(_step("available", "unknown", f"{e['name']} unavailable", e["message"], app=e, extra={"reasons": e["reasons"]}))
 
     order = {k: n for n, k in enumerate(["requested", "added", *STEP_ORDER[1:]])}
     steps.sort(key=lambda s: (order.get(s["key"], 99), s["ts"] or "~"))
@@ -313,7 +317,7 @@ def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, An
     if queued:
         parts.append(f"Queued for {lang(queued)}")
     if failed:
-        parts.append(f"Failed for {lang(failed)}" + (f": {failed[0]['error'][:120]}" if failed[0].get("error") else ""))
+        parts.append(f"Failed for {lang(failed)}")
     state = "active" if active else "waiting" if queued else "failed" if failed else "done" if done else "pending"
     if not parts:
         parts.append("No translations yet")
@@ -321,6 +325,7 @@ def _lingarr_step(lrow: Integration, t: dict | None, title: str) -> dict[str, An
     newest = jobs[0] if jobs else None
     extra: dict[str, Any] = {"jobs": len(jobs)}
     if state == "failed":
+        extra["reasons"] = [r for n, j in enumerate(failed) for r in j.get("reasons") or [] if not any(r in (k.get("reasons") or []) for k in failed[:n])]
         extra["failed_jobs"] = [{"id": j["id"], "target": lang([j])} for j in failed]
     if active:
         extra["progress"] = next((j.get("progress") for j in active if j.get("progress") is not None), None)
@@ -336,11 +341,12 @@ def _ts(v: Any) -> str | None:
     return iso_ts(v)
 
 
-async def _hist_and_queue(c: Any, item: dict) -> tuple[list[dict], list[dict], dict | None]:
+async def _hist_and_queue(c: Any, item: dict) -> tuple[list[dict], list[dict] | None, dict | None]:
+    """History, what's in the queue (None when that can't be told) and the search that's running."""
     wanted = bool(item.get("missing")) or not (item.get("has_file") or (item.get("have") or 0) > 0)
     hist, queue, srch = await asyncio.gather(c.history_events(item["id"]), c.queue_for(item["id"]), c.searching_for(item["id"], wanted),
                                              return_exceptions=True)
-    return (hist if isinstance(hist, list) else []), (queue if isinstance(queue, list) else []), (srch if isinstance(srch, dict) else None)
+    return (hist if isinstance(hist, list) else []), (queue if isinstance(queue, list) else None), (srch if isinstance(srch, dict) else None)
 
 
 # Download-client group -> step state. Only groups where the client is moving data count as in progress.
@@ -364,6 +370,26 @@ def _manual_import(row: Integration, q: dict) -> str | None:
     return f"/app/{row.id}/manual-import?downloadId={quote(q['download_id'], safe='')}" if downloaded and q.get("download_id") else None
 
 
+def _never_arrived(row: Integration, hist: list[dict], queue: list[dict], item: dict) -> list[dict]:
+    """A release that was grabbed, isn't in the queue any more and was never imported: the board calls that stuck too."""
+    from datetime import datetime, timedelta, timezone
+    grab = next((h for h in reversed(hist) if h["kind"] == "grabbed"), None)
+    missing = item.get("missing") if item.get("want") is not None else not item.get("has_file")
+    now = datetime.now(timezone.utc)
+    if not grab or not missing or queue or not (now - timedelta(days=JOURNEY_DAYS)).isoformat() < (grab["ts"] or "") < (now - timedelta(hours=STUCK_AFTER_H)).isoformat():
+        return []
+    after = hist[hist.index(grab) + 1:]
+    if any(h["kind"] in ("imported", "failed", "ignored") for h in after) or not grab.get("download_id") or \
+            any(h["kind"] != "grabbed" and h.get("download_id") == grab["download_id"] for h in hist) or \
+            any(h["kind"] == "imported" and h["title"] == grab["title"] for h in hist):  # it was an upgrade: the file from before is there
+        return []
+    return [_step("downloading", "failed", "Never arrived", grab.get("title") or "", grab["ts"], app_ref(row), f"/app/{row.id}/library?item={item['id']}",
+                  extra={"reasons": [reason(NEVER_ARRIVED.format(app=row.name), "Search for it again.")]})]
+
+
+NEVER_ARRIVED = "{app} grabbed it, but it left the download queue without being imported. It was probably removed from the download client."
+
+
 def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict, searching: dict | None = None) -> list[dict]:
     """Collapse Sonarr/Radarr history to the latest grab and import (series: counts)."""
     out = []
@@ -380,7 +406,7 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
                          g["ts"], ref_, href, extra={"download_id": g.get("download_id")}))
     if fails and (not imports or fails[-1]["ts"] > imports[-1]["ts"]):
         f = fails[-1]
-        out.append(_step("downloading", "failed", "Download failed", f["detail"], f["ts"], ref_, href))
+        out.append(_step("downloading", "failed", "Download failed", f.get("title") or "", f["ts"], ref_, href, extra={"reasons": f.get("reasons") or []}))
     if searching:
         what = {"MissingEpisodeSearch": "missing episodes", "MissingMoviesSearch": "missing movies",
                 "CutoffUnmetEpisodeSearch": "upgrades", "CutoffUnmetMoviesSearch": "upgrades"}.get(searching["name"])
@@ -400,8 +426,8 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
         else:
             state, label = "active", f"In queue · {st or 'downloading'}"
         out.append(_step("downloading", state, label,
-                         f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}" + (f" · {'; '.join(q['messages'])}" if q.get("messages") else ""),
-                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q),
+                         f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}",
+                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [],
                                 "queue": {**{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
     if imports:
         last = imports[-1]
@@ -521,7 +547,7 @@ def _unit_now(es: list[dict], stuck_before: str) -> tuple[list[dict], dict, str]
     if fallback:
         return fallback
     if cur["stage"] == "grabbed":
-        cur = {**cur, "state": "waiting", "detail": (cur["detail"] + " · " if cur["detail"] else "") + "no longer in the download queue"}
+        cur = {**cur, "state": "waiting", "detail": NEVER_ARRIVED.format(app=cur["app"]["name"]) + (f" · {cur['detail']}" if cur["detail"] else "")}
     return run, cur, "attention"
 
 
@@ -604,7 +630,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
                     stage = "approved"
             unit = None if row.type == "seerr" else (row.id, e.get("episode_id") or e.get("media_id") or e.get("title"))
             code = (e.get("title") or "").removeprefix((e.get("timeline") or {}).get("title") or "").strip() if row.type == "sonarr" else ""
-            entry = {"stage": stage, "state": state, "ts": e.get("ts"), "detail": e.get("detail") or "", "title": e.get("title"),
+            entry = {"stage": stage, "state": state, "ts": e.get("ts"), "detail": (short(e.get("reasons")) if state == "failed" else "") or e.get("detail") or "", "title": e.get("title"),
                      "image": image_url(row, e.get("image")), "app": app_ref(row), "progress": None, "here": here, "unit": unit, "code": code,
                      "on_disk": e.get("media_id") in (src.get("on_disk") or ()), **link(row, e.get("path"), e.get("external"))}
             tl = e.get("timeline")
@@ -618,7 +644,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
                 continue
             st = (q.get("status") or "").lower()
             if q.get("attention"):  # the state already says it needs attention, so the detail says why
-                state, what = "failed", "; ".join(q.get("messages") or []) or st
+                state, what = "failed", short(q.get("reasons")) or st
             elif q.get("tracked_state") == "importPending":
                 state, what = "waiting", "Downloaded · waiting to import"
             elif q.get("tracked_state") == "importing":
@@ -632,7 +658,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
             entries.append((keys[0], {"stage": "downloading", "state": state, "ts": q.get("added") or now.isoformat(),
                                       "detail": " · ".join(b for b in (what, q.get("label"), q.get("client")) if b),
                                       "title": q.get("media_title"), "image": image_url(row, q.get("image")), "app": app_ref(row),
-                                      "progress": q.get("progress"), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": "; ".join(q.get("messages") or []), "ref": tl, **link(row, f"queue?id={q['id']}")}))
+                                      "progress": q.get("progress"), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": short(q.get("reasons")), "ref": tl, **link(row, f"queue?id={q['id']}")}))
 
     groups: dict[str, list[dict]] = {}
     for k, entry in entries:

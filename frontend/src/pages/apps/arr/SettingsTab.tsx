@@ -13,6 +13,7 @@ import {
   type QualityProfile, type ResourceKind, type ServarrArea,
 } from "@/lib/arrSettings";
 import type { Integration } from "@/lib/types";
+import { Reasons } from "@/components/Reasons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -283,6 +284,8 @@ function RootFolders({ app, ro }: { app: Integration; ro: boolean }) {
             {r.accessible ? <Pill tone="ok"><CheckCircle2 className="size-3" />Accessible</Pill> : <Pill tone="err"><XCircle className="size-3" />Not accessible</Pill>}
             <span className="text-xs text-muted">{fmtBytes(r.free)} free{r.unmapped ? ` · ${r.unmapped} unmapped folder${r.unmapped === 1 ? "" : "s"}` : ""}</span>
             {!ro && <Button size="icon-sm" variant="ghost" aria-label={`Remove ${r.path}`} onClick={() => setDel(r)}><Trash2 /></Button>}
+            {!r.accessible && <Reasons className="basis-full" reasons={[{ why: `${app.name} can't open this folder, so it can't import into it or see what's there.`, said: null,
+              fix: `Check that the folder exists, that its drive is mounted inside ${app.name}'s LXC, and that the user ${app.name} runs as can read and write it.` }]} />}
           </li>
         ))}
       </ul>

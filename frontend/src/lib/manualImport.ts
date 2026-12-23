@@ -1,3 +1,5 @@
+import type { Reason } from "./reasons";
+
 export interface Quality { quality: { id: number; name: string }; revision?: unknown }
 export interface Lang { id: number; name: string }
 export interface Episode { id: number; season: number; episode: number; title: string; has_file?: boolean }
@@ -5,7 +7,7 @@ export interface Episode { id: number; season: number; episode: number; title: s
 export interface ScanItem {
   id: number | null; path: string; relative_path: string; folder_name: string | null; size: number | null; release_group: string | null;
   quality: Quality | null; quality_name: string | null; languages: Lang[]; download_id: string | null; indexer_flags: number;
-  rejections: { reason: string; type: string }[]; media_id: number | null; media_title: string | null; media_year?: number | null;
+  rejections: ({ reason: string; type: string } & Partial<Reason>)[]; media_id: number | null; media_title: string | null; media_year?: number | null;
   season?: number | null; episode_ids?: number[]; episodes?: Episode[]; release_type?: string | null;
 }
 

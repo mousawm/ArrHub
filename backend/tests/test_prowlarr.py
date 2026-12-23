@@ -24,10 +24,27 @@ async def test_indexers_state_and_today_stats():
     respx.get(f"{P}/indexerstatus").mock(return_value=httpx.Response(200, json=[{"indexerId": 2, "disabledTill": "2099-01-01T00:00:00Z", "mostRecentFailure": "2026-12-01T00:00:00Z"}]))
     respx.get(f"{P}/indexerstats").mock(return_value=httpx.Response(200, json={"indexers": [
         {"indexerId": 1, "numberOfQueries": 40, "numberOfGrabs": 3, "numberOfFailedQueries": 1, "averageResponseTime": 420}]}))
+    logs = respx.get(f"{P}/log").mock(return_value=httpx.Response(200, json={"records": [
+        {"level": "info", "message": "Searching 1337x"},
+        {"level": "warn", "message": "Unable to connect to indexer 1337x-mirror"},
+        {"level": "warn", "message": "1337x: Unable to connect, check the log for more details", "exception": "[v2] HttpRequestException: Name does not resolve (1337x.to:443)\n at System.Net"}]}))
     items = (await pr().indexers())["items"]
     assert [i["state"] for i in items] == ["ok", "failing", "disabled"]
     assert items[0]["today"] == {"queries": 40, "grabs": 3, "failed": 1, "avg_response_ms": 420}
     assert items[1]["disabled_till"] == "2099-01-01T00:00:00Z"
+    assert logs.call_count == 1 and items[0]["reasons"] == []
+    assert items[1]["reasons"][0]["said"] == "Unable to connect, check the log for more details"  # not the mirror's
+    assert items[1]["reasons"][0]["why"] == "Its address can't be found."  # from the exception: the message is vague
+
+
+@respx.mock
+async def test_a_failing_indexer_whose_log_is_out_of_reach_still_says_something():
+    respx.get(f"{P}/indexer").mock(return_value=httpx.Response(200, json=[{"id": 2, "name": "1337x", "enable": True}]))
+    respx.get(f"{P}/indexerstatus").mock(return_value=httpx.Response(200, json=[{"indexerId": 2, "disabledTill": "2099-01-01T00:00:00Z"}]))
+    respx.get(f"{P}/indexerstats").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{P}/log").mock(return_value=httpx.Response(500))
+    d = await pr().indexers()
+    assert "log doesn't say why" in d["items"][0]["reasons"][0]["why"] and d["_partial"] is None
 
 
 @respx.mock
@@ -104,8 +121,11 @@ async def test_applications_failing_from_health_and_last_sync():
     respx.get(f"{P}/command").mock(return_value=httpx.Response(200, json=[
         {"id": 5, "name": "ApplicationIndexerSync", "status": "completed", "queued": "2026-12-01T10:00:00Z"},
         {"id": 9, "name": "ApplicationIndexerSync", "status": "failed", "queued": "2026-12-02T10:00:00Z"}]))
+    respx.get(f"{P}/log").mock(return_value=httpx.Response(200, json={"records": [
+        {"level": "error", "message": "Radarr: Connection refused (10.0.0.9:7878)"}]}))
     d = await pr().applications()
     assert [(a["name"], a["failing"]) for a in d["items"]] == [("Sonarr", False), ("Radarr", True)]
+    assert d["items"][1]["reasons"][0]["why"] == "It couldn't be reached."
     assert d["last_sync"]["id"] == 9 and d["last_sync"]["status"] == "failed"
 
 

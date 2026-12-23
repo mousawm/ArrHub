@@ -1,6 +1,7 @@
 import re
 from typing import Any
 
+from ..reasons import explain_all, reason
 from .jellyfin_settings import JellyfinSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref
 from .media_server import is_lan, quality_label, stream_totals
@@ -167,9 +168,18 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
             out.append({"id": t.get("Id"), "name": t.get("Name"), "category": t.get("Category"), "description": t.get("Description"),
                         "state": (t.get("State") or "Idle").lower(), "progress": t.get("CurrentProgressPercentage"),
                         "last": {"status": (last.get("Status") or "").lower() or None, "started": last.get("StartTimeUtc"), "ended": last.get("EndTimeUtc"),
-                                 "error": last.get("ErrorMessage")} if last else None,
+                                 "error": last.get("ErrorMessage"),
+                                 "reasons": self._task_failed(last)} if last else None,
                         "triggers": len(t.get("Triggers") or []), "runnable": True})
         return sorted(out, key=lambda x: (x["category"] or "", x["name"] or ""))
+
+    @staticmethod
+    def _task_failed(last: dict) -> list[dict]:
+        if last.get("Status") not in ("Failed", "Aborted"):
+            return []
+        return explain_all([last.get("ErrorMessage")], "Jellyfin") or \
+            [reason("It was stopped before it finished, for example by a restart.", "Run it again.") if last["Status"] == "Aborted"
+             else reason("Jellyfin didn't say why it failed.", "Its log has the details (Status → Logs).")]
 
     async def task_run(self, task_id: str) -> None:
         if not ID_RE.match(task_id or ""):

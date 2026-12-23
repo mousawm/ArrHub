@@ -10,6 +10,7 @@ import { episodeState, gapsOf, langState, missingSummary, refreshJourney, season
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
+import { Reasons } from "@/components/Reasons";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -176,7 +177,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
                 </div>
                 {isOpen && (
                   <ul className="border-t border-border/70 bg-bg-subtle/30" aria-label={s.season === 0 ? "Specials" : `Season ${s.season} episodes`}>
-                    {shown.map((e) => <EpisodeRow key={e.id} e={e} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
+                    {shown.map((e) => <EpisodeRow key={e.id} e={e} app={app.name} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
                       badges={<LangBadges unit={unitOfEpisode(e)} cov={cov.data} actions={actions} />}
                       onAsk={() => request({ label: code(e, title), episode_ids: [e.id] }, [e])} />)}
                   </ul>
@@ -227,7 +228,7 @@ function SeasonCounts({ s }: { s: Season }) {
   );
 }
 
-function EpisodeRow({ e, title, canAsk, busy, onAsk, badges }: { e: Episode; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
+function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
   const st = episodeState(e);
   const date = e.air_date ? new Date(e.air_date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
   return (
@@ -240,7 +241,7 @@ function EpisodeRow({ e, title, canAsk, busy, onAsk, badges }: { e: Episode; tit
       {badges}
       {st === "have" && <span className="flex items-center gap-1.5 text-xs text-ok"><CircleCheck className="size-3.5" />{[e.quality, e.size ? formatBytes(e.size) : null].filter(Boolean).join(" · ") || "On disk"}</span>}
       {st === "downloading" && e.download && (
-        <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")} title={e.download.messages?.join("\n") || undefined}>
+        <span className={cn("flex items-center gap-1.5 text-xs", e.download.attention ? "text-warn" : "text-sky-500")}>
           {e.download.attention ? <TriangleAlert className="size-3.5" /> : <Download className="size-3.5" />}
           {e.download.attention ? "Download needs attention" : e.download.state === "importPending" ? "Waiting to import" : `Downloading ${Math.round(e.download.progress ?? 0)}%`}
         </span>
@@ -250,6 +251,7 @@ function EpisodeRow({ e, title, canAsk, busy, onAsk, badges }: { e: Episode; tit
       {canAsk && askable(e) && (
         <Button size="sm" variant="ghost" onClick={onAsk} disabled={busy} aria-label={`Get ${code(e, title)}`}><Search /> Get</Button>
       )}
+      {st === "downloading" && e.download?.attention && <Reasons reasons={e.download.reasons} app={app} tone="warn" className="basis-full sm:ps-[3.25rem]" />}
     </li>
   );
 }

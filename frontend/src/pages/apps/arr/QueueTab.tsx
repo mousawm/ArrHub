@@ -10,6 +10,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Bar, Pill } from "@/components/widgets/primitives";
+import type { Reason } from "@/lib/reasons";
+import { Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
 import { cn, formatBytes } from "@/lib/utils";
 import { QueueRemoveDialog, useQueueGrab } from "./QueueRemove";
@@ -18,7 +20,7 @@ import { ScanResults } from "./ScanResults";
 export interface QueueItem {
   id: number; release: string; media_title: string; label: string; media_id: number | null; quality: string | null; languages: string[];
   size: number | null; size_left: number | null; progress: number | null; time_left: string | null; eta: string | null;
-  status: string; tracked_status: string; tracked_state: string; attention: boolean; messages: string[];
+  status: string; tracked_status: string; tracked_state: string; attention: boolean; messages: string[]; reasons?: Reason[];
   protocol: string | null; client: string | null; download_id: string | null; indexer: string | null; output_path: string | null; added: string | null;
 }
 
@@ -155,6 +157,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                             <span className="min-w-0">
                               <span className="block truncate font-medium">{i.media_title}{i.label && <span className="font-normal text-muted"> · {i.label}</span>}</span>
                               <span className="block truncate text-xs text-faint" title={i.release}>{i.release}</span>
+                              {!open && <Reasons reasons={i.reasons} brief tone={i.attention ? "warn" : "muted"} className="mt-1" />}
                             </span>
                           </button>
                         </td>
@@ -182,7 +185,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                       {open && (
                         <tr className="border-b border-border bg-bg-subtle/60">
                           <td colSpan={ro ? 8 : 9} className="px-10 py-3 text-xs">
-                            {i.messages.length > 0 && <ul className="mb-2 space-y-1">{i.messages.map((m, k) => <li key={k} className={cn("flex gap-1.5", i.attention ? "text-warn" : "text-muted")}><AlertTriangle className="mt-px size-3 shrink-0" />{m}</li>)}</ul>}
+                            <Reasons reasons={i.reasons} app={app.name} tone={i.attention ? "warn" : "muted"} className="mb-3" />
                             {i.download_id && !ro && (i.attention || importing === i.id) && (
                               <Button size="sm" className="mb-3" aria-expanded={importing === i.id} onClick={() => (importing === i.id ? setImporting(null) : importHere(i.id))}>
                                 {importing === i.id ? <><ChevronUp /> Hide files</> : <><Import /> Import manually</>}

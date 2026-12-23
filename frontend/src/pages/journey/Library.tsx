@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Clapperboard, Plus, RefreshCw, Search, TriangleAlert, Tv } from "lucide-react";
 import { journeyHref, SHELF, shelfOf, useJourneyLibrary, whereLabel, type LibraryTitle, type Shelf } from "@/lib/journey";
 import { appErr } from "@/lib/apps";
+import { AppErrors } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
@@ -95,11 +96,7 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
           </Chip>
         ))}
       </div>
-      {q.data.errors.length > 0 && (
-        <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-xs">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" /> Couldn't check {q.data.errors.map((e) => e.name).join(", ")}; some {noun} may be missing.
-        </p>
-      )}
+      <AppErrors errors={q.data.errors} what={`some ${noun} may be missing.`} />
       {shown.length === 0 ? (
         <EmptyState icon={kind === "movie" ? Clapperboard : Tv} title={items.length ? `No ${noun} match` : `No ${noun} in ${arr} yet`}>
           {items.length ? "Try another filter or search." : `Once ${arr} has ${noun}, they show up here.`}
@@ -142,6 +139,7 @@ function TitleCard({ t, kind, tab, back, multi }: { t: LibraryTitle; kind: "movi
         </div>
         <div className="flex flex-1 flex-col gap-1 p-2.5">
           <p className="line-clamp-2 text-sm font-medium leading-snug">{t.title}{t.year ? <span className="font-normal text-faint"> ({t.year})</span> : null}</p>
+          {way?.group === "attention" && way.detail && <p className={cn("line-clamp-4 break-words text-[11px] leading-snug", st?.text)} title={way.detail}>{way.detail}</p>}
           <div className="mt-auto flex flex-wrap items-center gap-1">
             <Pill tone={shelf.tone}>{shelf.label}{kind === "series" && shelf.label === SHELF.missing.label && c.missing ? ` ${c.missing}` : ""}</Pill>
             {what && <span className="text-[11px] text-faint tabular">{what}</span>}

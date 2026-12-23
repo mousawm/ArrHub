@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from ..reasons import explain_all, reason, short
 from .lingarr_settings import LingarrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event, info_section
 
@@ -125,7 +126,17 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
         return {"id": x.get("id"), "title": x.get("title"), "source": x.get("sourceLanguage"), "target": x.get("targetLanguage"),
                 "media_type": x.get("mediaType"), "media_id": x.get("mediaId"), "status": self._status(x.get("status")),
                 "created": x.get("createdAt"), "updated": x.get("updatedAt"), "completed": x.get("completedAt"),
-                "error": x.get("errorMessage"), "progress": x.get("progress")}
+                "error": x.get("errorMessage"), "progress": x.get("progress"),
+                "reasons": self._why(self._status(x.get("status")), x.get("errorMessage"))}
+
+    @staticmethod
+    def _why(status: str, error: str | None) -> list[dict]:
+        if status not in ("failed", "interrupted"):
+            return []
+        if error:
+            return explain_all([error], "Lingarr")
+        return [reason("Lingarr was stopped while it was translating.", "Resume it.") if status == "interrupted"
+                else reason("Lingarr didn't say why it failed.", "Open the job for its step-by-step history, or retry it.")]
 
     async def app_status(self) -> dict[str, Any]:
         r = await self.soft(info=self.get("/api/Version"), stats=self.get("/api/Statistics"), langs=self.languages(),
@@ -421,7 +432,7 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
             tr = items[key]["translations"]
             if not any(t["target"] == j.get("target") for t in tr):
                 tr.append({"job_id": j["id"], "target": j.get("target"), "source": j.get("source"), "status": j["status"],
-                           "progress": j.get("progress"), "error": j.get("error"), "updated": j.get("completed") or j.get("updated")})
+                           "progress": j.get("progress"), "error": j.get("error"), "reasons": j.get("reasons") or [], "updated": j.get("completed") or j.get("updated")})
         langs = r["langs"] or {}
         return {"media_id": _pick(m, "id") if m else None, "items": items, "targets": langs.get("target") or [], "sources": langs.get("source") or []}
 
@@ -433,5 +444,5 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
                 continue
             verb = "Translated" if j["status"] == "completed" else "Translation failed"
             out.append(event(j.get("completed") or j.get("updated"), "translated" if j["status"] == "completed" else "failed",
-                             j.get("title") or "Unknown", f"{verb} {j.get('source') or '?'} → {j.get('target') or '?'}", path=f"jobs?id={j['id']}"))
+                             j.get("title") or "Unknown", f"{verb} {j.get('source') or '?'} → {j.get('target') or '?'}" + (f": {short(j['reasons'])}" if j["reasons"] else ""), path=f"jobs?id={j['id']}"))
         return out

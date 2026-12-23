@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import type { Reason } from "./reasons";
 
 export interface MediaRef { type: "movie" | "series"; title?: string | null; tmdb?: number | null; tvdb?: number | null; imdb?: string | null; year?: number | null }
 export interface AppRef { id: number; name: string; type: string }
-export interface AppError extends AppRef { message: string }
+export interface AppError extends AppRef { message: string; reasons?: Reason[] }
 
 /** An item in the Sonarr/Radarr queue: enough to name it and remove it. */
 export interface QueueRef { id: number; media_title: string; label: string; release: string }
@@ -12,6 +13,8 @@ export type StepState = "done" | "active" | "waiting" | "failed" | "pending" | "
 export interface TimelineStep {
   key: string; state: StepState; title: string; detail: string; ts: string | null; app: AppRef | null;
   href: string | null; external: string | null; progress?: number | null;
+  /** Why it's a problem, or why it's taking long. */
+  reasons?: Reason[];
   /** Downloaded but not imported: where to import it by hand. */
   manual_import?: string | null;
   /** What the step can be acted on with, without opening the app it belongs to. */

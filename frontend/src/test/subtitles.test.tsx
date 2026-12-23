@@ -41,7 +41,7 @@ describe("Bazarr Wanted", () => {
 const jobs: JobPage = {
   total: 3, page: 1, page_size: 50, items: [
     { id: 11, title: "Dune", source: "en", target: "ar", media_type: "Movie", media_id: 4, status: "in_progress", created: null, updated: null, completed: null, error: null, progress: 42 },
-    { id: 10, title: "Dune", source: "en", target: "fr", media_type: "Movie", media_id: 4, status: "failed", created: null, updated: null, completed: null, error: "Rate limited", progress: null },
+    { id: 10, title: "Dune", source: "en", target: "fr", media_type: "Movie", media_id: 4, status: "failed", created: null, updated: null, completed: null, error: "Rate limited", reasons: [{ why: null, fix: null, said: "Rate limited" }], progress: null },
     { id: 9, title: "Severance - S02E03 - Who Is Alive?", source: "en", target: "ar", media_type: "Episode", media_id: 70, status: "completed", created: null, updated: null, completed: "2024-01-01T00:00:00Z", error: null, progress: null },
   ],
 };

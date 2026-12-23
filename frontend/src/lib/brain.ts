@@ -4,6 +4,7 @@ import { Captions, ClipboardX, HardDrive, ListPlus, MonitorPlay, RefreshCcwDot, 
 import { api } from "./api";
 import { appErr } from "./apps";
 import type { AppRef, MediaRef } from "./crossapp";
+import type { Reason } from "./reasons";
 
 export type Mode = "off" | "ask" | "auto";
 export const MODES: { value: Mode; label: string }[] = [{ value: "off", label: "Off" }, { value: "ask", label: "Ask me" }, { value: "auto", label: "Automatic" }];
@@ -21,7 +22,7 @@ export interface Rule {
 }
 export interface Decision {
   id: number; ts: string; rule: string; rule_label: string; status: "suggested" | "done" | "failed" | "dismissed"; title: string; action: string; reason: string; automatic: boolean;
-  app: AppRef | null; error: string | null; destructive: boolean; size: number | null; image: string | null; timeline: MediaRef | null; details: string[];
+  app: AppRef | null; error: string | null; reasons?: Reason[]; destructive: boolean; size: number | null; image: string | null; timeline: MediaRef | null; details: string[];
 }
 export interface Totals { days: number; actions: number; by_rule: Record<string, number>; freed: number; waiting: number; failed: number }
 export interface BrainState {

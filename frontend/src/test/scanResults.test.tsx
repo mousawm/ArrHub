@@ -47,6 +47,12 @@ describe("Scan results open under their line", () => {
     expect(scans).toEqual(["D2", "D1"]);
   });
 
+  it("saying that nothing stops the import when nothing does", async () => {
+    const user = userEvent.setup(); open("import", [item(1)]);
+    await user.click(within(line("S01E01")).getByRole("button", { name: "Scan" }));
+    expect(await screen.findByText(/Sonarr can read this file and knows what it is/)).toBeInTheDocument();
+  });
+
   it("once for a season pack, under the line that was clicked", async () => {
     const user = userEvent.setup(); open("import", [item(1, { download_id: "P" }), item(2, { download_id: "P" })]);
     await user.click(within(line("S01E02")).getByRole("button", { name: "Scan" }));

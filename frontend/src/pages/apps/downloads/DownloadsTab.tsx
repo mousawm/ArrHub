@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Reasons } from "@/components/Reasons";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
 import { cn, formatBytes, formatEta, formatSpeed } from "@/lib/utils";
@@ -300,6 +301,7 @@ export function DownloadsTab({ app }: { app: Integration }) {
                         )}
                       </div>
                     </div>
+                    {!!i.reasons?.length && <div className="px-2 pb-2 ps-[3.9rem]"><Reasons reasons={i.reasons} app={app.name} brief={!open} tone={i.group === "error" ? "err" : "warn"} className="max-w-3xl max-sm:max-w-[15rem]" /></div>}
                     {open && (
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-1 bg-bg-subtle/60 px-12 py-3 text-xs text-muted sm:grid-cols-4">
                         {isQb ? (

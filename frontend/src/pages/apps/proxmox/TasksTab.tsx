@@ -6,6 +6,7 @@ import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Reasons } from "@/components/Reasons";
 import { Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
 import { cn, timeAgo } from "@/lib/utils";
@@ -49,11 +50,12 @@ export function PveTasksTab({ app }: { app: Integration }) {
               <li key={t.upid} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">{t.label}{t.id ? <span className="font-normal text-muted"> · {t.guest ? `${t.guest} (${t.id})` : t.id}</span> : null}</p>
-                  <p className="truncate text-xs text-faint">{t.node} · {t.user}{t.state === "error" || t.state === "warning" ? ` · ${t.status}` : ""}</p>
+                  <p className="truncate text-xs text-faint">{t.node} · {t.user}</p>
                 </div>
                 <span className="w-20 text-end text-xs tabular text-faint">{duration(t.start, t.end) ?? ""}</span>
                 <time dateTime={t.start ?? undefined} title={t.start ? new Date(t.start).toLocaleString() : undefined} className="w-20 text-end text-xs text-muted">{timeAgo(t.start)}</time>
                 <span className="w-24 text-end">{STATE[t.state]}</span>
+                <Reasons reasons={t.reasons} app={app.name} tone={t.state === "error" ? "err" : "warn"} className="basis-full" />
               </li>
             ))}
           </ul>

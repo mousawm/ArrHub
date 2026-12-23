@@ -71,7 +71,7 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
         return {
             "movies": len(movies) if movies is not None else None,
             "missing": sum(1 for m in movies if m.get("monitored") and not m.get("hasFile") and m.get("isAvailable")) if movies is not None else None,
-            "queue": summarize_queue(common["queue"]),
+            "queue": summarize_queue(common["queue"], self.meta.name),
             "upcoming_count": len(upcoming) if r["calendar"] is not None else None,
             "upcoming": upcoming[:5],
             "health": summarize_health(common["health"]),

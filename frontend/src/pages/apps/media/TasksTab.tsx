@@ -8,6 +8,7 @@ import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Reasons } from "@/components/Reasons";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { EmptyState } from "@/components/States";
 import { timeAgo } from "@/lib/utils";
@@ -51,9 +52,9 @@ export function TasksTab({ app }: { app: Integration }) {
                       : t.next_run || t.next_run_in ? null
                       : <Pill><CircleDashed className="size-3" />{st ? st : "Not run yet"}</Pill>}
                     {!running && (t.next_run_in || t.next_run) && <p className="mt-1 text-faint">Next run {t.next_run_in ? `in ${t.next_run_in}` : new Date(t.next_run!).toLocaleString()}</p>}
-                    {t.last?.error && <p className="mt-1 truncate text-err" title={t.last.error}>{t.last.error}</p>}
                   </div>
                   {!ro && <Button size="sm" variant="secondary" disabled={running || !t.runnable || (run.isPending && run.variables?.id === t.id)} onClick={() => run.mutate(t)} aria-label={`Run ${t.name}`}><Play /> Run now</Button>}
+                  {!running && <Reasons reasons={t.last?.reasons} app={app.name} className="-mt-2 basis-full" />}
                 </li>
               );
             })}

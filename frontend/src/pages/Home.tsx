@@ -173,7 +173,7 @@ function Issues() {
                 <SeverityIcon severity={a.severity} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{a.title}</p>
-                  {a.message && <p className="truncate text-xs text-muted">{a.message}</p>}
+                  {a.message && <p className="line-clamp-3 whitespace-pre-line break-words text-xs text-muted">{a.message}</p>}
                 </div>
                 <span className="shrink-0 text-xs text-faint">{timeAgo(utc(a.first_seen))}</span>
               </Link>

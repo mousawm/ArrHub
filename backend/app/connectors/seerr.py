@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any
 
+from ..reasons import explain, reason
 from .seerr_settings import SeerrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section, ref
 
@@ -78,6 +79,41 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
             "tmdb_id": media.get("tmdbId"), "tvdb_id": media.get("tvdbId"), "media_id": media.get("id"),
         }
 
+    async def _with_reasons(self, requests: list[dict]) -> list[dict]:
+        """Why a request was declined or failed. Seerr keeps no reason on the request itself, but it logs what went wrong
+        when it sent the title to Sonarr or Radarr."""
+        failed = [q for q in requests if q["status"] == "failed"]
+        rows: list[dict] = []
+        if failed:
+            async def load() -> list[dict]:
+                data = await self.get("/api/v1/settings/logs", params={"take": 100, "skip": 0, "filter": "warn"}, retry=False)
+                return [x for x in (data or {}).get("results") or [] if isinstance(x, dict)]
+            try:
+                rows = await self.memoized("problem-logs", 120, load)
+            except ConnectorError:
+                pass
+        for q in requests:
+            if q["status"] == "declined":
+                q["reasons"] = [reason(f"{q.get('modified_by') or 'An admin'} declined it in Seerr.", "Request it again, or add it to Sonarr or Radarr directly.")]
+            elif q["status"] == "failed":
+                q["reasons"] = [self._send_failed(q, rows)]
+            else:
+                q["reasons"] = []
+        return requests
+
+    @staticmethod
+    def _send_failed(q: dict, rows: list[dict]) -> dict:
+        app = "Sonarr" if q.get("type") == "tv" else "Radarr"
+        hit = next((x for x in rows if isinstance(x.get("data"), dict) and x["data"].get("requestId") == q["id"]), None)
+        said = None
+        if hit:
+            near = [x for x in rows if x.get("label") == app and str(x.get("timestamp") or "")[:16] == str(hit.get("timestamp") or "")[:16]]
+            said = next((str(x["data"]["errorMessage"]) for x in [hit, *near] if isinstance(x.get("data"), dict) and x["data"].get("errorMessage")), None) \
+                or str(hit.get("message") or "") or None
+        known = explain(said, app)
+        return reason(f"Seerr couldn't hand it to {app}." + (f" {known['why']}" if known["why"] else ""),
+                      f"Test {app} in Seerr (Settings → Services), then retry the request there or add the title to {app} directly.", said)
+
     async def fetch_summary(self) -> dict[str, Any]:
         r = await self.soft(
             count=self.get("/api/v1/request/count"),
@@ -99,7 +135,7 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
         if r["data"] is None:
             raise ConnectorError("bad_response", "; ".join(self.partial_errors) or "Couldn't list requests")
         info = r["data"].get("pageInfo") or {}
-        items = await self._enrich([self._request(q) for q in r["data"].get("results") or []])
+        items = await self._with_reasons(await self._enrich([self._request(q) for q in r["data"].get("results") or []]))
         return {"items": items, "page": page, "pages": info.get("pages") or 1, "total": info.get("results", len(items)),
                 "counts": r["count"] or {}}
 
@@ -212,7 +248,8 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
         mi = d.get("mediaInfo") or {}
         reqs = [{"id": r.get("id"), "status": REQUEST_STATUS.get(r.get("status"), "unknown"), "is4k": bool(r.get("is4k")),
                  "requested_by": (r.get("requestedBy") or {}).get("displayName"), "modified_by": (r.get("modifiedBy") or {}).get("displayName"),
-                 "created_at": r.get("createdAt"), "updated_at": r.get("updatedAt")} for r in mi.get("requests") or []]
+                 "created_at": r.get("createdAt"), "updated_at": r.get("updatedAt"), "type": kind} for r in mi.get("requests") or []]
+        await self._with_reasons(reqs)
         date = d.get("releaseDate") or d.get("firstAirDate") or ""
         return {"title": d.get("title") or d.get("name"), "year": int(date[:4]) if date[:4].isdigit() else None,
                 "poster": poster(d.get("posterPath")), "overview": (d.get("overview") or "")[:600],
@@ -238,12 +275,12 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:
         data = await self.get("/api/v1/request", params={"take": limit, "skip": 0, "filter": "all", "sort": "modified"})
-        rows = await self._enrich([self._request(q) for q in (data or {}).get("results") or []])
+        rows = await self._with_reasons(await self._enrich([self._request(q) for q in (data or {}).get("results") or []]))
         out = []
         for r in rows:
             name = r.get("title") or f"{'Series' if r['type'] == 'tv' else 'Movie'} #{r['id']}"
             tl = ref(r["type"], r.get("title"), r.get("tmdb_id"), r.get("tvdb_id"), None, r.get("year"))
-            extra = {"image": r.get("poster"), "media_status": r.get("media_status"), "request_status": r.get("status")}
+            extra = {"image": r.get("poster"), "media_status": r.get("media_status"), "request_status": r.get("status"), "reasons": r["reasons"]}
             out.append(event(r["created_at"], "requested", name, f"by {r.get('requested_by') or 'someone'}", path="requests", timeline=tl) | extra)
             if r["status"] in ("approved", "declined") and r.get("updated_at"):
                 out.append(event(r["updated_at"], r["status"], name, f"by {r.get('modified_by') or 'an admin'}", path="requests", timeline=tl) | extra)

@@ -11,6 +11,7 @@ import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import { appErr } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
+import { AppErrors, Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
@@ -148,11 +149,7 @@ function Overview() {
           </div>
           <Button size="sm" variant="ghost" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh"><RefreshCw className={cn(q.isFetching && "animate-spin")} /></Button>
         </div>
-        {q.data && q.data.errors.length > 0 && (
-          <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-xs">
-            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" /> Couldn't check {q.data.errors.map((e) => e.name).join(", ")}; some titles may be missing.
-          </p>
-        )}
+        <AppErrors errors={q.data?.errors} what="some titles may be missing." />
       </div>
       {q.isLoading ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-36 rounded-2xl" />)}</div>
@@ -260,7 +257,7 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
           <st.icon className={cn("size-3.5 shrink-0", i.state === "active" && "animate-spin [animation-duration:2.5s]")} />
           <span className="min-w-0 truncate">{whereLabel(i)}</span>
         </p>
-        {i.detail && <p className="mt-1 line-clamp-2 break-words text-xs text-muted">{i.detail}</p>}
+        {i.detail && <p className={cn("mt-1 break-words text-xs text-muted", i.group !== "attention" && i.state !== "failed" && "line-clamp-2")}>{i.detail}</p>}
         {i.progress != null && i.state === "active" && <Bar value={i.progress} accent={accent || "#0ea5e9"} label={`${i.title} progress`} className="mt-2" />}
         <div className="mt-2 flex items-center gap-2">
           <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${stages.filter((s, n) => n === at || passed(s.key, n)).length} of ${stages.length} steps`}>
@@ -306,7 +303,8 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const s = stages[open];
   const accent = (id: number) => integrations.find((i) => i.id === id)?.accent ?? "";
   const summary = stages.length ? journeySummary(stages, r.type === "series" ? t.meta.arr_items?.[0]?.missing ?? 0 : 0) : null;
-  const hint = s ? stageHint(s, names) : "";
+  // a problem that says what to do about itself doesn't need the general advice as well
+  const hint = s && !(s.state === "failed" && s.steps.some((x) => x.state === "failed" && x.reasons?.some((w) => w.fix))) ? stageHint(s, names) : "";
   return (
     <div className="space-y-5">
       <Link to={back != null ? `/journey${back}` : from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
@@ -328,11 +326,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
         </div>
       </Card>
 
-      {t.errors.length > 0 && (
-        <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-sm">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" /> Couldn't check {t.errors.map((e) => e.name).join(", ")}, so some steps may be missing.
-        </p>
-      )}
+      <AppErrors errors={t.errors} what="some steps may be missing." />
 
       {stages.length === 0 ? (
         <EmptyState icon={Route} title="No apps to follow it through">Add Sonarr or Radarr (and optionally Seerr, a download client, Bazarr and a media server) to see the journey.</EmptyState>
@@ -386,6 +380,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                           {x.ts && <time dateTime={x.ts} title={new Date(x.ts).toLocaleString()} className="ms-auto text-xs text-faint tabular">{timeAgo(x.ts)}</time>}
                         </div>
                         {x.detail && <p className="mt-0.5 break-words text-muted">{x.detail}</p>}
+                        <Reasons reasons={x.reasons} app={x.app?.name} tone={x.state === "failed" ? "err" : "warn"} className="mt-1.5 text-[13px]" />
                         {x.progress != null && x.state === "active" && <Bar value={x.progress} accent="#0ea5e9" label={`${x.title} progress`} className="mt-2 max-w-sm" />}
                         {(x.app || (x.external && x.key === "available")) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
