@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, ClassVar
 
 from ..reasons import explain_all
+from ..redact import mask_secrets
 from .base import BaseConnector, ConnectorError
 
 
@@ -53,13 +54,13 @@ class ServarrConnector(BaseConnector):
         return {
             "system": {k: st.get(k) for k in ("version", "branch", "osName", "osVersion", "isDocker", "runtimeVersion",
                                                "databaseType", "startTime", "appData", "urlBase", "authentication", "instanceName")},
-            "health": [{"type": h.get("type"), "source": h.get("source"), "message": h.get("message"), "wiki_url": h.get("wikiUrl")}
+            "health": [{"type": h.get("type"), "source": h.get("source"), "message": mask_secrets(h.get("message")), "wiki_url": h.get("wikiUrl")}
                        for h in (r["health"] or [])] if isinstance(r["health"], list) else None,
             "disks": [{"path": d.get("path"), "label": d.get("label"), "free": d.get("freeSpace"), "total": d.get("totalSpace")}
                       for d in (r.get("disks") or [])] if isinstance(r.get("disks"), list) else None,
             "root_folders": summarize_storage(r.get("roots"), r.get("disks")),
             "logs": [{"time": x.get("time"), "level": (x.get("level") or "").lower(), "logger": x.get("logger"),
-                      "message": x.get("message"), "exception": (x.get("exception") or "")[:2000]}
+                      "message": mask_secrets(x.get("message")), "exception": mask_secrets(x.get("exception") or "")[:2000]}
                      for x in logs if (x.get("level") or "").lower() in LOG_LEVELS][:30],
             "update": {"available": available.get("version") if available else None,
                        "installed": installed.get("version") if installed else st.get("version"),
@@ -103,7 +104,7 @@ class ServarrConnector(BaseConnector):
     async def logs(self, page_size: int = 200) -> list[dict[str, Any]]:
         data = await self.get(f"{self.api_prefix}/log", params={"page": 1, "pageSize": min(page_size, 500), "sortKey": "time", "sortDirection": "descending"})
         return [{"time": x.get("time"), "level": (x.get("level") or "").lower(), "logger": x.get("logger"),
-                 "message": x.get("message"), "exception": (x.get("exception") or "")[:4000]} for x in (data or {}).get("records") or []]
+                 "message": mask_secrets(x.get("message")), "exception": mask_secrets(x.get("exception") or "")[:4000]} for x in (data or {}).get("records") or []]
 
     # ---- commands ------------------------------------------------------------
     async def run_action(self, action: str, ids: list[int] | None = None) -> dict[str, Any]:
@@ -125,7 +126,7 @@ class ServarrConnector(BaseConnector):
     @staticmethod
     def _command(c: dict) -> dict[str, Any]:
         return {"id": c.get("id"), "name": c.get("name"), "status": c.get("status"), "result": c.get("result"),
-                "message": c.get("message") or (c.get("body") or {}).get("completionMessage"),
+                "message": mask_secrets(c.get("message") or (c.get("body") or {}).get("completionMessage")),
                 "queued": c.get("queued"), "started": c.get("started"), "ended": c.get("ended")}
 
 
@@ -140,7 +141,7 @@ def iso(dt: datetime) -> str:
 def summarize_health(items: Any) -> list[dict]:
     if not isinstance(items, list):
         return []
-    return [{"type": h.get("type"), "source": h.get("source"), "message": h.get("message"), "wiki_url": h.get("wikiUrl")}
+    return [{"type": h.get("type"), "source": h.get("source"), "message": mask_secrets(h.get("message")), "wiki_url": h.get("wikiUrl")}
             for h in items if h.get("type") in ("warning", "error")]
 
 
@@ -150,7 +151,7 @@ def messages(r: dict) -> list[str]:
     out = [r["errorMessage"]] if r.get("errorMessage") else []
     for s in r.get("statusMessages") or []:
         out += s.get("messages") or ([s["title"]] if s.get("title") else [])
-    return list(dict.fromkeys(m for m in out if m))
+    return list(dict.fromkeys(mask_secrets(m) for m in out if m))
 
 
 def summarize_queue(q: Any, app: str = "The app") -> dict:

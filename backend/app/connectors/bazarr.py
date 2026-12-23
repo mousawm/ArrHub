@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from ..reasons import explain_all, reason
+from ..redact import mask_secrets
 from .bazarr_settings import BazarrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, info_section, iso_ts
 
@@ -80,7 +81,7 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
         s = (r["status"] or {}).get("data") or {} if isinstance(r["status"], dict) else {}
         b = r["badges"] if isinstance(r["badges"], dict) else {}
         health = (r["health"] or {}).get("data") if isinstance(r["health"], dict) else None
-        notices = [{"tone": "warn", "text": f"{h.get('object')}: {h.get('issue')}" if h.get("object") else str(h.get("issue"))} for h in health or [] if isinstance(h, dict)]
+        notices = [{"tone": "warn", "text": mask_secrets(f"{h.get('object')}: {h.get('issue')}" if h.get("object") else str(h.get("issue")))} for h in health or [] if isinstance(h, dict)]
         if b.get("sonarr_signalr") not in (None, "", "LIVE") and s.get("sonarr_version"):
             notices.append({"tone": "info", "text": f"Bazarr's live connection to Sonarr is {str(b['sonarr_signalr']).lower()}; changes reach Bazarr on its next sync."})
         if b.get("radarr_signalr") not in (None, "", "LIVE") and s.get("radarr_version"):
@@ -148,7 +149,7 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
             if st not in ("pending", "running"):
                 continue
             mx = j.get("progress_max") or 0
-            out.append({"id": j.get("job_id"), "name": j.get("job_name"), "status": st, "message": j.get("progress_message"),
+            out.append({"id": j.get("job_id"), "name": j.get("job_name"), "status": st, "message": mask_secrets(j.get("progress_message")),
                         "progress": round(100 * (j.get("progress_value") or 0) / mx) if mx and j.get("is_progress") else None})
         return out
 
@@ -217,7 +218,7 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
         data = await self.get("/api/system/logs")
         rows = (data or {}).get("data") or []
         out = [{"time": x.get("timestamp"), "level": {"warning": "warn", "critical": "fatal"}.get(str(x.get("type") or "").lower(), str(x.get("type") or "").lower()),
-                "logger": "", "message": x.get("message") or "", "exception": (x.get("exception") or "")[:4000]} for x in rows]
+                "logger": "", "message": mask_secrets(x.get("message") or ""), "exception": mask_secrets(x.get("exception") or "")[:4000]} for x in rows]
         out.reverse()  # Bazarr returns oldest first
         return out[:limit]
 

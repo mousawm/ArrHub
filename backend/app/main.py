@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .db import init_db
+from .redact import MaskingFormatter
 from .routers import (alerts, apps, arr_settings, auth, backup, brain, connect, crossapp, discover, home, integrations, lists, notifications, system, trash,
                       updates)
 from .services.alerts import run_alerts
@@ -18,7 +19,9 @@ from .services.trash.runs import runner as trash_runner
 from .services.updates import finish_pending, scheduler as update_scheduler
 
 settings = get_settings()
-logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(MaskingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+logging.basicConfig(level=settings.log_level.upper(), handlers=[_log_handler])
 logging.getLogger("httpx").setLevel(logging.WARNING)  # never log request URLs (SABnzbd keys live in query)
 
 

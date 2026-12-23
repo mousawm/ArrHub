@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from ..reasons import explain_all, reason, short
+from ..redact import mask_secrets
 from .lingarr_settings import LingarrSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event, info_section
 
@@ -126,7 +127,7 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
         return {"id": x.get("id"), "title": x.get("title"), "source": x.get("sourceLanguage"), "target": x.get("targetLanguage"),
                 "media_type": x.get("mediaType"), "media_id": x.get("mediaId"), "status": self._status(x.get("status")),
                 "created": x.get("createdAt"), "updated": x.get("updatedAt"), "completed": x.get("completedAt"),
-                "error": x.get("errorMessage"), "progress": x.get("progress"),
+                "error": mask_secrets(x.get("errorMessage")), "progress": x.get("progress"),
                 "reasons": self._why(self._status(x.get("status")), x.get("errorMessage"))}
 
     @staticmethod
@@ -191,9 +192,9 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
     async def job_detail(self, job_id: int) -> dict[str, Any]:
         d = await self.get(f"/api/TranslationRequest/{int(job_id)}")
         out = self._job(d)
-        out["events"] = [{"ts": e.get("createdAt"), "status": self._status(e.get("status")), "message": e.get("message")}
+        out["events"] = [{"ts": e.get("createdAt"), "status": self._status(e.get("status")), "message": mask_secrets(e.get("message"))}
                          for e in d.get("events") or []]
-        out["stack"] = (d.get("stackTrace") or "")[:4000] or None
+        out["stack"] = mask_secrets(d.get("stackTrace") or "")[:4000] or None
         out["source_file"] = d.get("subtitleToTranslate")
         out["translated_file"] = d.get("translatedSubtitle")
         return out
@@ -205,7 +206,7 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
         # The endpoints bind a full TranslationRequest (required members), but only use its id.
         body = {k: d.get(k) for k in ("id", "jobId", "mediaId", "title", "sourceLanguage", "targetLanguage", "mediaType", "status")}
         resp = await self.request("POST", f"/api/TranslationRequest/{action}", json=body, expect_json=False)
-        return {"job": self._job(d), "message": resp.text.strip().strip('"')[:300]}
+        return {"job": self._job(d), "message": mask_secrets(resp.text.strip().strip('"'))[:300]}
 
     async def stats(self, days: int = 30) -> dict[str, Any]:
         days = max(1, min(int(days), 365))
@@ -364,7 +365,7 @@ class LingarrConnector(LingarrSettingsMixin, BaseConnector):
     def _log(j: dict) -> dict[str, Any]:
         level = str(_pick(j, "LogLevelString") or "").lower()
         return {"time": _pick(j, "Timestamp"), "level": LEVELS.get(level, level or "info"),
-                "logger": _pick(j, "FormattedSource", "Category") or "", "message": _pick(j, "Message") or ""}
+                "logger": _pick(j, "FormattedSource", "Category") or "", "message": mask_secrets(_pick(j, "Message") or "")}
 
     async def log_stream(self) -> AsyncIterator[dict[str, Any]]:
         """Relay Lingarr's SSE log stream (GET /api/Logs/stream: 100 recent entries, then new ones every ~2 s)."""

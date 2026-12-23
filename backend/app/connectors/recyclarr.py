@@ -16,6 +16,7 @@ import asyncio
 import re
 from typing import Any
 
+from ..redact import mask_secrets
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FieldSpec, event, info_section
 
 ID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
@@ -78,7 +79,7 @@ def _outcomes(xs: Any) -> list[dict[str, Any]]:
         if not isinstance(o, dict):
             continue
         subj = o.get("subject") or {}
-        out.append({"severity": o.get("severity") or "info", "message": o.get("message") or o.get("code") or "",
+        out.append({"severity": o.get("severity") or "info", "message": mask_secrets(o.get("message") or o.get("code") or ""),
                     "blocking": bool(o.get("blocking")), "subject": subj.get("name") if isinstance(subj, dict) else None})
     return out
 
@@ -329,7 +330,7 @@ class RecyclarrConnector(BaseConnector):
 
     async def diagnostics(self) -> list[dict[str, Any]]:
         d = await self.get("/api/v1/diagnostics")
-        return [{"id": x.get("id"), "code": x.get("code"), "severity": x.get("severity") or "info", "message": x.get("message") or ""}
+        return [{"id": x.get("id"), "code": x.get("code"), "severity": x.get("severity") or "info", "message": mask_secrets(x.get("message") or "")}
                 for x in (d or {}).get("diagnostics") or [] if isinstance(x, dict)]
 
     async def instances(self) -> list[dict[str, Any]]:

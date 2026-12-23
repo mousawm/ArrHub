@@ -18,6 +18,8 @@ from typing import Any, ClassVar, Literal
 import httpx
 from pydantic import BaseModel
 
+from ..redact import mask_secrets
+
 log = logging.getLogger("arrhub.connectors")
 
 Section = Literal["media", "indexers", "requests", "infrastructure"]
@@ -137,7 +139,10 @@ class TestResult(BaseModel):
 
 
 class ConnectorError(Exception):
+    """The message often quotes the app, so credentials are masked here, for everything that shows, stores or logs it."""
+
     def __init__(self, kind: ErrorKind, message: str, status_code: int | None = None) -> None:
+        message = mask_secrets(message)
         super().__init__(message)
         self.kind, self.message, self.status_code = kind, message, status_code
 
@@ -238,7 +243,7 @@ class BaseConnector:
             if msg:
                 raise ConnectorError("validation", msg, 400)
         if resp.status_code >= 400:
-            raise ConnectorError("bad_response", f"HTTP {resp.status_code}: {resp.text[:200]}", resp.status_code)
+            raise ConnectorError("bad_response", f"HTTP {resp.status_code}: {mask_secrets(resp.text)[:200]}", resp.status_code)
         if not expect_json:
             return resp
         try:
@@ -276,7 +281,7 @@ class BaseConnector:
         out: dict[str, Any] = {}
         for k, r in zip(keys, results):
             if isinstance(r, BaseException):
-                msg = r.message if isinstance(r, ConnectorError) else f"{r.__class__.__name__}: {r}"
+                msg = r.message if isinstance(r, ConnectorError) else mask_secrets(f"{r.__class__.__name__}: {r}")
                 self.partial_errors.append(f"{k}: {msg}")
                 log.debug("%s partial failure %s: %s", self.meta.type, k, msg)
                 out[k] = None
@@ -298,7 +303,7 @@ class BaseConnector:
             error = e.message
         except Exception as e:  # noqa: BLE001
             log.exception("Connector %s summary failed", self.meta.type)
-            error = f"{e.__class__.__name__}: {e}"
+            error = mask_secrets(f"{e.__class__.__name__}: {e}")
         finally:
             await self.aclose()
         return res, summary, error
@@ -316,7 +321,7 @@ class BaseConnector:
             return TestResult(ok=False, latency_ms=_ms(start), error_kind=e.kind, message=e.message, hint=ERROR_HINTS[e.kind])
         except Exception as e:  # noqa: BLE001 - never let a connector crash the caller
             log.exception("Connector %s test failed", self.meta.type)
-            return TestResult(ok=False, latency_ms=_ms(start), error_kind="unknown", message=str(e) or e.__class__.__name__,
+            return TestResult(ok=False, latency_ms=_ms(start), error_kind="unknown", message=mask_secrets(str(e)) or e.__class__.__name__,
                               hint=ERROR_HINTS["unknown"])
         finally:
             if close:

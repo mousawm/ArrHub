@@ -11,6 +11,7 @@ import time
 from typing import Any, ClassVar
 
 from ..reasons import explain, explain_all, reason
+from ..redact import mask_secrets
 from .arr import ServarrConnector, messages
 from .arr_automation import ArrAutomationMixin
 from .arr_settings import ArrSettingsMixin
@@ -274,7 +275,7 @@ def _history_detail(kind: str, h: dict) -> str:
         dest = (d.get("importedPath") or "").rsplit("/", 1)[-1]
         return " · ".join(b for b in (q, dest) if b)
     if kind == "failed":
-        return str(d.get("message") or "Download failed")
+        return mask_secrets(str(d.get("message") or "Download failed"))
     return h.get("sourceTitle") or ""
 
 
@@ -390,7 +391,7 @@ class TimelineMixin:
                   (wanted and name in ("MissingEpisodeSearch", "CutoffUnmetEpisodeSearch", "MissingMoviesSearch", "CutoffUnmetMoviesSearch"))
             if hit:
                 return {"name": name, "status": str(c.get("status")).lower(), "started": c.get("started") or c.get("queued"),
-                        "message": c.get("message")}
+                        "message": mask_secrets(c.get("message"))}
         return None
 
     async def queue_for(self: Any, item_id: int) -> list[dict]:

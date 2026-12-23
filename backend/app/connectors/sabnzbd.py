@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..reasons import explain, explain_all, reason
+from ..redact import mask_secrets
 from .sabnzbd_settings import SABnzbdSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, how_far
 
@@ -118,11 +119,11 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
         for s in h.get("slots") or []:
             completed = s.get("completed")
             items.append({
-                "id": s.get("nzo_id"), "name": s.get("name"), "status": s.get("status"), "fail_message": s.get("fail_message") or "",
+                "id": s.get("nzo_id"), "name": s.get("name"), "status": s.get("status"), "fail_message": mask_secrets(s.get("fail_message") or ""),
                 "reasons": self._failed(s),
                 "category": s.get("category") if s.get("category") not in (None, "*") else "", "size": s.get("bytes"),
                 "completed": datetime.fromtimestamp(completed, timezone.utc).isoformat() if completed else None,
-                "download_time": s.get("download_time"), "storage": s.get("storage"), "action": s.get("action_line") or "",
+                "download_time": s.get("download_time"), "storage": s.get("storage"), "action": mask_secrets(s.get("action_line") or ""),
             })
         return {"items": items, "day_size": h.get("day_size"), "week_size": h.get("week_size"), "total_size": h.get("total_size")}
 
