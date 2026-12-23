@@ -72,6 +72,7 @@ async def test_jellyfin_libraries_counts_and_scan():
 
     def items(req):
         t = req.url.params.get("IncludeItemTypes")
+        assert req.url.params["CollapseBoxSetItems"] == "false"  # or everything in a collection is left out of the count
         return httpx.Response(200, json={"TotalRecordCount": {"Movie": 900, "Series": 180, "Episode": 7000}[t]})
     respx.get(f"{J}/Items").mock(side_effect=items)
     libs = await jf().libraries()
