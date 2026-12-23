@@ -54,7 +54,7 @@ class World:
         m.get(f"{Q}/torrents/categories").respond(json={})
         m.get(f"{Q}/torrents/info").mock(side_effect=lambda q: ok(self.torrents))
         m.post(f"{Q}/torrents/delete").mock(side_effect=self._torrent)
-        m.get(f"{J}/Items").mock(side_effect=lambda q: ok({"Items": [x for x in self.jelly if x["Id"] in q.url.params.get("Ids", x["Id"]).split(",")]}))
+        m.get(f"{J}/Items").mock(side_effect=self._items)
         m.delete(url__regex=rf"{J}/Items/\w+$").mock(side_effect=lambda q: self._do("jellyfin " + q.url.path.split("/")[-1], 204))
         m.post(f"{J}/Library/Media/Updated").mock(side_effect=lambda q: self._do("jellyfin told", 204))
 
@@ -63,6 +63,12 @@ class World:
             return httpx.Response(500, text="nope")
         self.log.append(what)
         return httpx.Response(code)
+
+    def _items(self, q):
+        """Like the real one: a title in a collection is only listed when it's asked not to list the collection instead."""
+        p = q.url.params
+        apart = "Ids" in p or p.get("CollapseBoxSetItems") == "false"
+        return ok({"Items": [x for x in self.jelly if x["Id"] in p.get("Ids", x["Id"]).split(",") and (apart or not x.get("in_collection"))]})
 
     def _movie(self, q):
         i = int(q.url.path.split("/")[-1])
@@ -99,6 +105,12 @@ def test_the_plan_lists_only_this_title_and_changes_nothing(world):
     assert p["items"][1]["detail"] == "/movies/Dune (2021)" and "Mona" in p["items"][2]["detail"]
     assert [f["app"]["type"] for f in p["follows"]] == ["jellyfin"]  # its entry goes with the files
     assert not any(k.startswith("_") for x in [p, *p["items"], *p["follows"]] for k in x)
+
+
+def test_jellyfin_is_found_when_the_title_is_in_a_collection(world):
+    world.jelly[0]["in_collection"] = True
+    assert [f["app"]["type"] for f in world.plan()["follows"]] == ["jellyfin"]
+    assert world.run().json()["ok"] and "jellyfin told" in world.log
 
 
 def test_everything_goes_in_order_and_the_other_dune_stays(world):

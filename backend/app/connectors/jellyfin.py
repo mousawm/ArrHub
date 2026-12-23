@@ -8,6 +8,8 @@ from .media_server import is_lan, quality_label, stream_totals
 
 WHERE = "In Jellyfin: Dashboard → Advanced → API Keys → '+' to create a key named ArrHub."
 ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+# asked with an API key, Jellyfin lists a collection instead of the titles in it unless it's told not to
+EACH_TITLE = {"Recursive": "true", "CollapseBoxSetItems": "false"}
 LOG_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,128}\.(log|txt)$")
 TICKS = 10_000  # 100ns ticks -> ms
 METHODS = {"DirectPlay": "direct_play", "DirectStream": "direct_stream", "Transcode": "transcode"}
@@ -89,7 +91,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
         r = await self.soft(
             sessions=self.get("/Sessions", params={"activeWithinSeconds": 960}),
             counts=self.memoized("counts", 600, lambda: self.get("/Items/Counts")),
-            latest=self.get("/Items", params={"SortBy": "DateCreated", "SortOrder": "Descending", "Recursive": "true",
+            latest=self.get("/Items", params={**EACH_TITLE, "SortBy": "DateCreated", "SortOrder": "Descending",
                                               "IncludeItemTypes": "Movie,Series,Episode", "Limit": 8, "Fields": "DateCreated",
                                               "ImageTypeLimit": 1, "EnableImageTypes": "Primary"}),
         )
@@ -124,7 +126,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
             out = {}
             for f in folders or []:
                 kind = (f.get("CollectionType") or "").lower()
-                params = {"ParentId": f.get("ItemId"), "Recursive": "true", "Limit": 0}
+                params = {**EACH_TITLE, "ParentId": f.get("ItemId"), "Limit": 0}
                 if COUNT_TYPES.get(kind):
                     params["IncludeItemTypes"] = COUNT_TYPES[kind]
                 res = await self.get("/Items", params=params)
@@ -144,7 +146,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
     async def library_recent(self, library_id: str) -> list[dict[str, Any]]:
         if not ID_RE.match(library_id or ""):
             raise ConnectorError("config", "Invalid library id")
-        data = await self.get("/Items", params={"ParentId": library_id, "SortBy": "DateCreated", "SortOrder": "Descending", "Recursive": "true",
+        data = await self.get("/Items", params={**EACH_TITLE, "ParentId": library_id, "SortBy": "DateCreated", "SortOrder": "Descending",
                                                 "IncludeItemTypes": "Movie,Episode,MusicAlbum,Book,Video", "Limit": 18, "Fields": "DateCreated"})
         return [self._recent(i) for i in (data or {}).get("Items") or []]
 
@@ -245,7 +247,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
 
     async def owned(self, r: dict) -> list[dict[str, Any]]:
         """Every entry of the title with exactly these ids. Looks through the whole library: its name here can be another one."""
-        data = await self.get("/Items", params={"Recursive": "true", "IncludeItemTypes": "Series" if r["type"] == "series" else "Movie", "Fields": "ProviderIds,Path"})
+        data = await self.get("/Items", params={**EACH_TITLE, "IncludeItemTypes": "Series" if r["type"] == "series" else "Movie", "Fields": "ProviderIds,Path"})
         hits = [it for it in (data or {}).get("Items") or [] if it.get("Id") and same_title(r, self._ids(it), r["type"])]
         if not hits:
             return []
