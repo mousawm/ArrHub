@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { formatBytes } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 import { Note } from "./DeleteTitle";
 
 interface Plan {
@@ -57,13 +57,14 @@ export function DeleteFilesDialog({ app, itemId, title, of, episodeIds, onClose 
         : `${title} stays in ${app.name}. ${done ? "" : p?.recycle_bin ? `${app.name} moves ${one ? "the file" : "the files"} to its recycle bin.` : "This can't be undone."}`}>
       {plan.isLoading ? <div role="status" aria-label="Looking for the files"><Skeleton className="h-12 rounded-xl" /></div>
         : plan.isError || !p ? <Note>{appErr(plan.error)}</Note> : (
-        <div className="max-h-[55vh] space-y-4 overflow-y-auto scrollbar-thin">
+        <div className="flex max-h-[55vh] flex-col gap-4 overflow-y-auto scrollbar-thin">
           {failed.length > 0 && <Note>{failed.map((f) => <span key={f.name} className="block break-all">{f.name}: {f.error}</span>)}</Note>}
           {p.blocked && <Note>{p.blocked}</Note>}
           {n > 0 && !p.blocked && (
-            <section>
+            // only the list scrolls: the warnings and the switch below it stay in view, however many files there are
+            <section className={cn("flex flex-col", n > 2 && "min-h-28")}>
               <h3 className="mb-1.5 text-xs font-medium text-faint">Will be deleted{size > 0 && ` · ${formatBytes(size)}`}</h3>
-              <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border" aria-label="Will be deleted">
+              <ul className="min-h-0 divide-y divide-border overflow-y-auto rounded-xl border border-border scrollbar-thin" aria-label="Will be deleted">
                 {p.files.map((f) => (
                   <li key={f.id} className="flex items-start gap-3 px-3 py-2 text-sm">
                     <div className="min-w-0 flex-1">
