@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { ArrowLeft, ChevronDown, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
 import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef } from "@/lib/crossapp";
 import {
-  STAGES, currentStage, journeyHref, journeyStages, journeySummary, shownSteps, stageHint, useJourneyLibrary, useJourneys, whereLabel,
+  STAGES, cardSteps, currentStage, journeyHref, journeyStages, journeySummary, shownSteps, stageHint, useJourneyLibrary, useJourneys, whereLabel,
   type AppNames, type JourneyGroup, type JourneyItem,
 } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
@@ -243,9 +243,7 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
   const st = STATE[i.state];
   const href = journeyHref(i.ref);
   const { search } = useLocation();
-  const at = stages.findIndex((s) => s.key === i.stage);
-  // a title added straight to Sonarr/Radarr was never requested, so those steps stay blank instead of counting as done
-  const passed = (key: string, n: number) => i.reached.includes(key) || (n < at && key !== "requested" && key !== "approved");
+  const steps = cardSteps(i, stages);
   const accent = integrations.find((x) => x.id === i.app.id)?.accent;
   const body = (
     <>
@@ -261,10 +259,10 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
         {i.detail && <p className={cn("mt-1 break-words text-xs text-muted", i.group !== "attention" && i.state !== "failed" && "line-clamp-2")}>{i.detail}</p>}
         {i.progress != null && i.state === "active" && <Bar value={i.progress} accent={accent || "#0ea5e9"} label={`${i.title} progress`} className="mt-2" />}
         <div className="mt-2 flex items-center gap-2">
-          <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${stages.filter((s, n) => n === at || passed(s.key, n)).length} of ${stages.length} steps`}>
-            {stages.map((s, n) => (
-              <li key={s.key} title={s.label} className={cn("h-1.5 flex-1 rounded-full", n === at ? (i.state === "failed" ? "bg-err" : i.state === "done" ? "bg-ok" : i.state === "waiting" ? "bg-amber-500" : "bg-sky-500")
-                : passed(s.key, n) ? "bg-ok/60" : "bg-fg/10")} />
+          <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${steps.filter((s) => s.at !== "todo").length} of ${steps.length} ${i.upgrade ? "upgrade steps" : "steps"}`}>
+            {steps.map((s) => (
+              <li key={s.key} title={s.label} className={cn("h-1.5 flex-1 rounded-full", s.at === "now" ? (i.state === "failed" ? "bg-err" : i.state === "done" ? "bg-ok" : i.state === "waiting" ? "bg-amber-500" : "bg-sky-500")
+                : s.at === "done" ? "bg-ok/60" : "bg-fg/10")} />
             ))}
           </ol>
           {i.ts && <time dateTime={i.ts} className="shrink-0 text-[11px] text-faint tabular">{timeAgo(i.ts)}</time>}
@@ -365,7 +363,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                   <Pill tone={s.state === "done" ? "ok" : s.state === "failed" ? "err" : s.state === "active" ? "info" : s.state === "waiting" || s.state === "unknown" ? "warn" : "muted"}>{s.optional ? "Optional" : STATE[s.state].label}</Pill>
                   {open === now && s.state !== "done" && <Pill tone="info">You are here</Pill>}
                 </div>
-                <p className="mt-1 text-sm text-muted">{STAGES.find((d) => d.key === s.key)?.what}</p>
+                <p className="mt-1 text-sm text-muted">{s.what}</p>
                 {hint && (
                   <div className="mt-3 rounded-xl border border-border bg-bg-subtle/50 p-3 text-sm">
                     <p><span className="font-medium">{s.state === "done" ? "What happened: " : s.state === "failed" ? "What to do: " : "What's next: "}</span>{hint}</p>

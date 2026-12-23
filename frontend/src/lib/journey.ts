@@ -35,13 +35,27 @@ export function whereLabel(j: Pick<JourneyItem, "stage" | "state" | "progress" |
   }
 }
 
+/** What an upgrade goes through: it starts from the file that's there, not from a request. */
+const UPGRADE_STEPS = [{ key: "have", label: "On disk" }, { key: "grabbed", label: "New release grabbed" }, { key: "downloading", label: "Downloading" }, { key: "imported", label: "File replaced" }];
+
+export interface CardStep { key: string; label: string; at: "done" | "now" | "todo" }
+/** The steps on a title's card, and how far it is. */
+export function cardSteps(j: Pick<JourneyItem, "stage" | "reached" | "upgrade">, stages: { key: string; label: string }[]): CardStep[] {
+  const route = j.upgrade ? UPGRADE_STEPS : stages;
+  const at = route.findIndex((s) => s.key === j.stage);
+  // a title added straight to Sonarr/Radarr was never requested, so those steps stay blank instead of counting as done
+  return route.map((s, n) => ({ ...s, at: n === at ? "now" : j.reached.includes(s.key) || (n < at && s.key !== "requested" && s.key !== "approved") ? "done" : "todo" }));
+}
+
 // ---- one title's journey, derived from its Media Timeline ---------------------------------------------
-export type StageKey = "requested" | "added" | "search" | "download" | "import" | "subtitles" | "translate" | "available";
+export type StageKey = "have" | "requested" | "added" | "search" | "download" | "import" | "subtitles" | "translate" | "available";
 export interface JourneyStage {
   key: StageKey; label: string; apps: string[]; what: string;
   state: StepState; steps: TimelineStep[]; implied: boolean;
   /** Not reached, and the title doesn't need it: nobody had to request it, or nothing had to be translated. */
   optional: boolean;
+  /** Part of replacing a file that's there already, instead of getting the first one. */
+  upgrade?: boolean;
 }
 
 /** The fixed route a title takes, and which app types do the work at each step. */
@@ -75,6 +89,8 @@ function stageOf(s: TimelineStep): StageKey | null {
 
 /** Collapse timeline steps into the fixed journey stages. Stages whose apps aren't configured are left out. */
 export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, kind: "movie" | "series"): JourneyStage[] {
+  const live = t.steps.filter((s) => s.queue);
+  if (live.length && live.every((s) => s.upgrade)) return upgradeStages(t);
   const have = new Set(t.apps_considered);
   const arr = kind === "movie" ? "radarr" : "sonarr";
   const byStage = new Map<StageKey, TimelineStep[]>();
@@ -115,12 +131,31 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
   });
 }
 
+/** The route of an upgrade: what you have (and can watch) comes first, then the new file on its way to take its place. */
+function upgradeStages(t: Pick<Timeline, "steps" | "apps_considered">): JourneyStage[] {
+  const have = new Set(t.apps_considered);
+  const of = (...keys: StageKey[]) => t.steps.filter((s) => keys.includes(stageOf(s)!));
+  const worst = (steps: TimelineStep[]): StepState => PRIORITY.find((p) => steps.some((s) => s.state === p)) ?? "pending";
+  const stage = (key: StageKey, over: Partial<JourneyStage>): JourneyStage => ({ ...STAGES.find((d) => d.key === key)!, state: "pending", steps: [], implied: false, optional: false, upgrade: true, ...over });
+  const swap = of("import").filter((s) => s.queue), get = of("download");
+  return [
+    stage("import", { key: "have", label: "On disk", what: "The file you have now. It stays, and you can watch it, until the new one takes its place.", state: "done",
+      steps: [...of("requested").filter((s) => s.state !== "pending"), ...of("added"), ...of("import").filter((s) => !s.queue), ...of("available")] }),
+    ...(["subtitles", "translate"] as const).filter((k) => STAGES.find((d) => d.key === k)!.apps.some((a) => have.has(a)))
+      .map((k) => stage(k, { steps: of(k), state: worst(of(k)), optional: worst(of(k)) === "pending" })),
+    stage("search", { label: "New release", what: "A release to replace your file with is found and grabbed.", state: "done", steps: of("search") }),
+    stage("download", { steps: get, state: swap.length && !get.some((s) => s.queue) ? "done" : worst(get) }),
+    stage("import", { label: "Replace file", what: "The new file goes into the library and the old one is removed.", steps: swap, state: worst(swap) }),
+  ];
+}
+
 /** Index of the last stage the title needs: an optional one after it isn't where the journey ends. */
 const lastNeeded = (stages: JourneyStage[]) => stages.reduce((at, s, i) => (s.optional ? at : i), -1);
 
 /** Index of the stage a title is at now: the first one that isn't finished and still has to happen. */
 export function currentStage(stages: JourneyStage[]): number {
-  const skip = (s: JourneyStage) => s.state === "done" || s.optional || (s.key === "requested" && s.state === "pending");
+  const skip = (s: JourneyStage) => s.state === "done" || s.optional || (s.key === "requested" && s.state === "pending")
+    || (!!s.upgrade && ["subtitles", "translate"].includes(s.key)); // those are about the file you have, not the one on its way
   const i = stages.findIndex((s) => !skip(s));
   return i === -1 ? lastNeeded(stages) : i;
 }
@@ -133,8 +168,9 @@ export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { l
   const live = now.steps.filter((s) => s.queue), ups = live.filter((s) => s.upgrade).length;
   const some = ups > 0 && ups < live.length ? `, ${ups} of them ${ups === 1 ? "an upgrade" : "upgrades"}` : "";
   const open = now.state === "done" ? "" : `${ups && !some ? "Upgrade" : now.label}: ${STATE_WORD[now.state]}${eps > 1 ? ` (${eps} episodes${some})` : ""}`;
+  const missing = missingEpisodes > 0 ? `${missingEpisodes} episode${missingEpisodes === 1 ? "" : "s"} still missing` : "";
+  if (stages[0].key === "have") return { lead: stages[0].steps.some((s) => s.key === "available" && s.state === "done") ? "Ready to watch" : "In your library", rest: [open, missing].filter(Boolean).join(" · ") };
   if (last.state === "done" && (last.key === "available" || !open)) {
-    const missing = missingEpisodes > 0 ? `${missingEpisodes} episode${missingEpisodes === 1 ? "" : "s"} still missing` : "";
     return { lead: last.key === "available" ? "Ready to watch" : "In your library", rest: [open, missing].filter(Boolean).join(" · ") };
   }
   const need = stages.filter((s) => !s.optional);
@@ -186,6 +222,17 @@ export interface AppNames { arr: string; seerr: string; client: string; bazarr: 
 export function stageHint(s: JourneyStage, n: AppNames): string {
   const k = `${s.key}:${s.state}`;
   if (s.implied) return "Done: later steps have happened, so this one did too (the app may not keep history this far back).";
+  if (s.upgrade) {
+    switch (k) {
+      case "have:done": return `You have it already. The file stays where it is until ${n.arr} has imported the new one.`;
+      case "search:done": return `A new release was picked and sent to ${n.client}.`;
+      case "download:done": return `${n.client} finished the download. ${n.arr} replaces your file next.`;
+      case "import:pending": return `Once the download finishes, ${n.arr} puts the new file in the library and removes the old one.`;
+      case "import:waiting": return `Downloaded, but ${n.arr} hasn't replaced your file yet. If it stays here, import it by hand below.`;
+      case "import:failed": return `It's downloaded, but ${n.arr} didn't replace your file with it. Import it by hand if you want the new one, or remove it and keep what you have.`;
+      case "import:active": return `${n.arr} is replacing your file now.`;
+    }
+  }
   switch (k) {
     case "requested:waiting": return `Waiting for approval in ${n.seerr}. Once an admin approves it (below, or in ${n.seerr}), ${n.seerr} sends it to ${n.arr}.`;
     case "requested:failed": return `The request was declined or failed in ${n.seerr}. It won't go further unless someone requests it again or adds it to ${n.arr} directly.`;
