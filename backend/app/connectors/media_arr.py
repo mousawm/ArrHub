@@ -351,14 +351,49 @@ class TimelineMixin:
         path = (await self.get(f"{self.library_path}/{int(item_id)}") or {}).get("path")
         await self.request("DELETE", f"{self.library_path}/{int(item_id)}", expect_json=False, timeout=60,
                            params={"deleteFiles": "true", self.exclusion_param: str(bool(exclude)).lower()})
-        for k in [k for k in self.memo if k in ("library", "movies", "series") or k.startswith("files:")]:
-            self.memo.pop(k, None)
+        self.forget_files()
         # it answers before the files are gone, and only its log says when that didn't work
         for _ in range(self.FOLDER_CHECKS):
             if not path or not await self._folder_there(path):
                 return
             await asyncio.sleep(1)
         raise ConnectorError("bad_response", f"{self.meta.name} took it out of the library, but {path} is still on the disk. It may still be deleting it, or it isn't allowed to.")
+
+    # ---- deleting only files (services/removal.py) ----
+    file_resource: str  # "moviefile" / "episodefile"
+
+    async def owned_files(self: Any, item_id: int, episode_ids: list[int] | None = None) -> dict[str, Any]:
+        """A title's files as they are now (of some episodes, or all of them), and what else has to do with them."""
+        raw = await self.get(f"{self.library_path}/{int(item_id)}")
+        files = await self._owned_files(raw, set(episode_ids) if episode_ids is not None else None)
+        parts = {w["id"] for f in files for w in f["parts"]}
+        mine = lambda episode: self.kind == "movie" or episode in parts  # noqa: E731
+        hist, queue = await self.get(self.history_path, params={self.history_param: raw["id"]}), await self.queue_for(raw["id"])
+        queue = [q for q in queue if mine(q.get("episode_id"))]
+        new = {(q.get("download_id") or "").lower() for q in queue if q.get("tracked_state") != "imported"}  # not where these files came from
+        try:
+            bin_ = (await self.get(f"{self.api_prefix}/config/mediamanagement") or {}).get("recycleBin") or None
+        except ConnectorError:
+            bin_ = None
+        return {"title": raw.get("title"), "year": raw.get("year"), "path": raw.get("path"), "recycle_bin": bin_, "files": files,
+                "ids": {"tmdb": raw.get("tmdbId"), "tvdb": raw.get("tvdbId"), "imdb": raw.get("imdbId")},
+                "importing": any(q.get("tracked_state") == "importing" for q in queue), "coming": bool(new),
+                "downloads": list(dict.fromkeys(i for i in ((h.get("downloadId") or "").lower() for h in hist or [] if mine(h.get("episodeId"))) if i and i not in new))}
+
+    async def _owned_files(self: Any, raw: dict, episode_ids: set[int] | None) -> list[dict[str, Any]]:
+        """[{"id", "name", "size", "parts": [{"id", "label", "monitored"}]}]: a file can hold more than one episode."""
+        raise NotImplementedError
+
+    async def monitor_parts(self: Any, ids: list[int], monitored: bool) -> None:
+        """Turn monitoring of episodes (Sonarr) or movies (Radarr) on or off."""
+        raise NotImplementedError
+
+    async def delete_file(self: Any, file_id: int) -> None:
+        await self.request("DELETE", f"{self.api_prefix}/{self.file_resource}/{int(file_id)}", expect_json=False, timeout=60)
+
+    def forget_files(self: Any) -> None:
+        for k in [k for k in self.memo if k in ("library", "movies", "series") or k.startswith("files:")]:
+            self.memo.pop(k, None)
 
     FOLDER_CHECKS = 20
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { Button, type ButtonProps } from "./button";
 import { cn } from "@/lib/utils";
 
@@ -8,8 +9,10 @@ export const HOLD_MS = 1000;
 /**
  * A button for things that can't be undone: it acts once it has been held down, by mouse, touch, Space or Enter.
  * A screen reader can only click, so there a first click asks for a second one instead.
+ * `done` is what it says, in green, once the work it started has really finished.
  */
-export function HoldButton({ label, onConfirm, disabled, className, ...props }: { label: string; onConfirm: () => void } & Omit<ButtonProps, "onClick" | "children" | "asChild">) {
+export function HoldButton({ label, onConfirm, disabled: off, done, className, ...props }: { label: string; onConfirm: () => void; done?: string } & Omit<ButtonProps, "onClick" | "children" | "asChild">) {
+  const disabled = off || !!done;
   const [progress, setProgress] = useState(0);
   const [hint, setHint] = useState("");
   const armed = useRef(false);
@@ -51,7 +54,7 @@ export function HoldButton({ label, onConfirm, disabled, className, ...props }: 
 
   return (
     <span className="relative inline-flex">
-      <Button variant="danger" {...props} disabled={disabled} className={cn("relative touch-none select-none overflow-hidden [-webkit-touch-callout:none]", className)}
+      <Button variant="danger" {...props} disabled={disabled} className={cn("relative touch-none select-none overflow-hidden [-webkit-touch-callout:none]", done && "bg-ok text-black transition-none disabled:opacity-100", className)}
         onPointerDown={(e) => { if (e.button === 0) start(false); }} onPointerUp={release} onPointerLeave={release} onPointerCancel={release}
         onContextMenu={(e) => e.preventDefault()} onBlur={release}
         onKeyDown={(e) => { if (isKey(e)) { e.preventDefault(); if (!e.repeat) start(true); } }}
@@ -61,9 +64,9 @@ export function HoldButton({ label, onConfirm, disabled, className, ...props }: 
           if (armed.current) { armed.current = false; confirm.current(); } else { armed.current = true; setHint("Press again to confirm."); }
         }}>
         <span aria-hidden className="absolute inset-y-0 start-0 bg-black/30" style={{ width: `${progress * 100}%` }} />
-        <span className="relative">Hold to {label.charAt(0).toLowerCase() + label.slice(1)}</span>
+        {done ? <><Check /> {done}</> : <span className="relative">Hold to {label.charAt(0).toLowerCase() + label.slice(1)}</span>}
       </Button>
-      <span role="status" className="absolute end-0 top-full mt-1 whitespace-nowrap text-xs text-muted">{hint}</span>
+      <span role="status" className={done ? "sr-only" : "absolute end-0 top-full mt-1 whitespace-nowrap text-xs text-muted"}>{done ?? hint}</span>
     </span>
   );
 }

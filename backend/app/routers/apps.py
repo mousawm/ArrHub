@@ -21,6 +21,7 @@ from ..connectors import BaseConnector, get_connector_class
 from ..connectors.base import ConnectorError
 from ..db import Integration, User, get_db
 from ..security import get_current_user
+from ..services import removal
 from ..services.integrations import connection_config
 from ..services.poller import poller
 
@@ -445,6 +446,51 @@ async def fetch_missing(iid: int, item_id: int, body: MissingIn, request: Reques
                                                                  "monitored": result.get("monitored")})
     _after_write(row)
     return result
+
+
+class FilesIn(BaseModel):
+    episode_ids: list[int] | None = Field(None, min_length=1, max_length=5000)  # None: every file of the title
+
+
+class DeleteFilesIn(FilesIn):
+    key: str = Field(pattern=r"^[0-9a-f]{16}$")  # of the plan that was agreed to
+    unmonitor: bool = True
+    label: str = Field("", max_length=300)  # human-readable target, audit only
+
+
+async def _files(db: Session, iid: int, fn: Any) -> Any:
+    row = _row(db, iid)
+    if row.type not in ("sonarr", "radarr"):
+        raise HTTPException(404, f"{row.name} has no library files")
+    try:
+        return row, await fn(db.query(Integration).filter(Integration.enabled.is_(True)).all(), row)
+    except removal.Blocked as e:
+        raise HTTPException(409, str(e)) from e
+    except removal.Changed as e:
+        raise HTTPException(409, "Something changed since you opened this, so nothing was deleted. Check the list again.") from e
+    except ConnectorError as e:
+        raise HTTPException(400 if e.kind == "config" else 502, {"message": e.message, "kind": e.kind}) from e
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        raise HTTPException(502, {"message": f"{row.name} took too long to answer", "kind": "timeout"}) from e
+
+
+@router.post("/{iid}/library/{item_id}/files/plan")
+async def files_plan(iid: int, item_id: int, body: FilesIn, db: Session = Depends(get_db)):
+    """Which files of a title would be deleted. Changes nothing."""
+    return (await _files(db, iid, lambda rows, row: removal.plan_files(rows, row, item_id, body.episode_ids)))[1]
+
+
+@router.post("/{iid}/library/{item_id}/files/delete")
+async def files_delete(iid: int, item_id: int, body: DeleteFilesIn, request: Request, db: Session = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    """Delete only the files. The title stays in Sonarr/Radarr."""
+    row, out = await _files(db, iid, lambda rows, row: removal.run_files(rows, row, item_id, body.episode_ids, body.key, body.unmonitor))
+    from ..services.crossapp import clear_activity_cache
+    clear_activity_cache()
+    audit(db, request, user, "library.delete_files" if out["ok"] else "library.delete_files_partly", row.name,
+          {"target": body.label or out["title"], "deleted": out["deleted"][:50], "count": len(out["deleted"]), "unmonitored": out["unmonitored"],
+           "failed": [f"{f['name']}: {f['error']}" for f in out["failed"][:50]]})
+    return out
 
 
 @router.post("/{iid}/library/monitor")

@@ -46,7 +46,11 @@ describe("Deleting a title everywhere", () => {
     expect(sent).toEqual([]);
     await hold(go);
     await waitFor(() => expect(sent).toEqual([expect.objectContaining({ type: "movie", tmdb: 5, key: plan.key, exclude: true })]));
-    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
+    const green = await box.findByRole("button", { name: "Deleted" }); // green, then it closes by itself
+    expect(green).toHaveClass("bg-ok"); expect(green).toBeDisabled();
+    expect(box.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(onDeleted).not.toHaveBeenCalled();
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1), { timeout: 3000 });
   });
 
   it("says why something stays, and why it can't start", async () => {
@@ -65,6 +69,7 @@ describe("Deleting a title everywhere", () => {
     await hold(box.getByRole("button", { name: "Hold to delete everywhere" }));
     expect(await box.findByRole("alert")).toHaveTextContent("qBittorrent, Quiet.Engine.2021-NORTH: HTTP 500: nope");
     await waitFor(() => expect(plans()).toBe(2));
+    expect(box.queryByRole("button", { name: "Deleted" })).toBeNull();
     expect(onDeleted).not.toHaveBeenCalled();
   });
 

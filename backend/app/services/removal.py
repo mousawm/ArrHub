@@ -3,6 +3,8 @@ what the media server has of it.
 
 First plan() says what there is, then run() deletes exactly that. A title is only ever matched by its TMDB, TVDB or IMDb
 id, never by name, and run() refuses when the plan isn't the one that was agreed to any more.
+
+plan_files() and run_files() do the same for only the files of one title in one app. The title stays in the library.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from .crossapp import STUB_BELOW, _run, _usable, app_ref, gather
 from .poller import poller
 
 WRITE_TIMEOUT_S = 120  # deleting big files takes a while on a slow disk
+READ_TIMEOUT_S = 30
 CLIENTS = ("qbittorrent", "sabnzbd")
 
 
@@ -230,3 +233,85 @@ async def run(rows: list[Integration], r: dict[str, Any], key: str, exclude: boo
         for row in {i["_row"].id: i["_row"] for i in todo}.values():
             poller.poke(row.id)
         return {"title": p["title"], "year": p["year"], "ok": all(x["ok"] for x in results), "results": results, "kept": _public([i for i in p["items"] if i["keep"]])}
+
+
+# ---- only the files -----------------------------------------------------------------------
+async def _build_files(row: Integration, item_id: int, episode_ids: list[int] | None) -> dict[str, Any]:
+    p = await _run(row, lambda c: c.owned_files(item_id, episode_ids), READ_TIMEOUT_S)
+    blocked = None
+    if _read_only(row):
+        blocked = f"{row.name} is in read-only mode (Settings → Integrations), so ArrHub can't delete its files."
+    elif not p["files"]:
+        blocked = "There's no file to delete any more."
+    elif p["importing"]:
+        blocked = f"{row.name} is importing a file for it right now. Wait until that's done."
+    key = hashlib.sha256("\n".join(sorted(str(f["id"]) for f in p["files"])).encode()).hexdigest()[:16]
+    return p | {"blocked": blocked, "key": key}
+
+
+async def _still_there(rows: list[Integration], wanted: list[str]) -> list[dict[str, Any]]:
+    """The downloads these files came from that a client still has. Only to tell: they aren't touched."""
+    clients = [x for x in rows if x.type in CLIENTS and _usable(x, "everything")] if wanted else []
+    ok, _ = await gather(clients, lambda c: c.everything(), 20)
+    return [{"app": app_ref(row), "title": d["name"] or "Download"} for row, all_ in ok for d in all_ if d["id"].lower() in wanted and not d["history"]]
+
+
+async def plan_files(rows: list[Integration], row: Integration, item_id: int, episode_ids: list[int] | None) -> dict[str, Any]:
+    p = await _build_files(row, item_id, episode_ids)
+    return {k: p[k] for k in ("title", "year", "key", "blocked", "recycle_bin", "coming")} | {
+        "files": [{"id": f["id"], "name": f["name"], "size": f["size"], "episodes": [w["label"] for w in f["parts"]] if row.type == "sonarr" else []} for f in p["files"]],
+        "monitored": sum(w["monitored"] for f in p["files"] for w in f["parts"]), "downloads": await _still_there(rows, p["downloads"])}
+
+
+async def run_files(rows: list[Integration], row: Integration, item_id: int, episode_ids: list[int] | None, key: str, unmonitor: bool) -> dict[str, Any]:
+    """Delete the files the plan with this `key` lists. Monitoring goes off first, or the app could fetch one again in between."""
+    async with _running:
+        p = await _build_files(row, item_id, episode_ids)
+        if p["blocked"]:
+            raise Blocked(p["blocked"])
+        if p["key"] != key:
+            raise Changed
+        off = {w["id"] for f in p["files"] for w in f["parts"] if w["monitored"]} if unmonitor else set()
+        if off:
+            await _run(row, lambda c: c.monitor_parts(sorted(off), False), READ_TIMEOUT_S)
+        errors: dict[int, str] = {}
+        for f in p["files"]:
+            try:
+                await _run(row, lambda c, f=f: c.delete_file(f["id"]), WRITE_TIMEOUT_S)
+            except Exception as e:  # noqa: BLE001 - one file that fails must not keep the others
+                errors[f["id"]] = _message(e)
+        if errors:
+            errors, off = await _sort_out(row, item_id, episode_ids, p["files"], errors, off)
+        await _run(row, _forget)
+        done = [f for f in p["files"] if f["id"] not in errors]
+        if done:
+            await _tell_jellyfin(rows, row, p)
+        poller.poke(row.id)
+        return {"title": p["title"], "year": p["year"], "ok": not errors, "deleted": [f["name"] for f in done], "unmonitored": len(off),
+                "failed": [{"name": f["name"], "error": errors[f["id"]]} for f in p["files"] if f["id"] in errors]}
+
+
+async def _forget(c: Any) -> None:
+    c.forget_files()
+
+
+async def _sort_out(row: Integration, item_id: int, episode_ids: list[int] | None, files: list[dict], errors: dict[int, str], off: set[int]) -> tuple[dict[int, str], set[int]]:
+    """An app can fail to answer and still delete the file, so look again. What really stayed is monitored again, as it was."""
+    try:
+        left = {f["id"] for f in (await _run(row, lambda c: c.owned_files(item_id, episode_ids), READ_TIMEOUT_S))["files"]}
+        errors = {i: e for i, e in errors.items() if i in left}
+        back = off & {w["id"] for f in files if f["id"] in errors for w in f["parts"]}
+        if back:
+            await _run(row, lambda c: c.monitor_parts(sorted(back), True), READ_TIMEOUT_S)
+        return errors, off - back
+    except Exception:  # noqa: BLE001 - it can't be told, so what was said stands
+        return errors, off
+
+
+async def _tell_jellyfin(rows: list[Integration], row: Integration, p: dict[str, Any]) -> None:
+    """Have it look at the title's folder again now. Only a hint: nothing is lost when it fails."""
+    folder = (_parts(p["path"]) or [""])[-1].lower()
+    media = [x for x in rows if x.type == "jellyfin" and _usable(x, "owned") and not _read_only(x)]
+    ok, _ = await gather(media, lambda c: c.owned({"type": "movie" if row.type == "radarr" else "series", **p["ids"]}))
+    told = [(m, i["path"]) for m, found in ok for i in found if folder and folder in (x.lower() for x in _parts(i["path"]))]
+    await asyncio.gather(*(_run(m, lambda c, path=path: c.path_gone(path)) for m, path in told), return_exceptions=True)
