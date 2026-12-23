@@ -3,12 +3,15 @@ import { api } from "./api";
 import { timelineHref, type AppError, type AppRef, type MediaRef, type StepState, type Timeline, type TimelineStep } from "./crossapp";
 import type { CommandState } from "./apps";
 import type { Reason } from "./reasons";
+import { formatBytes } from "./utils";
 
 // ---- the board: titles on their way (GET /api/journeys) ----------------------------------------------
 export interface JourneyItem {
   key: string; ref: MediaRef; type: "movie" | "series"; title: string | null; year: number | null; image: string | null;
   stage: string; state: StepState; detail: string; ts: string | null; progress: number | null; app: AppRef; href: string | null;
   reached: string[]; events: number; group: JourneyGroup;
+  /** The title is on disk already: this is about a new file for it. */
+  upgrade?: boolean;
 }
 /** Sections of the board: something's wrong, still going on, or arrived (or declined). */
 export type JourneyGroup = "attention" | "moving" | "finished";
@@ -19,15 +22,15 @@ export function useJourneys() {
 }
 
 /** Where a title is now, in words that need no legend. */
-export function whereLabel(j: Pick<JourneyItem, "stage" | "state" | "progress" | "group">): string {
+export function whereLabel(j: Pick<JourneyItem, "stage" | "state" | "progress" | "group" | "upgrade">): string {
   switch (j.stage) {
     case "requested": return j.state === "waiting" ? "Waiting for approval" : j.state === "failed" ? "Request failed" : "Requested";
     case "approved": return j.state === "failed" ? "Declined" : "Approved, no release yet";
-    case "grabbed": return j.group === "attention" ? "Never imported" : "Grabbed";
+    case "grabbed": return j.group === "attention" ? "Never imported" : j.upgrade ? "Upgrade grabbed" : "Grabbed";
     case "downloading":
-      if (j.state === "failed") return "Needs attention";
-      return j.state === "waiting" ? "Download waiting" : `Downloading${j.progress != null ? ` ${Math.round(j.progress)}%` : ""}`;
-    case "imported": return "In your library";
+      if (j.state === "failed") return j.upgrade ? "Upgrade needs attention" : "Needs attention";
+      return j.state === "waiting" ? (j.upgrade ? "Upgrade waiting" : "Download waiting") : `${j.upgrade ? "Upgrading" : "Downloading"}${j.progress != null ? ` ${Math.round(j.progress)}%` : ""}`;
+    case "imported": return j.upgrade ? "Upgraded" : "In your library";
     default: return j.stage;
   }
 }
@@ -127,7 +130,9 @@ export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { l
   const now = stages[currentStage(stages)];
   const last = stages[lastNeeded(stages)];
   const eps = new Set(now.steps.map((s) => s.queue?.label.match(/^S\d+E\d+/i)?.[0]).filter(Boolean)).size;
-  const open = now.state === "done" ? "" : `${now.label}: ${STATE_WORD[now.state]}${eps > 1 ? ` (${eps} episodes)` : ""}`;
+  const live = now.steps.filter((s) => s.queue), ups = live.filter((s) => s.upgrade).length;
+  const some = ups > 0 && ups < live.length ? `, ${ups} of them ${ups === 1 ? "an upgrade" : "upgrades"}` : "";
+  const open = now.state === "done" ? "" : `${ups && !some ? "Upgrade" : now.label}: ${STATE_WORD[now.state]}${eps > 1 ? ` (${eps} episodes${some})` : ""}`;
   if (last.state === "done" && (last.key === "available" || !open)) {
     const missing = missingEpisodes > 0 ? `${missingEpisodes} episode${missingEpisodes === 1 ? "" : "s"} still missing` : "";
     return { lead: last.key === "available" ? "Ready to watch" : "In your library", rest: [open, missing].filter(Boolean).join(" · ") };
@@ -136,6 +141,19 @@ export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { l
   return { lead: open, rest: `${need.filter((s) => s.state === "done").length} of ${need.length} steps done` };
 }
 const STATE_WORD: Record<StepState, string> = { done: "done", active: "in progress", waiting: "waiting", failed: "needs attention", pending: "not yet", unknown: "couldn't be checked" };
+
+/** What a download replaces, when the title is on disk already. Empty when it's the first file. */
+export function upgradeText(x: TimelineStep): string {
+  const all = x.group ?? [x], ups = all.flatMap((s) => (s.upgrade ? [s.upgrade] : []));
+  if (!ups.length) return "";
+  const file = (q: string | null, size: number | null) => [q, size ? formatBytes(size) : null].filter(Boolean).join(" · ");
+  if (all.length > 1) {
+    const have = [...new Set(ups.map((u) => u.have).filter(Boolean))].join(" and ");
+    return `You already have ${ups.length === all.length ? `all ${all.length}` : `${ups.length} of these ${all.length}`} episodes${have ? ` in ${have}` : ""}. ${ups[0].new ? `This is ${ups[0].new}, and replaces them once it's imported.` : "The new files replace them once they're imported."}`;
+  }
+  const u = ups[0], have = file(u.have, u.size), now = file(u.new, u.new_size);
+  return `You already have it${have ? ` in ${have}` : ""}. ${now ? `This is ${now}, and replaces it` : "The new file replaces it"} once it's imported.`;
+}
 
 /** The queue items that are one download: a season pack is in the queue once per episode. */
 export const sameDownload = (x: TimelineStep, steps: TimelineStep[]) =>
@@ -219,7 +237,7 @@ export interface LibraryCopy {
 }
 export interface LibraryTitle {
   key: string; ref: MediaRef; title: string; sort_title: string; year: number | null; image: string | null; copies: LibraryCopy[];
-  journey: { stage: string; state: StepState; detail: string; progress: number | null; ts: string | null; group: JourneyGroup } | null;
+  journey: { stage: string; state: StepState; detail: string; progress: number | null; ts: string | null; group: JourneyGroup; upgrade?: boolean } | null;
 }
 export interface LibraryData { type: "movie" | "series"; items: LibraryTitle[]; errors: AppError[]; stages: { key: string; label: string }[]; apps: AppRef[] }
 

@@ -13,6 +13,7 @@ import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
 import { AppErrors, Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
+import { UpgradeNote } from "@/components/UpgradeNote";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -380,6 +381,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                           {x.ts && <time dateTime={x.ts} title={new Date(x.ts).toLocaleString()} className="ms-auto text-xs text-faint tabular">{timeAgo(x.ts)}</time>}
                         </div>
                         {x.detail && <p className="mt-0.5 break-words text-muted">{x.detail}</p>}
+                        <UpgradeNote step={x} />
                         <Reasons reasons={x.reasons} app={x.app?.name} tone={x.state === "failed" ? "err" : "warn"} className="mt-1.5 text-[13px]" />
                         {x.progress != null && x.state === "active" && <Bar value={x.progress} accent="#0ea5e9" label={`${x.title} progress`} className="mt-2 max-w-sm" />}
                         {(x.app || (x.external && x.key === "available")) && (

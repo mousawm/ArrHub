@@ -13,6 +13,7 @@ import { EventIcon, EVENT_KINDS } from "@/components/ActivityFeed";
 import { AppErrors, Reasons } from "@/components/Reasons";
 import { shownSteps } from "@/lib/journey";
 import { EmptyState } from "@/components/States";
+import { UpgradeNote } from "@/components/UpgradeNote";
 import { Bar } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -136,6 +137,7 @@ function Step({ s, last, index, icon, accent, onTranslate }: { s: TimelineStep; 
         </div>
         <p className="mt-0.5 font-medium">{s.title}</p>
         {s.detail && <p className="mt-0.5 break-words text-sm text-muted">{s.detail}</p>}
+        <UpgradeNote step={s} />
         <Reasons reasons={s.reasons} app={s.app?.name} tone={s.state === "failed" ? "err" : "warn"} className="mt-1.5 text-[13px]" />
         {s.progress != null && s.state === "active" && <Bar value={s.progress} accent="#0ea5e9" label={`${s.title} progress`} className="mt-2 max-w-sm" />}
         {onTranslate && <Button size="sm" className="mt-2" onClick={onTranslate}><Wand2 /> Translate…</Button>}

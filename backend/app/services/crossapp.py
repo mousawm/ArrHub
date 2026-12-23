@@ -379,7 +379,30 @@ async def _hist_and_queue(c: Any, item: dict) -> tuple[list[dict], list[dict] | 
     wanted = bool(item.get("missing")) or not (item.get("has_file") or (item.get("have") or 0) > 0)
     hist, queue, srch = await asyncio.gather(c.history_events(item["id"]), c.queue_for(item["id"]), c.searching_for(item["id"], wanted),
                                              return_exceptions=True)
-    return (hist if isinstance(hist, list) else []), (queue if isinstance(queue, list) else None), (srch if isinstance(srch, dict) else None)
+    hist = hist if isinstance(hist, list) else []
+    if isinstance(queue, list) and queue:
+        await _mark_upgrades(c, item, hist, queue)
+    return hist, (queue if isinstance(queue, list) else None), (srch if isinstance(srch, dict) else None)
+
+
+async def _mark_upgrades(c: Any, item: dict, hist: list[dict], queue: list[dict]) -> None:
+    """Say of each download whether there's a file already that it would replace, and what that file is."""
+    files: dict[int, dict] = {}
+    if item.get("has_file") or (item.get("have") or 0) > 0:
+        try:
+            files = await c.files_for(item)
+        except Exception:  # then the queue still says whether there's a file, only not which
+            pass
+    just_in = {(h.get("download_id"), h["title"]) for h in hist if h["kind"] == "imported" and h.get("download_id")}
+    for q in queue:
+        code = (q.get("label") or "").split(" · ")[0] if q.get("episode_id") else ""
+        if any(d == q.get("download_id") and t.endswith(code) for d, t in just_in):
+            continue  # the file on disk is this very download, the queue just hasn't let go of it yet
+        f = files.get(q.get("episode_id") or q.get("media_id"))
+        if f or q.get("has_file"):
+            f = f or {}
+            q["upgrade"] = {"have": f.get("quality"), "size": f.get("size"), "new": q.get("quality"),
+                            "new_size": None if q.get("episode_id") else q.get("size")}  # a season pack lists its whole size for every episode
 
 
 # Download-client group -> step state. Only groups where the client is moving data count as in progress.
@@ -444,6 +467,15 @@ def _never_arrived(row: Integration, hist: list[dict], queue: list[dict], item: 
                   extra={"reasons": [reason(NEVER_ARRIVED.format(app=row.name), "Search for it again.")]})]
 
 
+def _together(a: str | None, b: str | None) -> bool:
+    """Two events that are one: on an upgrade the old file is deleted moments before the new one is imported."""
+    from datetime import datetime
+    try:
+        return abs((datetime.fromisoformat(a or "") - datetime.fromisoformat(b or "")).total_seconds()) < 600
+    except (ValueError, TypeError):
+        return False
+
+
 NEVER_ARRIVED = "{app} grabbed it, but it left the download queue without being imported. It was probably removed from the download client."
 
 
@@ -465,10 +497,11 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
         f = fails[-1]
         out.append(_step("downloading", "failed", "Download failed", f.get("title") or "", f["ts"], ref_, href, extra={"reasons": f.get("reasons") or []}))
     if searching:
+        complete = item.get("has_file") and not item.get("missing")
         what = {"MissingEpisodeSearch": "missing episodes", "MissingMoviesSearch": "missing movies",
                 "CutoffUnmetEpisodeSearch": "upgrades", "CutoffUnmetMoviesSearch": "upgrades"}.get(searching["name"])
         out.append(_step("grabbed", "active", f"Searching indexers{' (queued)' if searching['status'] == 'queued' else ''}",
-                         (f"{row.name} is searching all {what}" if what else f"{row.name} is searching for this title")
+                         (f"{row.name} is searching all {what}" if what else f"{row.name} is searching for a better version of what you have" if complete else f"{row.name} is searching for this title")
                          + (f" · {searching['message']}" if searching.get("message") else ""), searching.get("started"), ref_, href))
     for q in queue:
         st = (q.get("status") or "").lower()
@@ -484,13 +517,15 @@ def _arr_steps(row: Integration, hist: list[dict], queue: list[dict], item: dict
             state, label = "active", f"In queue · {st or 'downloading'}"
         out.append(_step("downloading", state, label,
                          f"{q.get('progress') or 0:.0f}% · {q.get('release') or q.get('label') or ''}",
-                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [],
+                         None, ref_, f"/app/{row.id}/queue?id={q['id']}", extra={"progress": q.get("progress"), "client": q.get("client"), "manual_import": _manual_import(row, q), "reasons": q.get("reasons") or [], "upgrade": q.get("upgrade"),
                                 "queue": {**{k: q.get(k) or "" for k in ("media_title", "label", "release")}, "id": q["id"], "download_id": q.get("download_id"), "delayed": st == "delay"}}))
     if imports:
         last = imports[-1]
         extra = f" · {len(imports)} files" if len(imports) > 1 else ""
-        out.append(_step("imported", "done", "Imported", (last["detail"] or "") + extra, last["ts"], ref_, href))
-    elif (item.get("has_file") or (item.get("have") or 0) > 0) and not queue:
+        old = next((h for h in reversed(hist) if h["kind"] == "deleted" and h.get("upgrade") and h["title"] == last["title"] and _together(h["ts"], last["ts"])), None)
+        was = f" · replaced {'the ' + old['quality'] if old['quality'] else 'an older'} file" if old else ""
+        out.append(_step("imported", "done", "Imported as an upgrade" if old else "Imported", (last["detail"] or "") + was + extra, last["ts"], ref_, href))
+    elif (item.get("has_file") or (item.get("have") or 0) > 0) and (not queue or any(q.get("upgrade") for q in queue)):
         out.append(_step("imported", "done", "On disk", "Imported before history was kept", None, ref_, href))
     elif not queue and not grabs and not searching:
         out.append(_step("grabbed", "waiting" if item.get("monitored") else "pending", "Waiting for a release",
@@ -536,6 +571,7 @@ async def _journey_sources(c: BaseConnector) -> dict[str, Any]:
         out["queue"] = (await c.queue()).get("items") or []
         try:  # posters for titles whose events carry none, and what's complete on disk whatever the history remembers
             lib = await c.library()
+            out["quality"] = {x["id"]: x.get("file_quality") for x in lib}
             out["on_disk"] = {x["id"] for x in lib if x.get("has_file") and (c.kind == "movie" or not x.get("missing"))}
             out["posters"] = {k: x["poster"] for x in lib if x.get("poster")
                               for k in _ref_keys(ref(c.kind, x.get("title"), x.get("tmdb_id"), x.get("tvdb_id"), x.get("imdb_id"), x.get("year")) or {})}
@@ -592,7 +628,7 @@ def _unit_now(es: list[dict], stuck_before: str) -> tuple[list[dict], dict, str]
     if arrived:  # an upgrade that was dropped or failed: the file from before is still there
         fallback = (es[:es.index(arrived) + 1], arrived, "finished")
     elif cur["on_disk"]:
-        there = {**cur, "stage": "imported", "state": "done", "detail": ""}
+        there = {**cur, "stage": "imported", "state": "done", "detail": "", "upgrade": False}
         fallback = ([there], there, "finished")
     else:
         fallback = None
@@ -631,12 +667,15 @@ def _live_now(live: list[dict], kind: str) -> dict:
         return cur
     bad = [e for e in live if e["state"] == "failed"]
     done = [e["progress"] for e in live if e.get("progress") is not None]
+    ups = sum(bool(e.get("upgrade")) for e in live)
     detail = f"{len(live)} {'downloads' if kind == 'movie' else 'episodes'}"  # Sonarr lists a season pack once per episode
     if bad:
         detail += f" · {len(bad)} need{'s' if len(bad) == 1 else ''} attention" + (f": {bad[0]['problem']}" if bad[0].get("problem") else "")
     else:
         detail += f" · {cur['what']}" if cur["state"] == "waiting" else f" · {sum(e['state'] == 'active' for e in live)} in progress"
-    return {**cur, "detail": detail, "progress": sum(done) / len(done) if done else None}
+    if 0 < ups < len(live):
+        detail += f" · {ups} of them {'is an upgrade' if ups == 1 else 'are upgrades'}"
+    return {**cur, "detail": detail, "progress": sum(done) / len(done) if done else None, "upgrade": ups == len(live)}
 
 
 async def journeys(rows: list[Integration]) -> dict[str, Any]:
@@ -674,6 +713,8 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
     for row, src in ok:
         for k, p in (src.get("posters") or {}).items():
             posters.setdefault(k, image_url(row, p))
+        on_disk, quality = src.get("on_disk") or (), src.get("quality") or {}
+        replaced = [(e.get("episode_id") or e.get("media_id"), e.get("ts")) for e in src.get("events") or [] if e.get("upgrade")]
         for e in src.get("events") or []:
             if (e.get("ts") or "") < since or e.get("kind") not in KIND_STAGE:
                 continue
@@ -689,7 +730,9 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
             code = (e.get("title") or "").removeprefix((e.get("timeline") or {}).get("title") or "").strip() if row.type == "sonarr" else ""
             entry = {"stage": stage, "state": state, "ts": e.get("ts"), "detail": (short(e.get("reasons")) if state == "failed" else "") or e.get("detail") or "", "title": e.get("title"),
                      "image": image_url(row, e.get("image")), "app": app_ref(row), "progress": None, "here": here, "unit": unit, "code": code,
-                     "on_disk": e.get("media_id") in (src.get("on_disk") or ()), **link(row, e.get("path"), e.get("external"))}
+                     "on_disk": e.get("media_id") in on_disk,
+                     "upgrade": e["kind"] == "imported" and any(u == (e.get("episode_id") or e.get("media_id")) and _together(ts, e.get("ts")) for u, ts in replaced)
+                     or (e["kind"] == "grabbed" and e.get("media_id") in on_disk), **link(row, e.get("path"), e.get("external"))}
             tl = e.get("timeline")
             if tl:
                 keys = _ref_keys(tl)
@@ -710,10 +753,12 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
                 state, what = QUEUE_STATE[st]
             else:
                 state, what = "active", ""
+            upgrade = bool(q.get("has_file") or (q.get("episode_id") is None and q.get("media_id") in on_disk))
+            have = quality.get(q.get("media_id")) if upgrade and q.get("episode_id") is None else None
             keys = _ref_keys(tl)
             union(keys)
-            entries.append((keys[0], {"stage": "downloading", "state": state, "ts": q.get("added") or now.isoformat(),
-                                      "detail": " · ".join(b for b in (what, q.get("label"), q.get("client")) if b),
+            entries.append((keys[0], {"stage": "downloading", "upgrade": upgrade, "state": state, "ts": q.get("added") or now.isoformat(),
+                                      "detail": " · ".join(b for b in (what, q.get("label"), q.get("client"), have and f"you have {have}") if b),
                                       "what": " · ".join(b for b in (what, q.get("client")) if b),  # for several at once, where one episode's name would mislead
                                       "title": q.get("media_title"), "image": image_url(row, q.get("image")), "app": app_ref(row),
                                       "progress": q.get("progress"), "live": True, "unit": (row.id, q.get("episode_id") or q.get("media_id") or q["id"]), "problem": short(q.get("reasons")), "ref": tl, **link(row, f"queue?id={q['id']}")}))
@@ -742,7 +787,7 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
         items.append({"key": g, "ref": refm, "type": refm.get("type") or "movie", "title": title, "year": refm.get("year"), "image": image,
                       "stage": cur["stage"], "state": cur["state"], "detail": cur["detail"], "ts": max(e["ts"] or "" for e in es) or None,
                       "progress": cur.get("progress"), "app": cur["app"], "href": cur.get("href"), "reached": reached,
-                      "events": len(es), "group": group})
+                      "events": len(es), "group": group, "upgrade": bool(cur.get("upgrade"))})
     items.sort(key=lambda i: i["ts"] or "", reverse=True)
     items.sort(key=lambda i: JOURNEY_GROUPS.index(i["group"]))  # so the limit only ever drops finished titles first
     stages = [(k, label) for k, label in JOURNEY_STAGES if has_requests or k not in ("requested", "approved")]
@@ -786,7 +831,7 @@ async def library(rows: list[Integration], kind: str) -> dict[str, Any]:
             j = next((on_way[k] for k in keys if k in on_way), None)
             entry = {"key": keys[0], "ref": r, "title": x.get("title"), "sort_title": x.get("sort_title") or "", "year": x.get("year"),
                      "image": image_url(row, x.get("poster")), "copies": [copy],
-                     "journey": {k: j[k] for k in ("stage", "state", "detail", "progress", "ts", "group")} if j else None}
+                     "journey": {k: j[k] for k in ("stage", "state", "detail", "progress", "ts", "group", "upgrade")} if j else None}
             for k in keys:
                 items[k] = entry
     out = sorted({id(e): e for e in items.values()}.values(), key=lambda e: e["sort_title"])

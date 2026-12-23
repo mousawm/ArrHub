@@ -159,6 +159,17 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
         return {"episodes": len(pick), "searching": len(aired), "upcoming": len(pick) - len(aired), "monitored": len(unmonitored),
                 "series_monitored": series_monitored_now, "command": self._command(cmd) if cmd else None}
 
+    async def files_for(self, item: dict) -> dict[int, dict]:
+        params = {"seriesId": item["id"]}
+        eps = await self.get("/api/v3/episode", params=params)
+        files = {f.get("id"): f for f in (await self.soft(f=self.get("/api/v3/episodefile", params=params)))["f"] or []}
+        out = {}
+        for e in eps or []:
+            if e.get("hasFile"):
+                f = files.get(e.get("episodeFileId")) or {}
+                out[e.get("id")] = {"quality": ((f.get("quality") or {}).get("quality") or {}).get("name"), "size": f.get("size")}
+        return out
+
     def _history_label(self, h: dict) -> str:
         s, e = h.get("series") or {}, h.get("episode") or {}
         code = f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}" if e else ""
