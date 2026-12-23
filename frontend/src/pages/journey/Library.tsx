@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Clapperboard, Plus, RefreshCw, Search, TriangleAlert, Tv } from "lucide-react";
-import { journeyHref, SHELF, shelfOf, useJourneyLibrary, type LibraryTitle, type Shelf } from "@/lib/journey";
+import { journeyHref, SHELF, shelfOf, useJourneyLibrary, whereLabel, type LibraryTitle, type Shelf } from "@/lib/journey";
 import { appErr } from "@/lib/apps";
 import { EmptyState } from "@/components/States";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,32 +15,50 @@ import { STATE, type JourneyTab } from "./shared";
 
 type Filter = "all" | "way" | Shelf;
 type Sort = "title" | "added" | "missing";
+const SORTS: Sort[] = ["title", "added", "missing"];
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: "all", label: "All" }, { key: "way", label: "On its way" }, { key: "missing", label: SHELF.missing.label }, { key: "complete", label: SHELF.complete.label },
+  { key: "upcoming", label: SHELF.upcoming.label }, { key: "unmonitored", label: SHELF.unmonitored.label }, { key: "empty", label: SHELF.empty.label },
+];
 const PAGE = 60;
 
 /** A title is "on its way" while something is still happening to it (a finished import alone doesn't count). */
-export const onItsWay = (t: LibraryTitle) => !!t.journey && !(t.journey.state === "done" && ["imported", "subtitles", "translated"].includes(t.journey.stage));
+export const onItsWay = (t: LibraryTitle) => !!t.journey && t.journey.group !== "finished";
 
-/** Media journey → Movies / Shows: every title in Radarr or Sonarr, what it has, and where it is on its way. */
+/** Media journey → Movies / Shows: every title in Radarr or Sonarr, what it has, and where it is on its way.
+ *  Filter, sort and search live in the address, so they're still there when you come back from a title. */
 export function LibraryView({ kind }: { kind: "movie" | "series" }) {
   const q = useJourneyLibrary(kind);
-  const [text, setText] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [sort, setSort] = useState<Sort>("title");
+  const [params, setParams] = useSearchParams();
+  const needle = params.get("q") ?? "";
+  const [text, setText] = useState(needle);
+  const put = useCallback((k: string, v: string) => setParams((p) => { if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true }), [setParams]);
+  useEffect(() => {
+    if (text.trim() === needle) return;
+    const id = setTimeout(() => put("q", text.trim()), 350); // `put` changes with the address, so a filter picked meanwhile isn't undone
+    return () => clearTimeout(id);
+  }, [text, needle, put]);
+  const back = useMemo(() => { // where a title leads back to: what's in the search box now, which the address gets a moment later
+    const p = new URLSearchParams(params);
+    if (text.trim()) p.set("q", text.trim()); else p.delete("q");
+    return `?${p}`;
+  }, [params, text]);
+  const filter = FILTERS.find((f) => f.key === params.get("show"))?.key ?? "all";
+  const sort = SORTS.find((s) => s === params.get("sort") && (s !== "missing" || kind === "series")) ?? "title";
   const [limit, setLimit] = useState(PAGE);
   const tab: JourneyTab = kind === "movie" ? "movies" : "shows";
   const noun = kind === "movie" ? "movies" : "shows";
   const arr = kind === "movie" ? "Radarr" : "Sonarr";
 
   const items = q.data?.items ?? [];
-  const stageLabel = Object.fromEntries((q.data?.stages ?? []).map((s) => [s.key, s.label]));
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: items.length, way: items.filter(onItsWay).length };
     for (const t of items) c[shelfOf(t, kind)] = (c[shelfOf(t, kind)] ?? 0) + 1;
     return c;
   }, [items, kind]);
   const shown = useMemo(() => {
-    const needle = text.trim().toLowerCase();
-    const out = items.filter((t) => (!needle || t.title.toLowerCase().includes(needle))
+    const typed = text.trim().toLowerCase();
+    const out = items.filter((t) => (!typed || t.title.toLowerCase().includes(typed))
       && (filter === "all" || (filter === "way" ? onItsWay(t) : shelfOf(t, kind) === filter)));
     if (sort === "added") out.sort((a, b) => (b.copies[0].added ?? "").localeCompare(a.copies[0].added ?? ""));
     if (sort === "missing") out.sort((a, b) => (b.copies[0].missing ?? 0) - (a.copies[0].missing ?? 0) || a.sort_title.localeCompare(b.sort_title));
@@ -57,10 +76,6 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
     );
   }
 
-  const chips: { key: Filter; label: string }[] = [
-    { key: "all", label: "All" }, { key: "way", label: "On its way" }, { key: "missing", label: SHELF.missing.label }, { key: "complete", label: SHELF.complete.label },
-    { key: "upcoming", label: SHELF.upcoming.label }, { key: "unmonitored", label: SHELF.unmonitored.label }, { key: "empty", label: SHELF.empty.label },
-  ];
   const multi = q.data.apps.length > 1;
   return (
     <section className="space-y-3" aria-label={kind === "movie" ? "Movies" : "Shows"}>
@@ -69,16 +84,15 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
           <Input value={text} onChange={(e) => { setText(e.target.value); setLimit(PAGE); }} placeholder={`Filter ${noun}`} aria-label={`Filter ${noun}`} className="ps-9" />
         </div>
-        <Segmented label="Sort" value={sort} onChange={setSort} className="text-xs"
+        <Segmented label="Sort" value={sort as Sort} onChange={(v) => put("sort", v === "title" ? "" : v)} className="text-xs"
           options={[{ value: "title", label: "A–Z" }, { value: "added", label: "Recently added" }, ...(kind === "series" ? [{ value: "missing" as Sort, label: "Most missing" }] : [])]} />
         <Button size="sm" variant="ghost" className="ms-auto" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh"><RefreshCw className={cn(q.isFetching && "animate-spin")} /></Button>
       </div>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show only">
-        {chips.filter((c) => c.key === "all" || counts[c.key]).map((c) => (
-          <button key={c.key} type="button" aria-pressed={filter === c.key} onClick={() => { setFilter(c.key); setLimit(PAGE); }}
-            className={cn("rounded-full border px-2.5 py-0.5 text-xs transition-colors", filter === c.key ? "border-fg/30 bg-fg/[0.08] font-medium" : "border-border text-muted hover:text-fg")}>
+        {FILTERS.filter((c) => c.key === "all" || c.key === filter || counts[c.key]).map((c) => (
+          <Chip key={c.key} on={filter === c.key} onClick={() => { put("show", c.key === "all" ? "" : c.key); setLimit(PAGE); }}>
             {c.label} <span className="tabular text-faint">{counts[c.key] ?? 0}</span>
-          </button>
+          </Chip>
         ))}
       </div>
       {q.data.errors.length > 0 && (
@@ -93,7 +107,7 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
       ) : (
         <>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6" aria-label={`${kind === "movie" ? "Movies" : "Shows"} in your library`}>
-            {shown.slice(0, limit).map((t) => <TitleCard key={t.key} t={t} kind={kind} tab={tab} stageLabel={stageLabel} multi={multi} />)}
+            {shown.slice(0, limit).map((t) => <TitleCard key={t.key} t={t} kind={kind} tab={tab} back={back} multi={multi} />)}
           </ul>
           {shown.length > limit && (
             <div className="flex justify-center"><Button variant="secondary" size="sm" onClick={() => setLimit((n) => n + PAGE * 2)}>Show more ({shown.length - limit} left)</Button></div>
@@ -104,7 +118,7 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
   );
 }
 
-function TitleCard({ t, kind, tab, stageLabel, multi }: { t: LibraryTitle; kind: "movie" | "series"; tab: JourneyTab; stageLabel: Record<string, string>; multi: boolean }) {
+function TitleCard({ t, kind, tab, back, multi }: { t: LibraryTitle; kind: "movie" | "series"; tab: JourneyTab; back: string; multi: boolean }) {
   const c = t.copies[0];
   const shelf = SHELF[shelfOf(t, kind)];
   const way = onItsWay(t) ? t.journey : null;
@@ -115,14 +129,14 @@ function TitleCard({ t, kind, tab, stageLabel, multi }: { t: LibraryTitle; kind:
     : (c.has_file ? c.file_quality ?? "On disk" : null);
   return (
     <li>
-      <Link to={href ? `${href}&from=${tab}` : "/journey"} className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-border-strong">
+      <Link to={href ? `${href}&from=${tab}` : "/journey"} state={{ back }} className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-border-strong">
         <div className="relative aspect-[2/3] overflow-hidden bg-bg-subtle">
           {t.image ? <img src={t.image} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" />
             : <div className="grid h-full place-items-center text-faint">{kind === "series" ? <Tv className="size-6" /> : <Clapperboard className="size-6" />}</div>}
           {way && st && (
             <span className={cn("absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded-lg border bg-card/95 px-1.5 py-1 text-[11px] font-medium backdrop-blur", st.text)}>
               <st.icon className={cn("size-3 shrink-0", way.state === "active" && "animate-spin [animation-duration:2.5s]")} />
-              <span className="truncate">{stageLabel[way.stage] ?? way.stage}{way.state === "active" && way.progress != null ? ` ${Math.round(way.progress)}%` : ""}</span>
+              <span className="truncate">{whereLabel(way)}</span>
             </span>
           )}
         </div>

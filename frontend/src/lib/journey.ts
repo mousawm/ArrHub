@@ -7,12 +7,28 @@ import type { CommandState } from "./apps";
 export interface JourneyItem {
   key: string; ref: MediaRef; type: "movie" | "series"; title: string | null; year: number | null; image: string | null;
   stage: string; state: StepState; detail: string; ts: string | null; progress: number | null; app: AppRef; href: string | null;
-  reached: string[]; events: number;
+  reached: string[]; events: number; group: JourneyGroup;
 }
+/** Sections of the board: something's wrong, still going on, or arrived (or declined). */
+export type JourneyGroup = "attention" | "moving" | "finished";
 export interface JourneysData { stages: { key: string; label: string }[]; items: JourneyItem[]; errors: AppError[]; days: number }
 
 export function useJourneys() {
   return useQuery({ queryKey: ["journeys"], queryFn: () => api<JourneysData>("/api/journeys"), refetchInterval: 30_000, retry: 1 });
+}
+
+/** Where a title is now, in words that need no legend. */
+export function whereLabel(j: Pick<JourneyItem, "stage" | "state" | "progress" | "group">): string {
+  switch (j.stage) {
+    case "requested": return j.state === "waiting" ? "Waiting for approval" : j.state === "failed" ? "Request failed" : "Requested";
+    case "approved": return j.state === "failed" ? "Declined" : "Approved, no release yet";
+    case "grabbed": return j.group === "attention" ? "Never imported" : "Grabbed";
+    case "downloading":
+      if (j.state === "failed") return "Needs attention";
+      return j.state === "waiting" ? "Download waiting" : `Downloading${j.progress != null ? ` ${Math.round(j.progress)}%` : ""}`;
+    case "imported": return "In your library";
+    default: return j.stage;
+  }
 }
 
 // ---- one title's journey, derived from its Media Timeline ---------------------------------------------
@@ -20,6 +36,8 @@ export type StageKey = "requested" | "added" | "search" | "download" | "import" 
 export interface JourneyStage {
   key: StageKey; label: string; apps: string[]; what: string;
   state: StepState; steps: TimelineStep[]; implied: boolean;
+  /** Not reached, and the title doesn't need it: nobody had to request it, or nothing had to be translated. */
+  optional: boolean;
 }
 
 /** The fixed route a title takes, and which app types do the work at each step. */
@@ -42,7 +60,7 @@ function stageOf(s: TimelineStep): StageKey | null {
     case "requested": return "requested";
     case "added": return "added";
     case "grabbed": return NOT_IN.test(s.title) ? "added" : "search";
-    case "downloading": return "download";
+    case "downloading": return s.manual_import ? "import" : "download"; // downloaded, but the import is what's holding it up
     case "imported": return "import";
     case "subtitles": return "subtitles";
     case "translated": return "translate";
@@ -70,25 +88,61 @@ export function journeyStages(t: Pick<Timeline, "steps" | "apps_considered">, ki
       const steps = byStage.get(d.key) ?? [];
       let state: StepState = steps.length ? PRIORITY.find((p) => steps.some((s) => s.state === p)) ?? "pending" : "pending";
       if (d.key === "added" && steps.some((s) => s.key === "added")) state = "done";
-      return { ...d, state, steps, implied: false };
+      return { ...d, state, steps, implied: false, optional: false };
     });
   // a later stage that's done or under way means earlier ones without news happened too
   // (e.g. imported before history was kept, or an episode is downloading while the series itself waits for more)
+  const started = (s: JourneyStage) => ["download", "import"].includes(s.key) && ["waiting", "failed"].includes(s.state); // it's in the queue, so it was grabbed
   for (let i = stages.length - 2; i >= 0; i--) {
-    const later = stages.slice(i + 1).some((s) => (s.state === "done" || s.state === "active") && s.key !== "subtitles" && s.key !== "translate");
+    const later = stages.slice(i + 1).some((s) => (s.state === "done" || s.state === "active" || started(s)) && s.key !== "subtitles" && s.key !== "translate");
     if (later && (stages[i].state === "pending" || stages[i].state === "waiting") && ["requested", "added", "search", "download"].includes(stages[i].key)) {
       if (stages[i].key === "requested" && stages[i].steps.length) continue; // "not requested" is a real answer, not a gap
       stages[i] = { ...stages[i], state: "done", implied: true };
     }
   }
-  return stages;
+  return stages.map((s, i) => {
+    if (s.state !== "pending") return s;
+    const later = stages.slice(i + 1).some((x) => x.state === "done");
+    return { ...s, optional: s.key === "translate" || (["requested", "subtitles"].includes(s.key) && later) };
+  });
 }
 
-/** Index of the stage a title is at now: the first one that isn't finished. */
+/** Index of the last stage the title needs: an optional one after it isn't where the journey ends. */
+const lastNeeded = (stages: JourneyStage[]) => stages.reduce((at, s, i) => (s.optional ? at : i), -1);
+
+/** Index of the stage a title is at now: the first one that isn't finished and still has to happen. */
 export function currentStage(stages: JourneyStage[]): number {
-  const skip = (s: JourneyStage) => s.state === "done" || (s.key === "requested" && s.state === "pending");
+  const skip = (s: JourneyStage) => s.state === "done" || s.optional || (s.key === "requested" && s.state === "pending");
   const i = stages.findIndex((s) => !skip(s));
-  return i === -1 ? stages.length - 1 : i;
+  return i === -1 ? lastNeeded(stages) : i;
+}
+
+/** The one-line answer for a title: can I watch it, and if not (or not fully), what's in the way. */
+export function journeySummary(stages: JourneyStage[], missingEpisodes = 0): { lead: string; rest: string } {
+  const now = stages[currentStage(stages)];
+  const last = stages[lastNeeded(stages)];
+  const open = now.state === "done" ? "" : `${now.label}: ${STATE_WORD[now.state]}`;
+  if (last.state === "done" && (last.key === "available" || !open)) {
+    const missing = missingEpisodes > 0 ? `${missingEpisodes} episode${missingEpisodes === 1 ? "" : "s"} still missing` : "";
+    return { lead: last.key === "available" ? "Ready to watch" : "In your library", rest: [open, missing].filter(Boolean).join(" · ") };
+  }
+  const need = stages.filter((s) => !s.optional);
+  return { lead: open, rest: `${need.filter((s) => s.state === "done").length} of ${need.length} steps done` };
+}
+const STATE_WORD: Record<StepState, string> = { done: "done", active: "in progress", waiting: "waiting", failed: "needs attention", pending: "not yet", unknown: "couldn't be checked" };
+
+/** Where to go to move a stage along, most direct first. One button per place: a season pack is in the queue once per episode. */
+export function stageActions(s: JourneyStage): { label: string; to: string }[] {
+  const out: { label: string; to: string }[] = [];
+  const add = (label: string, to?: string | null) => { if (to && !out.some((a) => a.to === to || a.label === label)) out.push({ label, to }); };
+  const open = s.steps.filter((x) => x.state === "failed" || x.state === "waiting");
+  for (const x of open) add("Import it by hand", x.manual_import);
+  for (const x of open) {
+    if (s.key === "requested" && x.state === "waiting") add("Review the request", x.href);
+    if (s.key === "download" || s.key === "import") add(x.href?.includes("/queue") ? `Open the ${x.app?.name ? `${x.app.name} ` : ""}queue` : `Open in ${x.app?.name ?? "the app"}`, x.href);
+    if (s.key === "translate" && x.state === "failed") add("Open the translation job", x.href);
+  }
+  return out.slice(0, 3);
 }
 
 export interface AppNames { arr: string; seerr: string; client: string; bazarr: string; lingarr: string; media: string }
@@ -105,15 +159,16 @@ export function stageHint(s: JourneyStage, n: AppNames): string {
     case "added:pending": return `Not in ${n.arr} yet. Approved requests normally arrive within a minute; if it doesn't, check ${n.seerr}'s connection to ${n.arr} (${n.seerr} → Settings → Services).`;
     case "added:done": return `${n.arr} tracks it and uses its quality profile to decide which releases are good enough.`;
     case "search:active": return `${n.arr} is searching your indexers for a release right now.`;
-    case "search:waiting": return `Monitored and waiting for a release that fits the quality profile. ${n.arr} checks the indexers' RSS feeds every 15 minutes or so; you can also start a search from the Library.`;
-    case "search:pending": return `Not monitored, so ${n.arr} won't look for it. Turn monitoring on in the Library to start.`;
+    case "search:waiting": return `Monitored and waiting for a release that fits the quality profile. ${n.arr} checks the indexers' RSS feeds every 15 minutes or so; you can also search right away below.`;
+    case "search:pending": return `Not monitored, so ${n.arr} won't look for it. Ask for it below to start.`;
     case "search:done": return `A release was picked and sent to ${n.client}.`;
     case "download:active": return `Downloading in ${n.client}. Speed depends on seeders (torrents) or your Usenet provider.`;
     case "download:waiting": return `Queued, paused or stalled in ${n.client}. Check the queue if it doesn't move.`;
     case "download:failed": return `The download failed or needs attention. ${n.arr} grabs another release automatically when "Redownload failed" is on (Settings → Download clients).`;
     case "download:done": return `${n.client} finished the download.`;
     case "download:pending": return `Nothing is downloading yet. This starts once a release is grabbed.`;
-    case "import:waiting": return `Downloaded and waiting for ${n.arr} to import it. If it stays here, open Manual Import: something is blocking it.`;
+    case "import:waiting": return `Downloaded and waiting for ${n.arr} to import it. If it stays here, something is blocking it: import it by hand.`;
+    case "import:failed": return `It's downloaded, but ${n.arr} couldn't import it on its own. Import it by hand and pick what each file is, or remove it from the queue and search again.`;
     case "import:active": return `${n.arr} is importing it now.`;
     case "import:done": return `Renamed and moved into your library folder.`;
     case "import:pending": return `${n.arr} imports it as soon as the download finishes.`;
@@ -147,7 +202,7 @@ export interface LibraryCopy {
 }
 export interface LibraryTitle {
   key: string; ref: MediaRef; title: string; sort_title: string; year: number | null; image: string | null; copies: LibraryCopy[];
-  journey: { stage: string; state: StepState; detail: string; progress: number | null; ts: string | null } | null;
+  journey: { stage: string; state: StepState; detail: string; progress: number | null; ts: string | null; group: JourneyGroup } | null;
 }
 export interface LibraryData { type: "movie" | "series"; items: LibraryTitle[]; errors: AppError[]; stages: { key: string; label: string }[]; apps: AppRef[] }
 

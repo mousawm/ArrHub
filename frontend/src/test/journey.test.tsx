@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Timeline, TimelineStep } from "@/lib/crossapp";
 import {
-  currentStage, episodeRanges, gapsOf, journeyHref, journeyStages, langState, missingSummary, seasonsOf, shelfOf, stageHint, unitOfEpisode,
+  currentStage, episodeRanges, gapsOf, journeyHref, journeyStages, journeySummary, langState, missingSummary, seasonsOf, shelfOf, stageActions, stageHint, unitOfEpisode, whereLabel,
   type Coverage, type Episode, type JourneysData, type LibraryData, type LibraryTitle,
 } from "@/lib/journey";
 import { JourneyPage } from "@/pages/JourneyPage";
@@ -56,6 +56,57 @@ describe("journey stages", () => {
     expect(s[currentStage(s)].key).toBe("requested");
     expect(stageHint(by.requested, names)).toMatch(/Waiting for approval in Seerr/);
   });
+  const full = ["sonarr", "seerr", "qbittorrent", "bazarr", "lingarr", "jellyfin"];
+  it("says a finished title is ready, not stuck at a translation nobody needs", () => {
+    const s = journeyStages({ apps_considered: full, steps: [step("requested", "pending"), step("added", "done"), step("grabbed", "done"), step("imported", "done"),
+      step("subtitles", "done"), step("translated", "pending"), step("available", "done")] }, "series");
+    expect(s[currentStage(s)].key).toBe("available");
+    expect(s.filter((x) => x.optional).map((x) => x.key)).toEqual(["requested", "translate"]);
+    expect(journeySummary(s)).toEqual({ lead: "Ready to watch", rest: "" });
+    expect(journeySummary(s, 2)).toEqual({ lead: "Ready to watch", rest: "2 episodes still missing" });
+  });
+
+  it("still says what's outstanding on a title you can already watch", () => {
+    const s = journeyStages({ apps_considered: full, steps: [step("added", "done"), step("imported", "done"), step("subtitles", "waiting"), step("available", "done")] }, "series");
+    expect(journeySummary(s)).toEqual({ lead: "Ready to watch", rest: "Subtitles: waiting" });
+  });
+
+  it("puts a download that can't be imported at Import, with the way to fix it", () => {
+    const s = journeyStages({ apps_considered: ["radarr", "qbittorrent", "jellyfin"], steps: [step("added", "done"), step("grabbed", "done"),
+      step("downloading", "failed", "In queue · completed", { href: "/app/2/queue?id=9", manual_import: "/app/2/manual-import?downloadId=ABC" }), step("available", "pending")] }, "movie");
+    const now = s[currentStage(s)];
+    expect([now.key, now.state]).toEqual(["import", "failed"]);
+    expect(s.find((x) => x.key === "download")).toMatchObject({ state: "done", implied: true });
+    expect(stageActions(now)).toEqual([{ label: "Import it by hand", to: "/app/2/manual-import?downloadId=ABC" }, { label: "Open the queue", to: "/app/2/queue?id=9" }]);
+    expect(stageHint(now, names)).toContain("Radarr couldn't import it");
+    expect(journeySummary(s)).toEqual({ lead: "Import: needs attention", rest: "3 of 5 steps done" });
+  });
+
+  it("ends at the library when there's no media server, not at a translation nobody needs", () => {
+    const s = journeyStages({ apps_considered: ["radarr", "bazarr", "lingarr"], steps: [step("added", "done"), step("imported", "done"), step("subtitles", "done"), step("translated", "pending")] }, "movie");
+    expect(s[currentStage(s)].key).toBe("subtitles");
+    expect(journeySummary(s)).toEqual({ lead: "In your library", rest: "" });
+  });
+
+  it("offers one button per place", () => {
+    const app = (id: number, name: string) => ({ id, name, type: name.toLowerCase() });
+    const at = (...steps: TimelineStep[]) => { const s = journeyStages({ apps_considered: ["sonarr", "qbittorrent"], steps: [step("added", "done"), ...steps] }, "series"); return stageActions(s[currentStage(s)]); };
+    expect(at(step("downloading", "waiting", "Paused", { app: app(1, "Sonarr"), href: "/app/1/queue?id=9" }), step("downloading", "waiting", "Paused", { app: app(4, "qBittorrent"), href: "/app/4/queue?id=a" }))
+      .map((a) => a.label)).toEqual(["Open the Sonarr queue", "Open the qBittorrent queue"]);
+    const pack = (id: number) => step("downloading", "failed", "Blocked", { app: app(1, "Sonarr"), href: `/app/1/queue?id=${id}`, manual_import: "/app/1/manual-import?downloadId=P" });
+    expect(at(pack(1), pack(2)).map((a) => a.label)).toEqual(["Import it by hand", "Open the Sonarr queue"]);
+  });
+
+  it("names where a title is in plain words", () => {
+    const at = (stage: string, state: TimelineStep["state"], group: "attention" | "moving" | "finished", progress: number | null = null) => whereLabel({ stage, state, group, progress });
+    expect(at("requested", "waiting", "moving")).toBe("Waiting for approval");
+    expect(at("approved", "failed", "finished")).toBe("Declined");
+    expect(at("grabbed", "waiting", "attention")).toBe("Never imported");
+    expect(at("downloading", "active", "moving", 39.6)).toBe("Downloading 40%");
+    expect(at("downloading", "failed", "attention")).toBe("Needs attention");
+    expect(at("imported", "done", "finished")).toBe("In your library");
+  });
+
   it("links journeys like timelines", () => {
     expect(journeyHref({ type: "series", tvdb: 121361, title: "Game of Thrones" })).toBe("/journey?type=series&tvdb=121361&title=Game+of+Thrones");
   });
@@ -148,10 +199,16 @@ describe("Media journey page", () => {
     qc.setQueryData(["integrations"], [radarr]);
     const data: JourneysData = {
       days: 21, errors: [],
-      stages: [{ key: "requested", label: "Requested" }, { key: "downloading", label: "Downloading" }],
+      stages: [{ key: "requested", label: "Requested" }, { key: "downloading", label: "Downloading" }, { key: "imported", label: "In library" }],
       items: [{ key: "a", ref: { type: "movie", tmdb: 1, title: "Dune" }, type: "movie", title: "Dune", year: 2021, image: null, stage: "downloading",
         state: "active", detail: "Downloading 40%", ts: null, progress: 40, app: { id: radarr.id, name: "Radarr", type: "radarr" }, href: null,
-        reached: ["requested", "downloading"], events: 3 }],
+        reached: ["requested", "downloading"], events: 3, group: "moving" },
+        { key: "b", ref: { type: "movie", tmdb: 2, title: "Heat" }, type: "movie", title: "Heat", year: 1995, image: null, stage: "downloading",
+          state: "failed", detail: "No files found are eligible for import", ts: null, progress: 100, app: { id: radarr.id, name: "Radarr", type: "radarr" }, href: null,
+          reached: ["downloading"], events: 1, group: "attention" },
+        ...Array.from({ length: 8 }, (_, n): JourneysData["items"][number] => ({ key: `f${n}`, ref: { type: "movie", tmdb: 10 + n, title: `Done ${n}` }, type: "movie", title: `Done ${n}`,
+          year: 2020, image: null, stage: "imported", state: "done", detail: "", ts: null, progress: null, app: { id: radarr.id, name: "Radarr", type: "radarr" }, href: null,
+          reached: ["imported"], events: 1, group: "finished" }))],
     };
     qc.setQueryData(["journeys"], data);
     const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}` })) }) as unknown as LibraryData;
@@ -163,15 +220,25 @@ describe("Media journey page", () => {
     // both counts show before either tab is opened
     expect(screen.getByRole("tab", { name: /Movies/ })).toHaveTextContent("Movies3");
     expect(screen.getByRole("tab", { name: /Shows/ })).toHaveTextContent("Shows38");
+    expect(screen.getByRole("tab", { name: /On their way/ })).toHaveTextContent("On their way2"); // finished ones aren't on their way
+    // the explainer is folded away while there are titles to look at
+    expect(screen.queryByRole("list", { name: "Journey steps" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /How a title travels/ }));
     const steps = screen.getByRole("list", { name: "Journey steps" });
     expect(within(steps).getByText("Search & grab")).toBeInTheDocument();
     expect(within(steps).queryByText("Watched")).not.toBeInTheDocument();
-    const cards = screen.getByRole("list", { name: "Titles on their way" });
+    expect(screen.getAllByRole("heading", { level: 2 }).slice(0, 3).map((h) => h.textContent)).toEqual(["Needs attention1", "On their way1", "Recently finished8 · last 21 days"]);
+    expect(within(screen.getByRole("list", { name: "Needs attention" })).getByText("Heat")).toBeInTheDocument();
+    const finished = screen.getByRole("list", { name: "Recently finished" });
+    expect(within(finished).getAllByRole("listitem").filter((l) => l.parentElement === finished)).toHaveLength(6);
+    fireEvent.click(screen.getByRole("button", { name: "Show more (2 left)" }));
+    expect(within(finished).getByText("Done 7")).toBeInTheDocument();
+    const cards = screen.getByRole("list", { name: "On their way" });
     expect(within(cards).getByText("Dune")).toBeInTheDocument();
     expect(within(cards).getByRole("link")).toHaveAttribute("href", "/journey?type=movie&tmdb=1&title=Dune");
   });
 
-  it("lists every show with what it has and where it is on its way", () => {
+  it("lists every show with what it has and where it is on its way", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchInterval: false } } });
     const sonarr = integration("sonarr", "Sonarr");
     qc.setQueryData(["integrations"], [sonarr]);
@@ -183,11 +250,13 @@ describe("Media journey page", () => {
         { key: "a", ref: { type: "series", tvdb: 2, title: "Andor" }, title: "Andor", sort_title: "andor", year: 2022, image: null, journey: null,
           copies: [{ ...copy, title: "Andor", have: 12, want: 12, missing: 0, percent: 100 }] },
         { key: "s", ref: { type: "series", tvdb: 1, title: "Severance" }, title: "Severance", sort_title: "severance", year: 2022, image: null,
-          journey: { stage: "downloading", state: "active", detail: "", progress: 40, ts: null },
+          journey: { stage: "downloading", state: "active", detail: "", progress: 40, ts: null, group: "moving" },
           copies: [{ ...copy, title: "Severance", have: 8, want: 10, missing: 2, percent: 80 }] },
       ],
     };
     qc.setQueryData(["journey-library", "series"], lib);
+    qc.setQueryData(["timeline", "/timeline?type=series&tvdb=1&title=Severance"], { ref: {}, errors: [], events: [], steps: [], apps_considered: [],
+      meta: { title: "Severance", year: 2022, type: "series", poster: null, links: [] } });
     render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={["/journey?tab=shows"]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);
     expect(screen.getByRole("tab", { name: /Shows/ })).toHaveAttribute("aria-selected", "true");
     const grid = screen.getByRole("list", { name: "Shows in your library" });
@@ -200,6 +269,23 @@ describe("Media journey page", () => {
     expect(within(grid).queryByText("Andor")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /On its way/ }));
     expect(within(grid).getByText("Severance")).toBeInTheDocument();
+
+    // typing, then picking a filter before the search reaches the address: both stick
+    const list = () => within(screen.getByRole("list", { name: "Shows in your library" })); // re-made whenever a filter matched nothing
+    const box = screen.getByLabelText("Filter shows");
+    fireEvent.change(box, { target: { value: "and" } });
+    fireEvent.click(screen.getByRole("button", { name: /^All/ }));
+    await new Promise((r) => setTimeout(r, 450));
+    expect(screen.getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
+    expect(list().getByText("Andor")).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /On its way/ }));
+
+    // open a title and come back: the filter is still on
+    fireEvent.click(list().getByText("Severance"));
+    fireEvent.click(await screen.findByRole("link", { name: /All shows/ }));
+    expect(screen.getByRole("button", { name: /On its way/ })).toHaveAttribute("aria-pressed", "true");
+    expect(list().queryByText("Andor")).not.toBeInTheDocument();
   });
 
   it("shows seasons and episodes, and asks Sonarr for the missing ones", async () => {

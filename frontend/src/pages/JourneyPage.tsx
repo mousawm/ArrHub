@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowLeft, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
+import { ArrowLeft, ChevronDown, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
 import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef } from "@/lib/crossapp";
-import { STAGES, currentStage, journeyHref, journeyStages, stageHint, useJourneyLibrary, useJourneys, type AppNames, type JourneyItem } from "@/lib/journey";
+import {
+  STAGES, currentStage, journeyHref, journeyStages, journeySummary, stageActions, stageHint, useJourneyLibrary, useJourneys, whereLabel,
+  type AppNames, type JourneyGroup, type JourneyItem,
+} from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import { appErr } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
@@ -12,6 +15,7 @@ import { EmptyState } from "@/components/States";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, timeAgo } from "@/lib/utils";
@@ -30,7 +34,7 @@ export function JourneyPage() {
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-faint"><Route className="size-3.5" /> Home</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Media journey</h1>
-          <p className="mt-1 text-sm text-muted">Every movie and show you have: what's on disk, what's missing, and where each title is on its way to your media server.</p>
+          {!ref && <p className="mt-1 text-sm text-muted">Every movie and show you have: what's on disk, what's missing, and where each title is on its way to your media server.</p>}
         </div>
         <TitleSearch />
       </header>
@@ -47,10 +51,11 @@ export function JourneyPage() {
 }
 
 function JourneyTabs({ tab, onChange }: { tab: JourneyTab; onChange: (t: JourneyTab) => void }) {
-  // both libraries load with the page, so each tab shows its count before it's opened (and opens instantly)
+  // the board and both libraries load with the page, so each tab shows its count before it's opened (and opens instantly)
   const movies = useJourneyLibrary("movie").data;
   const shows = useJourneyLibrary("series").data;
-  const count: Partial<Record<JourneyTab, number>> = { movies: movies?.items.length, shows: shows?.items.length };
+  const board = useJourneys().data;
+  const count: Partial<Record<JourneyTab, number>> = { way: board?.items.filter((i) => i.group !== "finished").length, movies: movies?.items.length, shows: shows?.items.length };
   const move = (e: React.KeyboardEvent, i: number) => {
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!d) return;
@@ -113,94 +118,133 @@ function TitleSearch() {
   );
 }
 
-// ---- overview: how the stack works + what's on its way now ------------------------------------------------
+// ---- the board: what needs attention, what's on its way, what arrived -------------------------------------
+const GROUPS: { key: JourneyGroup; title: string }[] = [
+  { key: "attention", title: "Needs attention" }, { key: "moving", title: "On their way" }, { key: "finished", title: "Recently finished" },
+];
+const FINISHED_FIRST = 6;
+
 function Overview() {
   const integrations = useIntegrations().data ?? [];
-  const meta = useConnectorMap();
   const q = useJourneys();
-  const [stage, setStage] = useState<string>("");
-  const enabled = integrations.filter((i) => i.enabled);
+  const [params, setParams] = useSearchParams();
+  const [allFinished, setAllFinished] = useState(false);
   const items = q.data?.items ?? [];
   const counts = Object.fromEntries((q.data?.stages ?? []).map((s) => [s.key, items.filter((i) => i.stage === s.key).length]));
+  const stage = counts[params.get("stage") ?? ""] ? params.get("stage")! : ""; // a step that emptied since falls back to everything
+  const setStage = (v: string) => setParams((p) => { if (v) p.set("stage", v); else p.delete("stage"); return p; }, { replace: true });
   const shown = stage ? items.filter((i) => i.stage === stage) : items;
+  const quiet = q.isSuccess && !items.some((i) => i.group !== "finished");
   return (
-    <>
-      <Card className="p-5">
-        <h2 className="text-sm font-semibold">How a title travels through your stack</h2>
-        <p className="mt-1 text-sm text-muted">Each step is handled by one of your apps. Steps without an app are skipped.</p>
-        <ol className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5" aria-label="Journey steps">
-          {STAGES.map((s, n) => {
-            const apps = enabled.filter((i) => s.apps.includes(i.type));
-            const Icon = STAGE_ICON[s.key];
-            const missing = apps.length === 0;
-            return (
-              <li key={s.key} className={cn("relative rounded-xl border p-3", missing ? "border-dashed border-border bg-transparent" : "border-border bg-bg-subtle/40")}>
-                <div className="flex items-center gap-2">
-                  <span className="grid size-6 place-items-center rounded-full bg-fg/[0.06] text-[11px] font-semibold tabular text-muted">{n + 1}</span>
-                  <Icon className={cn("size-4", missing ? "text-faint" : "text-fg")} />
-                  <span className={cn("text-sm font-medium", missing && "text-muted")}>{s.label}</span>
-                </div>
-                <p className="mt-1.5 text-xs text-muted">{s.what}</p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {apps.map((a) => (
-                    <Link key={a.id} to={`/app/${a.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-1.5 py-0.5 text-xs hover:border-border-strong">
-                      <AppIcon icon={meta[a.type]?.icon ?? ""} accent={a.accent} size="xs" />{a.name}
-                    </Link>
-                  ))}
-                  {missing && (
-                    <Link to={`/settings/integrations?add=${s.apps[0]}`} className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"><Plus className="size-3" />
-                      Add {s.apps.map((t) => meta[t]?.name ?? t).filter((v, i, a) => a.indexOf(v) === i).join(" or ")}</Link>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      </Card>
-
-      <section aria-labelledby="inflight" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 id="inflight" className="me-2 text-sm font-semibold">On their way <span className="font-normal text-faint">· last {q.data?.days ?? 21} days</span></h2>
-          <StageChip active={!stage} onClick={() => setStage("")} label="All" count={items.length} />
-          {(q.data?.stages ?? []).map((s) => counts[s.key] ? <StageChip key={s.key} active={stage === s.key} onClick={() => setStage(s.key)} label={s.label} count={counts[s.key]} /> : null)}
-          <Button size="sm" variant="ghost" className="ms-auto" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh"><RefreshCw className={cn(q.isFetching && "animate-spin")} /></Button>
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label="Show only" className="flex flex-1 flex-wrap gap-1.5">
+            {items.length > 0 && <Chip on={!stage} onClick={() => setStage("")}>All <span className="tabular text-faint">{items.length}</span></Chip>}
+            {(q.data?.stages ?? []).map((s) => counts[s.key] ? <Chip key={s.key} on={stage === s.key} onClick={() => setStage(s.key)}>{s.label} <span className="tabular text-faint">{counts[s.key]}</span></Chip> : null)}
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh"><RefreshCw className={cn(q.isFetching && "animate-spin")} /></Button>
         </div>
         {q.data && q.data.errors.length > 0 && (
           <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-xs">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" /> Couldn't check {q.data.errors.map((e) => e.name).join(", ")}; some titles may be missing.
           </p>
         )}
-        {q.isLoading ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-36 rounded-2xl" />)}</div>
-        ) : q.isError ? (
-          <EmptyState icon={TriangleAlert} title="Couldn't load journeys" action={<Button onClick={() => q.refetch()}><RefreshCw /> Retry</Button>}>{appErr(q.error)}</EmptyState>
-        ) : shown.length === 0 ? (
-          <EmptyState icon={Route} title="Nothing on its way right now">
-            Titles show up here when they're requested, grabbed, downloaded or imported. Browse Movies or Shows to see everything in your library.
-          </EmptyState>
-        ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Titles on their way">
-            {shown.map((i, n) => <JourneyCard key={i.key} i={i} stages={q.data!.stages} index={n} integrations={integrations} />)}
-          </ul>
-        )}
-      </section>
-    </>
+      </div>
+      {q.isLoading ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-36 rounded-2xl" />)}</div>
+      ) : q.isError ? (
+        <EmptyState icon={TriangleAlert} title="Couldn't load journeys" action={<Button onClick={() => q.refetch()}><RefreshCw /> Retry</Button>}>{appErr(q.error)}</EmptyState>
+      ) : (
+        <>
+          {quiet && (
+            <EmptyState icon={Route} title="Nothing on its way right now">
+              Titles show up here when they're requested, grabbed or downloading. Browse Movies or Shows to see everything in your library.
+            </EmptyState>
+          )}
+          {GROUPS.map((g) => {
+            const list = shown.filter((i) => i.group === g.key);
+            if (!list.length) return null;
+            const cards = g.key === "finished" && !allFinished ? list.slice(0, FINISHED_FIRST) : list;
+            return (
+              <section key={g.key} aria-labelledby={`journey-group-${g.key}`} className="space-y-3">
+                <h2 id={`journey-group-${g.key}`} className="flex items-center gap-2 text-base font-semibold">
+                  {g.key === "attention" && <TriangleAlert className="size-4 text-err" />}{g.title}
+                  <span className="text-sm font-normal text-faint tabular">{list.length}{g.key === "finished" ? ` · last ${q.data!.days} days` : ""}</span>
+                </h2>
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={g.title}>
+                  {cards.map((i, n) => <JourneyCard key={i.key} i={i} stages={q.data!.stages} index={n} integrations={integrations} />)}
+                </ul>
+                {list.length > cards.length && (
+                  <div className="flex justify-center"><Button variant="secondary" size="sm" onClick={() => setAllFinished(true)}>Show more ({list.length - cards.length} left)</Button></div>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )}
+      <HowItWorks integrations={integrations} startOpen={quiet && !items.length} />
+    </div>
   );
 }
 
-function StageChip({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) {
+/** The route every title takes and which of your apps does each step; folded away once there are titles to look at. */
+function HowItWorks({ integrations, startOpen }: { integrations: Integration[]; startOpen: boolean }) {
+  const meta = useConnectorMap();
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const open = choice ?? startOpen;
+  const enabled = integrations.filter((i) => i.enabled);
+  const without = STAGES.filter((s) => !enabled.some((i) => s.apps.includes(i.type))).length;
   return (
-    <button type="button" onClick={onClick} aria-pressed={active}
-      className={cn("rounded-full border px-2.5 py-0.5 text-xs transition-colors", active ? "border-fg/30 bg-fg/[0.08] font-medium" : "border-border text-muted hover:text-fg")}>
-      {label} <span className="tabular text-faint">{count}</span>
-    </button>
+    <Card className="p-5">
+      <button type="button" className="flex w-full items-center justify-between gap-3 text-start text-sm font-semibold" onClick={() => setChoice(!open)} aria-expanded={open}>
+        How a title travels through your stack
+        <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted">{without > 0 && `${without} step${without === 1 ? "" : "s"} without an app`}<ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} /></span>
+      </button>
+      {open && (
+        <>
+          <p className="mt-1 text-sm text-muted">Each step is handled by one of your apps. Steps without an app are skipped.</p>
+          <ol className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Journey steps">
+            {STAGES.map((s, n) => {
+              const apps = enabled.filter((i) => s.apps.includes(i.type));
+              const Icon = STAGE_ICON[s.key];
+              const missing = apps.length === 0;
+              return (
+                <li key={s.key} className={cn("relative rounded-xl border p-3", missing ? "border-dashed border-border bg-transparent" : "border-border bg-bg-subtle/40")}>
+                  <div className="flex items-center gap-2">
+                    <span className="grid size-6 place-items-center rounded-full bg-fg/[0.06] text-[11px] font-semibold tabular text-muted">{n + 1}</span>
+                    <Icon className={cn("size-4", missing ? "text-faint" : "text-fg")} />
+                    <span className={cn("text-sm font-medium", missing && "text-muted")}>{s.label}</span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-muted">{s.what}</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {apps.map((a) => (
+                      <Link key={a.id} to={`/app/${a.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-1.5 py-0.5 text-xs hover:border-border-strong">
+                        <AppIcon icon={meta[a.type]?.icon ?? ""} accent={a.accent} size="xs" />{a.name}
+                      </Link>
+                    ))}
+                    {missing && (
+                      <Link to={`/settings/integrations?add=${s.apps[0]}`} className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"><Plus className="size-3" />
+                        Add {s.apps.map((t) => meta[t]?.name ?? t).filter((v, i, a) => a.indexOf(v) === i).join(" or ")}</Link>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
+    </Card>
   );
 }
 
 function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stages: { key: string; label: string }[]; index: number; integrations: Integration[] }) {
   const st = STATE[i.state];
   const href = journeyHref(i.ref);
+  const { search } = useLocation();
   const at = stages.findIndex((s) => s.key === i.stage);
+  // a title added straight to Sonarr/Radarr was never requested, so those steps stay blank instead of counting as done
+  const passed = (key: string, n: number) => i.reached.includes(key) || (n < at && key !== "requested" && key !== "approved");
   const accent = integrations.find((x) => x.id === i.app.id)?.accent;
   const body = (
     <>
@@ -210,16 +254,16 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{i.title ?? "Unknown title"}{i.year ? <span className="font-normal text-faint"> ({i.year})</span> : null}</p>
         <p className={cn("mt-0.5 flex items-center gap-1 text-xs font-medium", st.text)}>
-          <st.icon className={cn("size-3.5", i.state === "active" && "animate-spin [animation-duration:2.5s]")} />
-          {stages[at]?.label ?? i.stage} · {st.label}
+          <st.icon className={cn("size-3.5 shrink-0", i.state === "active" && "animate-spin [animation-duration:2.5s]")} />
+          <span className="min-w-0 truncate">{whereLabel(i)}</span>
         </p>
-        <p className="mt-1 line-clamp-2 text-xs text-muted">{i.detail}</p>
+        {i.detail && <p className="mt-1 line-clamp-2 break-words text-xs text-muted">{i.detail}</p>}
         {i.progress != null && i.state === "active" && <Bar value={i.progress} accent={accent || "#0ea5e9"} label={`${i.title} progress`} className="mt-2" />}
         <div className="mt-2 flex items-center gap-2">
-          <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${i.reached.length} of ${stages.length} steps`}>
+          <ol className="flex flex-1 items-center gap-1" aria-label={`Reached ${stages.filter((s, n) => n === at || passed(s.key, n)).length} of ${stages.length} steps`}>
             {stages.map((s, n) => (
-              <li key={s.key} title={s.label} className={cn("h-1.5 flex-1 rounded-full", n === at ? (i.state === "failed" ? "bg-err" : i.state === "done" ? "bg-ok" : "bg-sky-500")
-                : i.reached.includes(s.key) || n < at ? "bg-ok/60" : "bg-fg/10")} />
+              <li key={s.key} title={s.label} className={cn("h-1.5 flex-1 rounded-full", n === at ? (i.state === "failed" ? "bg-err" : i.state === "done" ? "bg-ok" : i.state === "waiting" ? "bg-amber-500" : "bg-sky-500")
+                : passed(s.key, n) ? "bg-ok/60" : "bg-fg/10")} />
             ))}
           </ol>
           {i.ts && <time dateTime={i.ts} className="shrink-0 text-[11px] text-faint tabular">{timeAgo(i.ts)}</time>}
@@ -229,7 +273,7 @@ function JourneyCard({ i, stages, index, integrations }: { i: JourneyItem; stage
   );
   return (
     <motion.li initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * 0.03, 0.3) }}>
-      {href ? <Link to={href} className="flex h-full gap-3 rounded-2xl border border-border bg-card p-3 transition-colors hover:border-border-strong">{body}</Link>
+      {href ? <Link to={href} state={{ back: search }} className="flex h-full gap-3 rounded-2xl border border-border bg-card p-3 transition-colors hover:border-border-strong">{body}</Link>
         : <div className="flex h-full gap-3 rounded-2xl border border-border bg-card p-3">{body}</div>}
     </motion.li>
   );
@@ -244,6 +288,12 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const t = q.data;
   const stages = useMemo(() => (t ? journeyStages(t, r.type) : []), [t, r.type]);
   const now = currentStage(stages);
+  const back = (useLocation().state as { back?: string } | null)?.back; // the list as it was left, filters included
+  const rail = useRef<HTMLOListElement>(null);
+  useEffect(() => { // on a phone the steps scroll sideways: start at the one that matters
+    const at = rail.current?.children[now] as HTMLElement | undefined, box = rail.current?.parentElement;
+    if (at && box) box.scrollLeft += at.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - at.offsetWidth) / 2;
+  }, [now, stages.length]);
   useEffect(() => setSel(null), [r.tmdb, r.tvdb, r.imdb, r.title]);
   if (q.isLoading) return <div className="space-y-4"><Skeleton className="h-40 rounded-2xl" /><Skeleton className="h-64 rounded-2xl" /></div>;
   if (q.isError || !t) return <EmptyState icon={TriangleAlert} title="Couldn't follow this title" action={<Button onClick={() => q.refetch()}><RefreshCw /> Retry</Button>}>{appErr(q.error)}</EmptyState>;
@@ -252,13 +302,15 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
   const open = sel ?? now;
   const s = stages[open];
   const accent = (id: number) => integrations.find((i) => i.id === id)?.accent ?? "";
-  const done = stages.filter((x) => x.state === "done").length;
+  const summary = stages.length ? journeySummary(stages, r.type === "series" ? t.meta.arr_items?.[0]?.missing ?? 0 : 0) : null;
+  const hint = s ? stageHint(s, names) : "";
+  const actions = s ? stageActions(s) : [];
   return (
     <div className="space-y-5">
-      <Link to={from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
+      <Link to={back != null ? `/journey${back}` : from === "movies" || from === "shows" ? `/journey?tab=${from}` : "/journey"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
         <ArrowLeft className="size-4 rtl:rotate-180" /> {from === "movies" ? "All movies" : from === "shows" ? "All shows" : "All journeys"}
       </Link>
-      <Card className="flex gap-4 p-4 sm:gap-5 sm:p-5">
+      <Card className="flex flex-wrap gap-4 p-4 sm:flex-nowrap sm:gap-5 sm:p-5">
         <div className="aspect-[2/3] w-16 shrink-0 self-start overflow-hidden rounded-xl border border-border bg-bg-subtle sm:w-24">
           {t.meta.poster ? <img src={t.meta.poster} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full place-items-center text-faint"><ImageOff className="size-5" /></div>}
         </div>
@@ -266,9 +318,9 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
           <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{t.meta.type === "series" ? "Series" : "Movie"}</p>
           <h2 className="mt-0.5 text-xl font-semibold tracking-tight">{title}{t.meta.year ? <span className="font-normal text-faint"> ({t.meta.year})</span> : null}</h2>
           {t.meta.overview && <p className="mt-1.5 line-clamp-2 text-sm text-muted">{t.meta.overview}</p>}
-          {stages.length > 0 && <p className="mt-2 text-sm"><span className="font-medium">{done} of {stages.length}</span> <span className="text-muted">steps done · now at</span> <span className="font-medium">{stages[now].label}</span></p>}
+          {summary && <p className="mt-2 text-sm"><span className="font-medium">{summary.lead}</span>{summary.rest && <span className="text-muted"> · {summary.rest}</span>}</p>}
         </div>
-        <div className="flex flex-col items-end gap-2">
+        <div className="flex w-full flex-row-reverse items-center justify-between gap-2 sm:w-auto sm:flex-col sm:items-end sm:justify-start">
           <Button variant="ghost" size="sm" onClick={() => q.refetch()} disabled={q.isFetching} aria-label="Refresh"><RefreshCw className={cn(q.isFetching && "animate-spin")} /></Button>
           {timelineHref(r) && <Button variant="secondary" size="sm" asChild><Link to={timelineHref(r)!}><GitCommitHorizontal /> Full timeline</Link></Button>}
         </div>
@@ -285,7 +337,7 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
       ) : (
         <>
           <Card className="overflow-x-auto p-5 scrollbar-thin">
-            <ol className="flex min-w-max items-start lg:min-w-0" aria-label="Journey">
+            <ol ref={rail} className="flex min-w-max items-start lg:min-w-0" aria-label="Journey">
               {stages.map((x, n) => {
                 const st = STATE[x.state];
                 const Icon = STAGE_ICON[x.key];
@@ -294,12 +346,12 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
                   <li key={x.key} className={cn("flex items-start", n < stages.length - 1 && "lg:flex-1")}>
                     <button type="button" onClick={() => setSel(n)} aria-current={isNow ? "step" : undefined} aria-pressed={open === n}
                       className={cn("group flex w-24 shrink-0 flex-col items-center gap-1.5 rounded-xl px-1 py-1 text-center transition-colors", open === n && "bg-fg/[0.05]")}>
-                      <span className={cn("relative grid size-11 place-items-center rounded-full border-2 transition-transform group-hover:scale-105", st.ring, isNow && "ring-4 ring-sky-500/20")}>
+                      <span className={cn("relative grid size-11 place-items-center rounded-full border-2 transition-transform group-hover:scale-105", st.ring, isNow && x.state !== "done" && (x.state === "failed" ? "ring-4 ring-err/20" : "ring-4 ring-sky-500/20"))}>
                         <Icon className={cn("size-5", st.text)} />
                         <st.icon aria-hidden className={cn("absolute -bottom-1 -end-1 size-4 rounded-full bg-card", st.text, x.state === "active" && "animate-spin [animation-duration:2.5s]")} />
                       </span>
                       <span className={cn("text-xs font-medium leading-tight", x.state === "pending" && "text-muted")}>{x.label}</span>
-                      <span className={cn("text-[11px]", st.text)}>{isNow && x.state !== "done" ? "Now · " : ""}{x.implied ? "Done" : st.label}</span>
+                      <span className={cn("text-[11px]", st.text)}>{isNow && x.state !== "done" ? "Now · " : ""}{x.optional ? "Optional" : st.label}</span>
                     </button>
                     {n < stages.length - 1 && <span aria-hidden className={cn("mt-[22px] h-0.5 w-6 min-w-3 shrink rounded-full lg:w-auto lg:flex-1", x.state === "done" ? STATE.done.line : "bg-border")} />}
                   </li>
@@ -313,12 +365,19 @@ function TitleJourney({ r, from }: { r: MediaRef; from: string | null }) {
               <Card className="p-5">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-base font-semibold">{s.label}</h3>
-                  <Pill tone={s.state === "done" ? "ok" : s.state === "failed" ? "err" : s.state === "active" ? "info" : s.state === "waiting" || s.state === "unknown" ? "warn" : "muted"}>{s.implied ? "Done" : STATE[s.state].label}</Pill>
+                  <Pill tone={s.state === "done" ? "ok" : s.state === "failed" ? "err" : s.state === "active" ? "info" : s.state === "waiting" || s.state === "unknown" ? "warn" : "muted"}>{s.optional ? "Optional" : STATE[s.state].label}</Pill>
                   {open === now && s.state !== "done" && <Pill tone="info">You are here</Pill>}
                 </div>
                 <p className="mt-1 text-sm text-muted">{STAGES.find((d) => d.key === s.key)?.what}</p>
-                {stageHint(s, names) && (
-                  <p className="mt-3 rounded-xl border border-border bg-bg-subtle/50 p-3 text-sm"><span className="font-medium">{s.state === "done" ? "What happened: " : "What's next: "}</span>{stageHint(s, names)}</p>
+                {hint && (
+                  <div className="mt-3 rounded-xl border border-border bg-bg-subtle/50 p-3 text-sm">
+                    <p><span className="font-medium">{s.state === "done" ? "What happened: " : s.state === "failed" ? "What to do: " : "What's next: "}</span>{hint}</p>
+                    {actions.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {actions.map((a, k) => <Button key={a.to} size="sm" variant={k === 0 && s.state === "failed" ? "primary" : "secondary"} asChild><Link to={a.to}>{a.label}</Link></Button>)}
+                      </div>
+                    )}
+                  </div>
                 )}
                 {s.steps.length > 0 && (
                   <ul className="mt-4 space-y-3">

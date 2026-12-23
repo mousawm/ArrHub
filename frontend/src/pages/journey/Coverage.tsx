@@ -251,7 +251,7 @@ export function SeasonLangs({ units, cov }: { units: Unit[]; cov: Coverage | und
     return { l, have, full: have === on.length };
   }).filter(Boolean) as { l: { code: string; name: string }; have: number; full: boolean }[];
   return (
-    <span className="hidden items-center gap-1 md:flex">
+    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap lg:flex">
       {rows.map((r) => (
         <span key={r.l.code} title={`${r.l.name} subtitles on ${r.have} of ${on.length} episodes`}
           className={cn("rounded-md px-1 font-mono text-[10px] font-semibold uppercase tabular", r.full ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn")}>
