@@ -1,16 +1,20 @@
 import * as AD from "@radix-ui/react-alert-dialog";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "./button";
 import { HoldButton } from "./hold-button";
 
 export interface DiffRow { field: string; from: ReactNode; to: ReactNode }
 
+/** How long a dialog keeps showing that it's done before it closes. */
+export const DONE_MS = 1200;
+
 /**
  * Confirmation for write actions. Shows an optional before/after diff. Destructive actions
  * have to be held down to confirm; `hold={false}` is for the ones that don't delete anything.
+ * With `done` ("Deleted") the hold button turns green and says so, and the dialog closes by itself a moment later.
  */
 export function ConfirmDialog({
-  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, hold = destructive, onConfirm, busy, children, wide,
+  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, hold = destructive, onConfirm, busy, done, children, wide,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -22,9 +26,17 @@ export function ConfirmDialog({
   hold?: boolean;
   onConfirm: () => void;
   busy?: boolean;
+  done?: string;
   children?: ReactNode;
   wide?: boolean;
 }) {
+  const close = useRef(onOpenChange);
+  close.current = onOpenChange;
+  useEffect(() => {
+    if (!open || !done) return;
+    const t = setTimeout(() => close.current(false), DONE_MS);
+    return () => clearTimeout(t);
+  }, [open, done]);
   return (
     <AD.Root open={open} onOpenChange={onOpenChange}>
       <AD.Portal>
@@ -54,8 +66,8 @@ export function ConfirmDialog({
           )}
           {children && <div className="mt-4">{children}</div>}
           <div className="mt-6 flex justify-end gap-2">
-            <AD.Cancel asChild><Button variant="ghost">Cancel</Button></AD.Cancel>
-            {hold ? <HoldButton label={confirmLabel} disabled={busy} onConfirm={onConfirm} /> : (
+            {!done && <AD.Cancel asChild><Button variant="ghost">Cancel</Button></AD.Cancel>}
+            {hold ? <HoldButton label={confirmLabel} disabled={busy} done={done} onConfirm={onConfirm} /> : (
               <Button variant={destructive ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button>
             )}
           </div>

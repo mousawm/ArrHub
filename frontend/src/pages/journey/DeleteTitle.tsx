@@ -42,23 +42,29 @@ function DeleteDialog({ r, title, onClose, onDeleted }: { r: MediaRef; title: st
   const remove = useMutation({
     mutationFn: (key: string) => api<Outcome>("/api/titles/remove", { method: "POST", json: { ...body, key, exclude } }),
     onSuccess: (o) => {
-      if (o.ok) {
-        toast.success(`Deleted "${title}"`, { description: o.kept.length ? `Kept: ${o.kept.map((k) => `${k.title} in ${k.app.name}`).join(", ")}` : [...new Set(o.results.map((x) => x.app.name))].join(" · ") });
-        onClose(); onDeleted();
-      } else void plan.refetch();
+      if (!o.ok) { void plan.refetch(); refresh(); }
     },
-    onError: (e) => { toast.error("Nothing was deleted", { description: appErr(e) }); void plan.refetch(); },
-    onSettled: () => { for (const k of ["timeline", "journeys", "journey-library", "app", "activity"]) void qc.invalidateQueries({ queryKey: [k] }); },
+    onError: (e) => { toast.error("Nothing was deleted", { description: appErr(e) }); void plan.refetch(); refresh(); },
   });
+  const refresh = () => { for (const k of ["timeline", "journeys", "journey-library", "app", "activity"]) void qc.invalidateQueries({ queryKey: [k] }); };
+  const done = remove.data?.ok ? remove.data : null;
+  const close = () => {
+    if (done) { // the page behind is only refreshed now: without the title it could take this dialog away too early
+      toast.success(`Deleted "${title}"`, { description: done.kept.length ? `Kept: ${done.kept.map((k) => `${k.title} in ${k.app.name}`).join(", ")}` : [...new Set(done.results.map((x) => x.app.name))].join(" · ") });
+      refresh();
+    }
+    onClose();
+    if (done) onDeleted();
+  };
   const p = plan.data, failed = remove.data?.results.filter((x) => !x.ok) ?? [];
   const go = p?.items.filter((i) => !i.keep) ?? [], stay = p?.items.filter((i) => i.keep) ?? [];
   const library = go.filter((i) => i.what === "library");
   const bin = library.length > 0 && library.every((i) => i.recycle_bin);
   const arr = library[0]?.app.name;
   return (
-    <ConfirmDialog open onOpenChange={(o) => !o && !remove.isPending && onClose()} destructive wide busy={remove.isPending || plan.isFetching || !p || !!p.blocked}
+    <ConfirmDialog open onOpenChange={(o) => !o && !remove.isPending && close()} destructive wide done={done ? "Deleted" : undefined} busy={remove.isPending || plan.isFetching || !p || !!p.blocked}
       title={`Delete "${title}" everywhere?`} confirmLabel="Delete everywhere" onConfirm={() => p && remove.mutate(p.key)}
-      description={remove.isPending ? "Deleting. Big files can take a minute or two…" : p?.blocked ? null
+      description={remove.isPending ? "Deleting. Big files can take a minute or two…" : done || p?.blocked ? null
         : bin ? `${arr} moves its files to its recycle bin. Everything else can't be undone.` : "This deletes the files from your disks. It can't be undone."}>
       {plan.isLoading ? <div className="space-y-2" role="status" aria-label="Looking through your apps"><Skeleton className="h-12 rounded-xl" /><Skeleton className="h-12 rounded-xl" /></div>
         : plan.isError || !p ? <Note>{appErr(plan.error)}</Note> : (
@@ -71,7 +77,7 @@ function DeleteDialog({ r, title, onClose, onDeleted }: { r: MediaRef; title: st
           {library.length > 0 && !p.blocked && (
             <div className="flex items-start justify-between gap-3 rounded-xl border border-border p-3">
               <div><Label htmlFor="del-exclude">Keep import lists from adding it again</Label><p className="text-xs text-faint">Puts it on {arr}'s exclusion list. You can still request or add it yourself.</p></div>
-              <Switch id="del-exclude" checked={exclude} onCheckedChange={setExclude} />
+              <Switch id="del-exclude" checked={exclude} disabled={remove.isPending || !!done} onCheckedChange={setExclude} />
             </div>
           )}
         </div>
@@ -103,6 +109,6 @@ function Rows({ label, items }: { label: string; items: Found[] }) {
   );
 }
 
-const Note = ({ children }: { children: React.ReactNode }) => (
+export const Note = ({ children }: { children: React.ReactNode }) => (
   <div role="alert" className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-sm"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" /><div className="min-w-0 break-words">{children}</div></div>
 );

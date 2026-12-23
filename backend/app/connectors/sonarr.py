@@ -19,6 +19,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
     history_extra = {"includeEpisode": "true"}
     activity_extra = {"includeSeries": "true", "includeEpisode": "true"}
     media_key = "seriesId"
+    file_resource = "episodefile"
     exclusion_param = "addImportListExclusion"
     SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "host", "ui")
     SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
@@ -170,6 +171,27 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                 f = files.get(e.get("episodeFileId")) or {}
                 out[e.get("id")] = {"quality": ((f.get("quality") or {}).get("quality") or {}).get("name"), "size": f.get("size"), "file": f.get("relativePath")}
         return out
+
+    async def _owned_files(self, raw: dict, episode_ids: set[int] | None) -> list[dict[str, Any]]:
+        params = {"seriesId": raw["id"]}
+        files = {f.get("id"): f for f in await self.get("/api/v3/episodefile", params=params) or []}
+        by_file: dict[int, list[dict]] = {}
+        for e in await self.get("/api/v3/episode", params=params) or []:
+            if e.get("hasFile") and e.get("episodeFileId") in files:
+                by_file.setdefault(e["episodeFileId"], []).append(e)
+        out = []
+        for fid, eps in by_file.items():
+            if episode_ids is not None and not episode_ids & {e["id"] for e in eps}:
+                continue
+            eps.sort(key=lambda e: (e.get("seasonNumber") or 0, e.get("episodeNumber") or 0))
+            f = files[fid]
+            out.append({"id": fid, "name": f.get("relativePath") or f.get("path") or "File", "size": f.get("size"),
+                        "order": (eps[0].get("seasonNumber") or 0, eps[0].get("episodeNumber") or 0),
+                        "parts": [{"id": e["id"], "label": f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}", "monitored": bool(e.get("monitored"))} for e in eps]})
+        return sorted(out, key=lambda f: f.pop("order"))
+
+    async def monitor_parts(self, ids: list[int], monitored: bool) -> None:
+        await self.request("PUT", "/api/v3/episode/monitor", json={"episodeIds": ids, "monitored": monitored})
 
     def _history_label(self, h: dict) -> str:
         s, e = h.get("series") or {}, h.get("episode") or {}

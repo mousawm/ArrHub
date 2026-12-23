@@ -33,6 +33,7 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
     history_extra: dict = {}
     activity_extra = {"includeMovie": "true"}
     media_key = "movieId"
+    file_resource = "moviefile"
     exclusion_param = "addImportExclusion"
     SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "metadata", "host", "ui")
     SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
@@ -131,6 +132,14 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
 
     async def files_by_id(self, media_id: int) -> dict[int, dict]:
         return await self.files_for(next((m for m in await self.library() if m["id"] == media_id), {}))
+
+    async def _owned_files(self, raw: dict, episode_ids: set[int] | None) -> list[dict[str, Any]]:
+        return [{"id": f["id"], "name": f.get("relativePath") or f.get("path") or "File", "size": f.get("size"),
+                 "parts": [{"id": raw["id"], "label": raw.get("title") or "Movie", "monitored": bool(raw.get("monitored"))}]}
+                for f in await self.get("/api/v3/moviefile", params={"movieId": raw["id"]}) or []]
+
+    async def monitor_parts(self, ids: list[int], monitored: bool) -> None:
+        await self.request("PUT", "/api/v3/movie/editor", json={"movieIds": ids, "monitored": monitored})
 
     def _history_label(self, h: dict) -> str:
         m = h.get("movie") or {}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, Trash2, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
@@ -21,6 +21,7 @@ import { cn, formatBytes } from "@/lib/utils";
 import { ItemDrawer } from "@/pages/apps/arr/ItemDrawer";
 import { TitlePanel } from "@/pages/discover/TitlePanel";
 import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Coverage";
+import { DeleteFilesDialog } from "./DeleteFiles";
 
 type Kind = "movie" | "series";
 interface Ask { label: string; episode_ids?: number[]; season?: number }
@@ -98,6 +99,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const seasons = useMemo(() => seasonsOf(Array.isArray(q.data) ? q.data : []), [q.data]);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<(Ask & { eps: Episode[] }) | null>(null);
+  const [del, setDel] = useState<{ of: string; episodeIds?: number[] } | null>(null);
   const ask = useGetMissing(app, copy.item_id, "series");
   const ro = isReadOnly(app);
   const regular = seasons.filter((s) => s.season > 0);
@@ -128,7 +130,11 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const allLabel = `everything ${title} is missing`;
   return (
     <Card className="p-5">
-      <Heading app={app} title={title} showApp={showApp} />
+      <Heading app={app} title={title} showApp={showApp}>
+        {!ro && all.concat(seasons.find((s) => s.season === 0)?.episodes ?? []).some((e) => e.has_file) && (
+          <Button size="sm" variant="ghost" onClick={() => setDel({ of: title })}><Trash2 /> Delete all files</Button>
+        )}
+      </Heading>
       <p className="mt-1 text-sm text-muted">
         <span className="font-medium text-fg">{total.have} of {total.episodes}</span> episodes on disk
         {total.missing > 0 && <> · <span className="text-warn">{total.missing} missing</span></>}
@@ -176,12 +182,17 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
                       <Search /> Get missing ({want.length})
                     </Button>
                   )}
+                  {!ro && s.have > 0 && (
+                    <Button size="icon-sm" variant="ghost" className={cn(!want.length && "ms-auto")} aria-label={`Delete the files of ${s.season === 0 ? "the specials" : `season ${s.season}`}`}
+                      onClick={() => setDel({ of: label, episodeIds: s.episodes.filter((e) => e.has_file).map((e) => e.id) })}><Trash2 /></Button>
+                  )}
                 </div>
                 {isOpen && (
                   <ul className="border-t border-border/70 bg-bg-subtle/30" aria-label={s.season === 0 ? "Specials" : `Season ${s.season} episodes`}>
                     {shown.map((e) => <EpisodeRow key={e.id} e={e} app={app.name} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
                       badges={<LangBadges unit={unitOfEpisode(e)} cov={cov.data} actions={actions} />}
-                      onAsk={() => request({ label: code(e, title), episode_ids: [e.id] }, [e])} />)}
+                      onAsk={() => request({ label: code(e, title), episode_ids: [e.id] }, [e])}
+                      onDelete={() => setDel({ of: code(e, title), episodeIds: [e.id] })} />)}
                   </ul>
                 )}
               </li>
@@ -199,6 +210,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
           ]}
           busy={ask.isPending} onConfirm={() => { const { eps: _eps, ...a } = confirm; ask.mutate(a, { onSettled: () => setConfirm(null) }); }} />
       )}
+      {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} {...del} onClose={() => setDel(null)} />}
     </Card>
   );
 }
@@ -235,7 +247,7 @@ const episodeDownload = (d: NonNullable<Episode["download"]>, upgrade: boolean) 
   importing: d.state === "importPending" || d.state === "importing" || (d.progress ?? 0) >= 100, progress: d.progress, upgrade, to: d.quality,
 });
 
-function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; badges?: React.ReactNode }) {
+function EpisodeRow({ e, app, title, canAsk, busy, onAsk, onDelete, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; onDelete: () => void; badges?: React.ReactNode }) {
   const st = episodeState(e);
   const date = e.air_date ? new Date(e.air_date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
   return (
@@ -262,6 +274,7 @@ function EpisodeRow({ e, app, title, canAsk, busy, onAsk, badges }: { e: Episode
       {canAsk && askable(e) && (
         <Button size="sm" variant="ghost" onClick={onAsk} disabled={busy} aria-label={`Get ${code(e, title)}`}><Search /> Get</Button>
       )}
+      {canAsk && e.has_file && <Button size="icon-sm" variant="ghost" onClick={onDelete} aria-label={`Delete the file of ${code(e, title)}`}><Trash2 /></Button>}
       {e.download?.attention && <Reasons reasons={e.download.reasons} app={app} tone="warn" className="basis-full sm:ps-[3.25rem]" />}
     </li>
   );
@@ -294,6 +307,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
   const q = useApp<MovieDetail>(app.id, `library/${copy.item_id}`, { refetchMs: 60_000 });
   const ask = useGetMissing(app, copy.item_id, "movie");
   const [details, setDetails] = useState(false);
+  const [del, setDel] = useState(false);
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const cov = useCoverage("movie", app.id, copy.item_id);
@@ -323,6 +337,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
             <Search /> {released ? "Search for it now" : "Monitor it"}
           </Button>
         )}
+        {!ro && d.has_file && <Button size="sm" variant="ghost" onClick={() => setDel(true)}><Trash2 /> Delete file</Button>}
       </Heading>
       {d.has_file ? (
         <div className="mt-3 flex items-start gap-3 rounded-xl border border-ok/30 bg-ok/5 p-3 text-sm">
@@ -352,6 +367,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
       <p className="mt-3 text-xs text-faint">
         <button type="button" onClick={() => setDetails(true)} className="hover:text-fg hover:underline">Details and more actions</button>
       </p>
+      {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} of={title} onClose={() => setDel(false)} />}
       {details && <ItemDrawer app={app} id={copy.item_id} onClose={() => { setDetails(false); refreshJourney(qc); }} />}
       {confirm && (
         <ConfirmDialog open onOpenChange={setConfirm} title={`Ask ${app.name} for ${title}?`} confirmLabel={released ? "Monitor and search" : "Monitor"}
