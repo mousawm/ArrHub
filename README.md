@@ -61,7 +61,7 @@ The Brain checks every 5 minutes and handles the chores between apps. Each rule 
 - **Actions menu** in the header: RSS Sync, Search missing, Search cutoff unmet, Refresh/Rescan all, and Check finished downloads. A toast follows each command until it finishes.
 - **Write safety:**
   - Every write action asks for confirmation with a before/after summary.
-  - Removing from the queue requires typing the title, and every write action is recorded in the audit log.
+  - Deleting or removing something means holding the button down for a second, everywhere in ArrHub. Every write action is recorded in the audit log.
   - Setting an integration to **Read-only** hides all write controls and is also enforced by the server.
 - **Manual Import:**
   - **Scan** a download or a folder as Sonarr/Radarr see it, and what was found opens right under that line. **Import manually** in the Queue does the same there. Download folders and root folders are offered as shortcuts.
@@ -75,7 +75,7 @@ The Brain checks every 5 minutes and handles the chores between apps. Each rule 
   - qBittorrent: alternative speed limits, pause/resume all.
   - SABnzbd: pause the whole queue, speed limit presets (75/50/25%).
   - Pausing or resuming single items.
-- **Actions:** recheck and reannounce (qBittorrent), retry failed jobs and clear history (SABnzbd), and remove. Removing **with files** requires typing `remove N`.
+- **Actions:** recheck and reannounce (qBittorrent), retry failed jobs and clear history (SABnzbd), and remove, with or without the files. You hold the button down to remove.
 - **Ownership:** each download shows which Sonarr/Radarr instance owns it (read from that app's own download-client settings). Clicking the client in a Sonarr/Radarr queue opens the exact torrent or NZB, highlighted.
 - Works with qBittorrent 4 and 5 (the API renamed pause/resume to stop/start in v5).
 
@@ -418,8 +418,8 @@ Import shows every change (apps added, changed or removed, settings, targets) be
 - Sessions use an **httpOnly, SameSite=Strict** cookie. Mutating API calls also require an `X-Requested-With` header, so another site can't forge them.
 - The **backend is the only component that talks to your apps.** API keys and tokens are encrypted at rest (Fernet, key derived from `ARRHUB_SECRET_KEY`) and are **never sent to the browser**. The UI only learns whether a secret is set.
 - Secrets are never logged. Every write action is recorded in the **audit log** (Settings → Account & Security) with secrets redacted.
-- Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration. Destructive actions that delete data require typing to confirm; Proxmox power actions use a plain confirmation dialog with the before/after state (owner's choice), with an extra warning when the target is ArrHub's own container.
-- TRaSH sync: **Sync now** runs a preview and writes nothing until you confirm the listed changes. Read-only integrations can be previewed but never synced. Only the engine selected in TRaSH Profiles can sync; the switch is audited. The built-in engine only reaches GitHub for public guide data (no credentials) and verifies every downloaded file's hash. Deleting a custom format by hand requires typing its name.
+- Destructive or power actions (Proxmox power, stopping Jellyfin/Plex playback) are **disabled by default** per integration. Actions that delete or remove something have to be held down to confirm; Proxmox power actions use a plain confirmation dialog with the before/after state (owner's choice), with an extra warning when the target is ArrHub's own container.
+- TRaSH sync: **Sync now** runs a preview and writes nothing until you confirm the listed changes. Read-only integrations can be previewed but never synced. Only the engine selected in TRaSH Profiles can sync; the switch is audited. The built-in engine only reaches GitHub for public guide data (no credentials) and verifies every downloaded file's hash. Deleting a custom format by hand means holding the button down.
 - Editing Sonarr/Radarr settings: every save shows a before/after table first; passwords and API keys inside download clients, indexers and connections are never sent to the browser (left blank = unchanged). Read-only integrations can be viewed but not changed.
 - Notifications: Apprise URLs and Apprise API keys are encrypted at rest and never shown again; the delivery log hides addresses. Messages leave your LAN only to the services you add (or to your own Apprise API container).
 - Settings export/import requires your account password, and the file is encrypted with your passphrase. The audit log records exports, imports and refused attempts.

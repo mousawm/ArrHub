@@ -25,7 +25,7 @@ export function RequestDecision({ app, action, items, onClose, onDone }: {
     onError: (e) => toast.error("Couldn't update the request", { description: appErr(e) }),
   });
   return (
-    <ConfirmDialog open onOpenChange={(o) => !o && onClose()} destructive={!approve} busy={act.isPending}
+    <ConfirmDialog open onOpenChange={(o) => !o && onClose()} destructive={!approve} hold={false} busy={act.isPending}
       title={`${approve ? "Approve" : "Decline"} ${items.length === 1 ? `"${items[0].title ?? `request #${items[0].id}`}"` : `${items.length} requests`}?`}
       description={approve ? "Seerr sends approved requests to Sonarr/Radarr, which start searching right away." : "The requester is notified. They can request it again later."}
       diff={items.slice(0, 6).map((i) => ({ field: `${i.title ?? `#${i.id}`}${i.year ? ` (${i.year})` : ""}`, from: "Pending", to: approve ? "Approved" : "Declined" }))}

@@ -9,6 +9,7 @@ import { ConnectionsPage } from "@/pages/ConnectionsPage";
 import { DiscoverPage } from "@/pages/discover/DiscoverPage";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { catalog, integration } from "./fixtures";
+import { hold } from "./hold";
 
 type Reply = unknown | ((body: unknown) => unknown);
 /** Answers by "METHOD /path" (query string ignored) and records what was sent. */
@@ -46,7 +47,7 @@ describe("Brain", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Removes 2.0 GB of downloads");
     expect(calls.some((c) => c.key.includes("approve"))).toBe(false);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove all 2" }));
+    await hold(within(dialog).getByRole("button", { name: "Hold to remove all 2" }));
     await waitFor(() => expect(calls.find((c) => c.key.includes("approve"))?.body).toEqual({ ids: [1, 2] }));
   });
   it("does harmless suggestions right away", async () => {

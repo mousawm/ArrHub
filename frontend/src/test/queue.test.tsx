@@ -44,15 +44,13 @@ describe("Queue tab", () => {
     expect(screen.queryByRole("button", { name: /Check downloads/ })).not.toBeInTheDocument();
   });
 
-  it("requires typing the title before removing", async () => {
+  it("has to be held down to remove", async () => {
     const user = userEvent.setup();
     renderQueue(false, [base]);
     await user.click(screen.getByRole("button", { name: "Actions for Show" }));
     await user.click(await screen.findByRole("menuitem", { name: /Remove/ }));
-    const confirm = await screen.findByRole("button", { name: "Remove" });
-    expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText("Type Show to confirm"), "Show");
-    expect(confirm).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Hold to remove" })).toBeEnabled();
+    expect(within(screen.getByRole("alertdialog")).queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
 

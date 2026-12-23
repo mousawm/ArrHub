@@ -268,7 +268,7 @@ export function CustomFormats({ app, ro }: { app: Integration; ro: boolean }) {
         ))}
       </ul>
       {edit && <CustomFormatEditor app={app} cf={edit === "new" ? null : edit} schema={q.data.schema} ro={ro} onClose={() => setEdit(null)} />}
-      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} busy={remove.isPending} destructive confirmText={del?.name ?? ""}
+      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} busy={remove.isPending} destructive
         title={`Remove ${del?.name}?`} confirmLabel="Remove" onConfirm={() => del && remove.mutate(del)}
         description={<>{app.name} deletes this custom format and its score in every quality profile.{del?.trash_managed && <span className="mt-2 block text-warn">ArrHub's TRaSH sync manages it, so the next sync may add it back.</span>}</>} />
     </Card>

@@ -51,14 +51,6 @@ export function filterItems(items: DownloadItem[], group: string, category: stri
     && (!q || `${i.name} ${i.category} ${i.tags.join(" ")}`.toLowerCase().includes(q)));
 }
 
-/**
- * D3/D14: deleting data on disk requires typing a confirmation. Release names are long, so
- * download clients always use the bulk form "remove N". Removing without files is a plain confirm.
- */
-export function deleteConfirmText(count: number, deleteFiles: boolean): string | undefined {
-  return deleteFiles ? `remove ${count}` : undefined;
-}
-
 export function parseHms(t?: string | null): number | null {
   if (!t) return null;
   const parts = t.split(":").map(Number);

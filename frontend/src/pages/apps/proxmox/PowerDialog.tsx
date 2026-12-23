@@ -15,7 +15,7 @@ export function PowerDialog({ guest, action, isArrhub, apps, busy, onConfirm, on
 }) {
   return (
     <ConfirmDialog open onOpenChange={(o) => !o && onClose()} title={`${POWER_LABEL[action]} ${guestLabel(guest)}?`}
-      description={HELP[action]} destructive={action !== "start"} confirmLabel={POWER_LABEL[action]} busy={busy} onConfirm={onConfirm}
+      description={HELP[action]} destructive={action !== "start"} hold={false} confirmLabel={POWER_LABEL[action]} busy={busy} onConfirm={onConfirm}
       diff={[{ field: "Status", from: guest.status, to: action === "reboot" ? "running (after restart)" : powerTarget(action) }]}>
       {apps && apps.length > 0 && (
         <p className="text-sm text-muted">Affects: <span className="font-medium text-fg">{apps.map((a) => a.name).join(", ")}</span></p>
