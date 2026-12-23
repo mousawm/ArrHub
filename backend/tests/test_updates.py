@@ -1,5 +1,6 @@
 """ArrHub self-update: release check, alert + notification, opt-in Watchtower trigger."""
 import asyncio
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -63,6 +64,35 @@ def test_check_alert_and_notification(authed, v110, monkeypatch):
     c.put("/api/notifications/rules", json={"rules": {"arrhub_update": {"enabled": False}}})
     asyncio.run(alerts.run_alerts())
     assert not [a for a in c.get("/api/alerts").json() if a["category"] == "update"]
+
+
+def test_an_update_that_never_arrives_makes_room_for_another(authed, v110, monkeypatch):
+    c = authed
+    start = updates.now()
+    monkeypatch.setattr(updates, "STARTED", start - timedelta(hours=1))
+    with updates.SessionLocal() as db:
+        updates.begin(db, "1.2.0", "admin")
+    get = lambda: c.get("/api/system/update").json()
+    monkeypatch.setattr(updates, "now", lambda: start + timedelta(minutes=9))
+    assert get()["pending"]["to"] == "1.2.0" and get()["last"] is None
+    # nothing restarts and no hourly check runs: reading the status is enough to give up on it
+    monkeypatch.setattr(updates, "now", lambda: start + timedelta(minutes=11))
+    st = get()
+    assert st["pending"] is None and not st["last"]["ok"] and "within 10 minutes" in st["last"]["error"]
+    assert [a["action"] for a in c.get("/api/audit").json()].count("update.failed") == 1
+    # and a restart on the same version is called that
+    monkeypatch.setattr(updates, "STARTED", start + timedelta(minutes=5))
+    with updates.SessionLocal() as db:
+        updates._put(db, updates.PENDING_KEY, {"from": "1.1.0", "to": "1.2.0", "started_at": start.isoformat(), "by": "admin"})
+    assert "restarted on the same version" in get()["last"]["error"]
+
+
+@pytest.mark.parametrize("running,shown", [("1.1.0", True), ("1.1.5", True), ("1.2.0", False), ("1.3.0", False), ("dev", True)])
+def test_a_failed_update_is_old_news_once_that_version_runs(authed, monkeypatch, running, shown):
+    with updates.SessionLocal() as db:
+        updates._put(db, updates.LAST_KEY, {"from": "1.1.0", "to": "1.2.0", "ok": False, "at": updates.now().isoformat(), "error": "x"})
+    monkeypatch.setattr(updates, "VERSION", running)
+    assert bool(authed.get("/api/system/update").json()["last"]) is shown
 
 
 def test_apply_is_opt_in_and_triggers_watchtower(authed, v110, monkeypatch):

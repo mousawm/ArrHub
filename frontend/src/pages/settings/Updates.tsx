@@ -30,15 +30,22 @@ const COMPOSE = `services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock`;
 
+/** The update this page waits for; `id` once ArrHub has confirmed it. */
+type Waiting = { from: string; to: string | null; id?: string };
+
 export function UpdatesSettings() {
   const q = useUpdateStatus();
   const qc = useQueryClient();
-  const [waiting, setWaiting] = useState<{ from: string; to: string | null } | null>(null);
+  const [waiting, setWaiting] = useState<Waiting | null>(null);
   useEffect(() => {
     const v = sessionStorage.getItem(DONE_KEY);
     if (v) { sessionStorage.removeItem(DONE_KEY); toast.success(`ArrHub updated to ${v}`); }
   }, []);
-  useEffect(() => { if (q.data?.pending && !waiting) setWaiting({ from: q.data.pending.from, to: q.data.pending.to }); }, [q.data?.pending, waiting]);
+  const pending = q.data?.pending;
+  useEffect(() => { if (pending && waiting?.id !== pending.started_at) setWaiting({ from: pending.from, to: pending.to, id: pending.started_at }); }, [pending, waiting]);
+  const start = (w: Waiting) => { setWaiting(w); qc.invalidateQueries({ queryKey: UPDATE_KEY }); };
+  // forget the attempt before asking again, or this window would open again at once
+  const giveUp = () => { qc.setQueryData<UpdateStatus>(UPDATE_KEY, (d) => d && { ...d, pending: null }); setWaiting(null); qc.invalidateQueries({ queryKey: UPDATE_KEY }); };
   const set = (d: UpdateStatus) => qc.setQueryData(UPDATE_KEY, d);
   const check = useMutation({
     mutationFn: () => api<UpdateStatus>("/api/system/update/check", { method: "POST" }),
@@ -96,19 +103,19 @@ export function UpdatesSettings() {
         </label>
         <p className="mt-3 text-xs text-muted">New releases also appear in Notifications and go to your notification targets. Turn this off with the "ArrHub update available" rule in <Link className="text-info hover:underline" to="/settings/notifications">Notifications</Link>.</p>
       </Card>
-      <ApplyCard d={d} onSaved={set} onStarted={setWaiting} settingsBusy={settings.isPending} setAllow={(v) => settings.mutate({ allow_apply: v })} />
+      <ApplyCard d={d} onSaved={set} onStarted={start} settingsBusy={settings.isPending} setAllow={(v) => settings.mutate({ allow_apply: v })} />
       <Card className="p-6">
         <h2 className="text-base font-semibold">Update by hand</h2>
         <p className="mt-1 text-sm text-muted">Works with or without Watchtower. Run in ArrHub's folder on its LXC (your data in ./config and .env is kept):</p>
         <pre className="mt-3 overflow-x-auto rounded-xl border border-border bg-bg-subtle p-3 text-xs" dir="ltr">{"cd /opt/arrhub\ndocker compose pull\ndocker compose up -d"}</pre>
       </Card>
-      {waiting && <WaitDialog from={waiting.from} to={waiting.to} onGiveUp={() => { setWaiting(null); qc.invalidateQueries({ queryKey: UPDATE_KEY }); }} />}
+      {waiting && <WaitDialog from={waiting.from} to={waiting.to} dropped={!!waiting.id && !d.pending && d.current === waiting.from} onGiveUp={giveUp} />}
     </div>
   );
 }
 
 function ApplyCard({ d, onSaved, onStarted, settingsBusy, setAllow }: {
-  d: UpdateStatus; onSaved: (d: UpdateStatus) => void; onStarted: (w: { from: string; to: string | null }) => void; settingsBusy: boolean; setAllow: (v: boolean) => void;
+  d: UpdateStatus; onSaved: (d: UpdateStatus) => void; onStarted: (w: Waiting) => void; settingsBusy: boolean; setAllow: (v: boolean) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const [allowConfirm, setAllowConfirm] = useState(false);
@@ -165,14 +172,15 @@ function ApplyCard({ d, onSaved, onStarted, settingsBusy, setAllow }: {
   );
 }
 
-function WaitDialog({ from, to, onGiveUp }: { from: string; to: string | null; onGiveUp: () => void }) {
-  const [failed, setFailed] = useState(false);
+function WaitDialog({ from, to, dropped, onGiveUp }: { from: string; to: string | null; dropped: boolean; onGiveUp: () => void }) {
+  const [timedOut, setTimedOut] = useState(false);
+  const failed = timedOut || dropped; // ArrHub gave up on it, or it never answered
   const ctl = useRef<AbortController | null>(null);
   useEffect(() => {
     const c = new AbortController(); ctl.current = c;
     waitForVersion(to, from, c.signal)
       .then((v) => { sessionStorage.setItem(DONE_KEY, v); window.location.reload(); })
-      .catch(() => { if (!c.signal.aborted) setFailed(true); });
+      .catch(() => { if (!c.signal.aborted) setTimedOut(true); });
     return () => c.abort();
   }, [from, to]);
   return (
