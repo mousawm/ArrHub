@@ -177,6 +177,31 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
                     out[key].insert(0, reason(explain(msg)["why"], explain(msg)["fix"], f"Tracker: {msg}"))
         return out
 
+    async def _in_line(self, torrents: list[dict]) -> dict[str, list[Reason]]:
+        """What each queued torrent is waiting for, by hash: its place in line, and whether anyone has the full file."""
+        queued = [x for x in torrents if x.get("state") == "queuedDL"]
+        if not queued:
+            return {}
+        try:
+            prefs = await self.memoized("preferences", 300, lambda: self.get("/api/v2/app/preferences")) or {}
+        except ConnectorError:
+            prefs = {}
+        limits = [n for n in (prefs.get("max_active_downloads"), prefs.get("max_active_torrents")) if isinstance(n, int) and n > 0]
+        name, out = self.meta.name, {}
+        busy = f"{name} only downloads {min(limits)} at a time" if limits else f"{name} only downloads a few at a time"
+        line = sorted((x for x in queued if (x.get("priority") or 0) > 0), key=lambda x: x["priority"])
+        places = {id(x): n for n, x in enumerate(line, 1)}
+        for x in queued:
+            place = places.get(id(x))
+            why = f"{busy}. " + (f"This one is number {place} of {len(line)} waiting." if place else "This one is waiting its turn.")
+            out[(x.get("hash") or "").lower()] = whys = [
+                reason(why, f"It starts by itself when another one finishes. To get it sooner, move it to the top in {name}, pause others, or raise the limit ({name} → Options → BitTorrent → Torrent Queueing).")]
+            others = x.get("num_incomplete") or 0
+            if x.get("num_complete") == 0 and others > 0:  # with no numbers at all the tracker just hasn't been asked yet
+                whys.append(reason(f"At the last check nobody had the full file: 0 seeders, {others} still downloading it. It may not finish even when its turn comes.",
+                                   "Block this release and search for one with seeders."))
+        return out
+
     # ---- generic app API -------------------------------------------------------
     async def downloads(self) -> dict[str, Any]:
         await self._session()
@@ -187,7 +212,7 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
         if r["torrents"] is None:
             raise ConnectorError("bad_response", "; ".join(self.partial_errors) or "Couldn't list torrents")
         t = r["transfer"] or {}
-        reasons = await self._reasons(r["torrents"])
+        reasons, in_line = await self._reasons(r["torrents"]), await self._in_line(r["torrents"])
         items = []
         for x in r["torrents"]:
             group, label = STATES.get(x.get("state", ""), ("other", x.get("state") or "Unknown"))
@@ -201,7 +226,7 @@ class QBittorrentConnector(QBittorrentSettingsMixin, BaseConnector):
                 "tags": [t_.strip() for t_ in (x.get("tags") or "").split(",") if t_.strip()],
                 "added": _iso(x.get("added_on")), "completed": _iso(x.get("completion_on")), "save_path": x.get("save_path"),
                 "tracker": urlparse(x.get("tracker") or "").hostname, "uploaded": x.get("uploaded"), "downloaded": x.get("downloaded"),
-                "reasons": reasons.get((x.get("hash") or "").lower(), []),
+                "reasons": reasons.get((x.get("hash") or "").lower(), []), "in_line": in_line.get((x.get("hash") or "").lower(), []),
                 "content_path": x.get("content_path"), "seeding_time": x.get("seeding_time"), "last_activity": _iso(x.get("last_activity")),
                 # only reported by qBittorrent 5+; see is_private() for older versions
                 "private": x.get("private") if isinstance(x.get("private"), bool) else None,

@@ -258,3 +258,40 @@ def test_listed_in_jellyfin_while_radarr_has_no_file(authed, media, state, says)
     here = next(s for s in steps if s["key"] == "available")
     assert here["state"] == state and says in here["detail"] and "Radarr has no file for it" in here["detail"]
     assert next(s for s in steps if s["key"] == "grabbed")["title"] == "Waiting for a release"
+
+
+@pytest.mark.parametrize("d,state,says", [
+    ({"progress": 0.0, "size": 52.7 * 1024**3, "seeds_total": 0, "peers_total": 88, "name": "Pack"}, "waiting", "0% of 52.7 GB · 0 seeders, 88 still downloading it · Pack"),
+    ({"progress": 40.0, "size": 2 * 1024**3, "dl_speed": 5 * 1024**2, "eta": 5400, "seeds_total": 1, "peers_total": 0}, "active", "40% of 2.0 GB · 5.0 MB/s · 1 h 30 min left · 1 seeder, 0 still downloading it"),
+    ({"progress": 40.0, "dl_speed": 0, "eta": 8640000, "seeds_total": -1, "peers_total": -1}, "active", "40%"),
+    ({"progress": 10.0, "time_left": "0:12:33", "dl_speed": None}, "active", "10% · 0:12:33 left"),
+    ({"progress": 100.0, "size": 1024**2, "seeds_total": 5, "peers_total": 5, "name": "x"}, "done", "100% of 1 MB · x"),
+])
+def test_how_a_download_is_doing(d, state, says):
+    assert crossapp._client_says(d, state) == says
+
+
+@respx.mock
+def test_a_season_pack_is_asked_about_once(authed):
+    asked = []
+
+    class Client:
+        async def aclose(self):
+            pass
+
+        async def find_download(self, did):
+            asked.append(did)
+            return {"id": "abc", "group": "queued", "label": "Queued", "progress": 0, "state": "queuedDL", "name": "Pack", "reasons": [], "in_line": [{"why": "w", "fix": "f", "said": None}]}
+
+    setup_apps(authed)
+    from app.services.poller import poller
+    poller.memo.clear()
+    mock_radarr([{"id": n, "movieId": 4, "title": "Pack", "movie": {"title": "Dune"}, "size": 100, "sizeleft": 100, "status": "queued", "downloadId": "ABC", "protocol": "torrent"} for n in (1, 2, 3)])
+    real = crossapp._connector
+    crossapp._connector = lambda row: Client() if row.type == "qbittorrent" else real(row)
+    try:
+        steps = authed.get("/api/timeline", params={"type": "movie", "tmdb": 438631}).json()["steps"]
+    finally:
+        crossapp._connector = real
+    mine = [s for s in steps if s["title"] == "Queued in qBit"]
+    assert asked == ["ABC"] and len(mine) == 1 and mine[0]["state"] == "waiting" and mine[0]["reasons"][0]["why"] == "w"

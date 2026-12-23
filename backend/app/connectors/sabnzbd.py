@@ -70,6 +70,17 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
         known = (explain(x, "SABnzbd") for x in slot.get("labels") or [] if isinstance(x, str))
         return [reason(r["why"], r["fix"]) for r in known if r["why"]]
 
+    @staticmethod
+    def _in_line(status: str, ahead: int, paused: bool) -> list[dict]:
+        if status != "Queued":
+            return []
+        if paused:
+            return [reason("SABnzbd is paused, so nothing downloads.", "Resume SABnzbd.")]
+        if not ahead:
+            return []
+        return [reason(f"SABnzbd downloads one at a time, and {ahead} {'is' if ahead == 1 else 'are'} ahead of this one.",
+                       "It starts by itself. To get it sooner, move it to the top in SABnzbd.")]
+
     # ---- generic app API -------------------------------------------------------
     async def downloads(self) -> dict[str, Any]:
         r = await self.soft(queue=self.api("queue", limit=500), cats=self.memoized("cats", 600, lambda: self.api("get_cats")))
@@ -77,6 +88,7 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
             raise ConnectorError("bad_response", "; ".join(self.partial_errors) or "Couldn't read the SABnzbd queue")
         q = r["queue"].get("queue", {})
         items = []
+        ahead = 0
         for s in q.get("slots") or []:
             status = s.get("status") or ""
             mb, left = _num(s.get("mb")), _num(s.get("mbleft"))
@@ -85,8 +97,9 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
                 "progress": _num(s.get("percentage")) or 0.0, "size": mb * MIB if mb is not None else None,
                 "size_left": left * MIB if left is not None else None, "time_left": s.get("timeleft"),
                 "category": s.get("cat") if s.get("cat") not in (None, "*") else "", "priority": s.get("priority"),
-                "reasons": self._held_up(s), "age": s.get("avg_age"), "dl_speed": None, "ul_speed": None, "tags": [],
+                "reasons": self._held_up(s), "in_line": self._in_line(status, ahead, bool(q.get("paused"))), "age": s.get("avg_age"), "dl_speed": None, "ul_speed": None, "tags": [],
             })
+            ahead += status != "Paused"  # a paused one is skipped, so it isn't in the way
         cats = (r["cats"] or {}).get("categories") or [] if isinstance(r["cats"], dict) else []
         limit_pct = _num(q.get("speedlimit"))
         return {

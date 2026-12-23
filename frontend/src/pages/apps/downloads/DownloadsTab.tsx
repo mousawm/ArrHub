@@ -302,6 +302,7 @@ export function DownloadsTab({ app }: { app: Integration }) {
                       </div>
                     </div>
                     {!!i.reasons?.length && <div className="px-2 pb-2 ps-[3.9rem]"><Reasons reasons={i.reasons} app={app.name} brief={!open} tone={i.group === "error" ? "err" : "warn"} className="max-w-3xl max-sm:max-w-[15rem]" /></div>}
+                    {open && !!i.in_line?.length && <div className="px-2 pb-2 ps-[3.9rem]"><Reasons reasons={i.in_line} app={app.name} tone="muted" className="max-w-3xl max-sm:max-w-[15rem]" /></div>}
                     {open && (
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-1 bg-bg-subtle/60 px-12 py-3 text-xs text-muted sm:grid-cols-4">
                         {isQb ? (

@@ -7,6 +7,8 @@ export interface DownloadItem {
   dl_speed: number | null; ul_speed: number | null; eta?: number | null; time_left?: string | null; ratio?: number; seeds?: number; seeds_total?: number;
   peers?: number; peers_total?: number; category: string; tags: string[]; added?: string | null; completed?: string | null; save_path?: string | null;
   tracker?: string | null; priority?: string | null; age?: string | null; owner?: Owner | null; reasons?: Reason[];
+  /** What a queued download is waiting for. Not a problem, so it's kept apart from the reasons. */
+  in_line?: Reason[];
 }
 
 export interface DownloadsData {
