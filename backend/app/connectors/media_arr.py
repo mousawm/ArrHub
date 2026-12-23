@@ -14,7 +14,7 @@ from ..reasons import explain, explain_all, reason
 from .arr import ServarrConnector, messages
 from .arr_automation import ArrAutomationMixin
 from .arr_settings import ArrSettingsMixin
-from .base import ConnectorError, event, ref
+from .base import ConnectorError, event, how_far, ref
 
 MAX_FILE_LOOKUPS = 20  # titles whose files are looked up for the queue page
 POSTER_RE = re.compile(r"/MediaCover/(\d+)/poster(?:-\d+)?\.jpg")
@@ -23,7 +23,7 @@ POSTER_RE = re.compile(r"/MediaCover/(\d+)/poster(?:-\d+)?\.jpg")
 def progress(size: float | None, left: float | None) -> float | None:
     if not size:
         return None
-    return round(max(0.0, min(100.0, 100.0 * (size - (left or 0)) / size)), 1)
+    return how_far(100.0 * (size - (left or 0)) / size, left)
 
 
 def queue_reasons(r: dict, attention: bool, app: str) -> list[dict]:

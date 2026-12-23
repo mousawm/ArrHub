@@ -6,6 +6,8 @@ import { journeyStages, shownSteps, stageHint } from "@/lib/journey";
 import { StepActions } from "@/pages/journey/StepActions";
 import { QueueRemoveDialog } from "@/pages/apps/arr/QueueRemove";
 import { groupLogs } from "@/pages/apps/arr/StatusTab";
+import { DownloadFiles } from "@/components/DownloadFiles";
+import { formatProgress } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { integration } from "./fixtures";
 
@@ -54,6 +56,16 @@ describe("one download, one step", () => {
     expect(says({})).toMatch(/^The file you have stays/);
     expect(says({ importing: true, title: "Importing" })).toMatch(/may not play until this is done/);
   });
+  it("tells two copies of a movie apart, and names the stuck one as stuck", () => {
+    const q = (id: string, release: string): TimelineStep["queue"] => ({ id: id === "A" ? 1 : 2, media_title: "Dune", label: "", release, download_id: id, delayed: false, quality: "WEBDL-1080p", size: 3 * 1024 ** 3 });
+    const steps = [arr({ release: "Dune-A", queue: q("A", "Dune-A") }), arr({ state: "waiting", title: "Queued in download client", release: "Dune-B", queue: q("B", "Dune-B") }),
+      client({ download_id: "A", release: "Dune-A" }), client({ download_id: "B", release: "Dune-B", state: "waiting", title: "Stuck at 99.9% in qBittorrent" })];
+    const shown = shownSteps(steps);
+    expect(shown.map((x) => [x.release, x.title])).toEqual([["Dune-A", "Downloading in qBittorrent"], ["Dune-B", "Stuck at 99.9% in qBittorrent"]]);
+    render(<DownloadFiles step={shown[1]} />);
+    expect(screen.getByText("New file").closest("dl")).toHaveTextContent("New fileWEBDL-1080p · 3.0 GBDune-B");
+  });
+  it.each([[42.4, "42%"], [99.4, "99%"], [99.5, "99.5%"], [99.9, "99.9%"], [99.96, "99.9%"], [100, "100%"]])("shows %s as %s", (p, says) => expect(formatProgress(p)).toBe(says));
   it("leaves other downloads, and a client that isn't connected, alone", () => {
     expect(shownSteps([arr(), client({ download_id: "OTHER" })])).toHaveLength(2);
     expect(shownSteps([arr()])[0].via).toBeUndefined();

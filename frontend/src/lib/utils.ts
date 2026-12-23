@@ -30,6 +30,11 @@ export function formatBytes(n?: number | null, digits = 1): string {
   return `${v.toFixed(i === 0 ? 0 : v >= 100 ? 0 : digits)} ${units[i]}`;
 }
 
+/** How far a download is: "42%", but "99.9%" rather than "100%" for what isn't finished. */
+export function formatProgress(p: number): string {
+  return p >= 100 || Math.round(p) < 100 ? `${Math.round(p)}%` : `${(Math.floor(p * 10 + 1e-6) / 10).toFixed(1)}%`;
+}
+
 export function formatSpeed(bytesPerSec?: number | null): string {
   if (bytesPerSec === null || bytesPerSec === undefined) return "–";
   return `${formatBytes(bytesPerSec)}/s`;

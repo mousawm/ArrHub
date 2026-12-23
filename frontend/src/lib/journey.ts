@@ -3,7 +3,7 @@ import { api } from "./api";
 import { timelineHref, type AppError, type AppRef, type MediaRef, type StepState, type Timeline, type TimelineStep } from "./crossapp";
 import type { CommandState } from "./apps";
 import type { Reason } from "./reasons";
-import { formatBytes } from "./utils";
+import { formatBytes, formatProgress } from "./utils";
 
 // ---- the board: titles on their way (GET /api/journeys) ----------------------------------------------
 export interface JourneyItem {
@@ -24,11 +24,12 @@ export function useJourneys() {
 }
 
 /** How a download is doing, in the same words on every page: waiting, downloading, importing. */
-export function downloadLabel(d: { attention?: boolean; waiting?: boolean; importing?: boolean; progress?: number | null; upgrade?: boolean; to?: string | null }): string {
+export function downloadLabel(d: { attention?: boolean; waiting?: boolean; importing?: boolean; stuck?: boolean; progress?: number | null; upgrade?: boolean; to?: string | null }): string {
   const w = d.attention ? "needs attention"
     : d.importing ? (d.waiting ? "waiting to import" : "importing")
+    : d.stuck ? `stuck${d.progress != null ? ` at ${formatProgress(Math.min(99.9, d.progress))}` : ""}`
     : d.waiting ? "waiting to download"
-    : `downloading${d.progress != null ? ` ${Math.min(99, Math.round(d.progress))}%` : ""}`; // 100% is importing
+    : `downloading${d.progress != null ? ` ${formatProgress(Math.min(99.9, d.progress))}` : ""}`; // 100% is importing
   return d.upgrade ? `Upgrade${d.to ? ` to ${d.to}` : ""}: ${w}` : w[0].toUpperCase() + w.slice(1);
 }
 
@@ -219,7 +220,7 @@ function withClient(x: TimelineStep, via: TimelineStep): TimelineStep {
   const name = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   const more = via.release && name(via.release) !== name(x.release ?? "") ? via.release : null;
   const ours = (x.reasons ?? []).filter((r) => !via.reasons?.some((v) => (v.fix ?? v.why) === (r.fix ?? r.why))); // the client's is the more precise one
-  return { ...x, via, title: leads ? via.title : x.title, state: leads ? via.state : x.state, progress: via.progress ?? x.progress,
+  return { ...x, via, title: leads ? via.title : x.title, state: leads ? via.state : x.state, stuck: leads && via.stuck, progress: via.progress ?? x.progress,
     detail: leads ? via.detail : [via.title, via.detail].filter(Boolean).join(" · "), release: [x.release, more].filter(Boolean).join(" · ") || null, reasons: [...ours, ...(via.reasons ?? [])] };
 }
 

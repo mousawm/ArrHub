@@ -13,7 +13,7 @@ import { Bar, Pill } from "@/components/widgets/primitives";
 import type { Reason } from "@/lib/reasons";
 import { Reasons } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, formatProgress } from "@/lib/utils";
 import { QueueRemoveDialog, useQueueGrab } from "./QueueRemove";
 import { ScanResults } from "./ScanResults";
 
@@ -175,7 +175,7 @@ export function ArrQueueTab({ app }: { app: Integration }) {
                           </button>
                         </td>
                         <td className="px-3 text-xs text-muted">{i.has_file ? <Swap i={i} /> : i.quality ?? "–"}</td>
-                        <td className="px-3"><div className="flex items-center gap-2"><Bar value={i.progress} accent={app.accent} label={`${i.media_title} progress`} /><span className="w-10 shrink-0 text-end text-xs tabular text-muted">{i.progress != null ? `${Math.round(i.progress)}%` : "–"}</span></div></td>
+                        <td className="px-3"><div className="flex items-center gap-2"><Bar value={i.progress} accent={app.accent} label={`${i.media_title} progress`} /><span className="w-10 shrink-0 text-end text-xs tabular text-muted">{i.progress != null ? formatProgress(i.progress) : "–"}</span></div></td>
                         <td className="whitespace-nowrap px-3 text-xs tabular text-muted">{formatBytes(i.size)}</td>
                         <td className="px-3 text-xs tabular text-muted">{prettyTime(i.time_left)}</td>
                         <td className="px-3"><Pill tone={st.tone}>{st.tone === "err" ? <AlertOctagon className="size-3" /> : st.tone === "warn" ? <AlertTriangle className="size-3" /> : null}{st.label}</Pill></td>

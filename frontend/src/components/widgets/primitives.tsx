@@ -28,7 +28,7 @@ export function Bar({ value, accent, auto, label, className }: { value: number |
   const v = Math.max(0, Math.min(100, value ?? 0));
   const color = auto ? (v >= 90 ? "var(--color-err)" : v >= 75 ? "var(--color-warn)" : accent ?? "var(--color-ok)") : accent ?? "var(--fg)";
   return (
-    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-fg/[0.08]", className)} role="progressbar" aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-fg/[0.08]", className)} role="progressbar" aria-valuenow={v < 100 ? Math.min(99, Math.round(v)) : 100} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
       <motion.div className="h-full rounded-full" style={{ background: color }} initial={{ width: 0 }} animate={{ width: `${v}%` }} transition={{ duration: 0.6, ease: "easeOut" }} />
     </div>
   );

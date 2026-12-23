@@ -4,7 +4,7 @@ from typing import Any
 
 from ..reasons import explain, explain_all, reason
 from .sabnzbd_settings import SABnzbdSettingsMixin
-from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event
+from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, api_key_field, event, how_far
 
 WHERE = "In SABnzbd: Config (gear) → General → Security → API Key (not the NZB key)."
 NZO_RE = re.compile(r"^[A-Za-z0-9_\-]{4,100}$")
@@ -95,7 +95,7 @@ class SABnzbdConnector(SABnzbdSettingsMixin, BaseConnector):
             mb, left = _num(s.get("mb")), _num(s.get("mbleft"))
             items.append({
                 "id": s.get("nzo_id"), "name": s.get("filename"), "state": status, "group": GROUPS.get(status, "other"), "label": status,
-                "progress": _num(s.get("percentage")) or 0.0, "size": mb * MIB if mb is not None else None,
+                "progress": how_far(_num(s.get("percentage")) or 0.0, left), "size": mb * MIB if mb is not None else None,
                 "size_left": left * MIB if left is not None else None, "time_left": s.get("timeleft"),
                 "category": s.get("cat") if s.get("cat") not in (None, "*") else "", "priority": s.get("priority"),
                 "reasons": self._held_up(s), "in_line": self._in_line(status, ahead, bool(q.get("paused"))), "age": s.get("avg_age"), "dl_speed": None, "ul_speed": None, "tags": [],

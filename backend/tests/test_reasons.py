@@ -1,6 +1,8 @@
 """Why something went wrong: the reasons ArrHub gives for the problems of every app."""
 from datetime import datetime, timedelta, timezone
 
+import time
+
 import httpx
 import pytest
 import respx
@@ -132,6 +134,33 @@ async def test_a_queued_torrent_says_what_it_waits_for():
     listing.mock(return_value=httpx.Response(200, json=[torrent(2, "queuedDL")]))
     c.memo.clear()
     assert (await c.downloads())["items"][0]["in_line"][0]["why"] == "qBittorrent only downloads a few at a time. This one is waiting its turn."
+
+
+@respx.mock
+async def test_a_torrent_nobody_can_finish_is_stuck():
+    respx.post(f"{H}/api/v2/auth/login").mock(return_value=httpx.Response(200, text="Ok."))
+    respx.route(path__regex="/(transfer|torrents/categories|torrents/trackers|app/preferences)").mock(return_value=httpx.Response(200, json={}))
+    ago = lambda h: int(time.time() - h * 3600)  # noqa: E731
+    left = {"progress": 0.9996, "amount_left": 3 * 1024**2, "num_complete": 0, "num_incomplete": 129, "last_activity": ago(7)}
+    respx.get(f"{H}/api/v2/torrents/info").mock(return_value=httpx.Response(200, json=[
+        torrent(1, "queuedDL", **left), torrent(2, "stalledDL", **left), torrent(3, "queuedDL", **left | {"last_activity": ago(0.2)}),
+        torrent(4, "queuedDL", **left | {"num_complete": 2}), torrent(5, "queuedDL", **left | {"availability": 1.4}),
+        torrent(6, "queuedDL", **left | {"progress": 0, "last_activity": 0}), torrent(7, "stoppedDL", **left), torrent(8, "stalledUP", progress=1, amount_left=0)]))
+    c = conn(QBittorrentConnector, username="u", password="p")
+    items = {i["name"]: i for i in (await c.downloads())["items"]}
+    assert [n for n, i in items.items() if i["stuck"]] == ["t1", "t2"]
+    assert (items["t1"]["label"], items["t1"]["group"], items["t3"]["label"]) == ("Stuck", "queued", "Queued")
+    for said in (items["t1"]["in_line"], items["t2"]["reasons"]):
+        assert [r["why"] for r in said] == ["Nobody online has the full file, so the rest can't be downloaded. 129 others are waiting for it too."]
+    assert "number 1 of" in items["t3"]["in_line"][0]["why"] or "waiting its turn" in items["t3"]["in_line"][0]["why"]
+    assert [items[n]["progress"] for n in ("t1", "t8")] == [99.9, 100.0]  # only what's finished is at 100
+    assert all(t["progress"] < 100 for t in (await c.fetch_summary())["top"])
+
+
+@pytest.mark.parametrize("pct,left,far,says", [(41.96, 5, 42.0, "42%"), (99.96, 1, 99.9, "99.9%"), (99.6, 1, 99.6, "99.6%"), (100, 1, 99.9, "99.9%"), (100, 0, 100.0, "100%"), (0, None, 0.0, "0%"), (100, None, 100.0, "100%")])
+def test_only_a_finished_download_is_at_100(pct, left, far, says):
+    from app.connectors.base import how_far, how_far_text
+    assert (how_far(pct, left), how_far_text(how_far(pct, left))) == (far, says)
 
 
 @respx.mock

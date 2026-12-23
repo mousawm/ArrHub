@@ -17,6 +17,8 @@ export interface TimelineStep {
   release?: string | null; download_id?: string | null; via?: TimelineStep;
   /** Downloaded: Sonarr/Radarr is taking it in, or is about to. */
   importing?: boolean;
+  /** Nobody online has the rest of the file. */
+  stuck?: boolean;
   /** Why it's a problem, or why it's taking long. */
   reasons?: Reason[];
   /** Downloaded but not imported: where to import it by hand. */
