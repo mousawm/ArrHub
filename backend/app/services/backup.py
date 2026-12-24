@@ -31,7 +31,7 @@ SCRYPT = {"n": 2**15, "r": 8, "p": 1}
 MIN_PASSPHRASE = 12
 MAX_FILE = 5 * 1024 * 1024
 # kv keys never exported (runtime state, logs)
-SKIP_KV_PREFIX = ("notify:log", "update:status", "update:pending", "update:last", "brain:state", "lists:state")
+SKIP_KV_PREFIX = ("notify:log", "update:status", "update:pending", "update:last", "brain:state", "lists:state", "stats:")
 # not plain settings: secrets are decrypted for the (encrypted) export, and the lists' memory lives in its own table
 CATALOG_KEYS, LIST_MEMORY = "catalog:keys", "lists:handled"
 LIST_FIELDS = ("list_id", "key", "title", "year", "state")

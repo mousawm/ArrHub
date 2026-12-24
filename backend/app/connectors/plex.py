@@ -4,12 +4,13 @@ from typing import Any
 
 from .plex_settings import PlexSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, FieldSpec, event, info_section, ref
-from .media_server import quality_label, stream_totals
+from .media_server import media_of, quality_label, stream_totals
 
 WHERE = ("Sign in to Plex Web, open any media item → ⋯ → Get Info → View XML. The URL ends with "
          "'X-Plex-Token=…' – copy that value. (Or read PlexOnlineToken from Preferences.xml on the server.)")
 KEY_RE = re.compile(r"^\d{1,8}$")
 SESSION_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
+PAGE = 1000  # items asked for at once when a whole list is needed
 BUTLER_RE = re.compile(r"^[A-Za-z]{2,64}$")
 
 
@@ -57,6 +58,13 @@ class PlexConnector(PlexSettingsMixin, BaseConnector):
             return m.get("parentTitle") or m.get("title"), m.get("title") or "", m.get("parentThumb") or m.get("thumb")
         return m.get("title") or "Unknown", str(m.get("year") or ""), m.get("thumb")
 
+    def _media(self, m: dict, user_id: Any, runtime_ms: int | None = None) -> dict[str, Any] | None:
+        ep = m.get("type") == "episode"
+        return media_of(m.get("ratingKey"), m.get("type"), m.get("title"), user_id=user_id, series=m.get("grandparentTitle") if ep else None,
+                        series_id=(m.get("grandparentRatingKey") or str(m.get("grandparentKey") or "").rsplit("/", 1)[-1]) if ep else None,
+                        season=m.get("parentIndex") if ep else None, episode=m.get("index") if ep else None, year=None if ep else m.get("year"),
+                        runtime_s=(runtime_ms or m.get("duration") or 0) / 1000, image=self._labels(m)[2], ids=self._guids(m))
+
     def _stream(self, m: dict) -> dict[str, Any]:
         ts, sess, player = m.get("TranscodeSession") or {}, m.get("Session") or {}, m.get("Player") or {}
         media = (m.get("Media") or [{}])[0]
@@ -89,6 +97,7 @@ class PlexConnector(PlexSettingsMixin, BaseConnector):
             "quality": quality_label(resolution=media.get("videoResolution")),
             "bitrate_kbps": int(sess.get("bandwidth") or media.get("bitrate") or 0) or None,
             "local": loc == "lan" if loc else player.get("local"), "address": player.get("address"),
+            "media": self._media(m, (m.get("User") or {}).get("id")),
         }
 
     def _recent(self, m: dict) -> dict[str, Any]:
@@ -222,6 +231,51 @@ class PlexConnector(PlexSettingsMixin, BaseConnector):
         return {"file": {"path": part.get("file"), "size": part.get("size"), "stub": False},
                 "id": hit.get("ratingKey"), "title": hit.get("title"), "added": hit.get("addedAt"), "play_count": hit.get("viewCount"),
                 "last_viewed": hit.get("lastViewedAt"), "external": self._external(await self._machine(), hit.get("ratingKey"))}
+
+    # ---- watch history (Statistics) ---------------------------------------------------------
+    HISTORY_KEEPS = "all"  # Plex keeps every play, with when it was finished
+
+    async def _all(self, path: str, params: dict[str, Any]) -> list[dict]:
+        out: list[dict] = []
+        while True:
+            mc = _mc(await self.get(path, params={**params, "X-Plex-Container-Start": len(out), "X-Plex-Container-Size": PAGE}))
+            got = mc.get("Metadata") or []
+            out += got
+            if len(got) < PAGE or len(out) >= (mc.get("totalSize") or 0):
+                return out
+
+    async def viewers(self) -> list[dict[str, Any]]:
+        accounts = _mc(await self.get("/accounts")).get("Account") or []
+        return [{"id": str(a.get("id")), "name": a.get("name"), "last_seen": None} for a in accounts if a.get("name")]
+
+    async def watch_history(self) -> list[dict[str, Any]]:
+        """Every play. `at` is when it was finished."""
+        names = {u["id"]: u["name"] for u in await self.viewers()}
+        plays = await self._all("/status/sessions/history/all", {"sort": "viewedAt:desc"})
+        # the history doesn't say how long a title is, so the titles are asked, and remembered
+        _, known = self.memo.setdefault("runtimes", (0, {}))
+        new = sorted({str(m["ratingKey"]) for m in plays if m.get("ratingKey") and m.get("type") in ("movie", "episode")} - set(known))
+        for i in range(0, len(new), 100):
+            r = await self.soft(items=self.get(f"/library/metadata/{','.join(new[i:i + 100])}"))
+            if r["items"]:
+                known |= dict.fromkeys(new[i:i + 100])  # one that was deleted has no length, and isn't asked for again
+            known |= {str(x.get("ratingKey")): x.get("duration") for x in _mc(r["items"]).get("Metadata") or []}
+        out = []
+        for m in plays:
+            uid = str(m.get("accountID"))
+            media = self._media(m, uid, known.get(str(m.get("ratingKey"))))
+            if media:
+                out.append({"user": names.get(uid) or "Someone", "media": media, "at": m.get("viewedAt")})
+        return out
+
+    async def title_ids(self) -> dict[str, dict[str, Any]]:
+        """Every movie and show with the ids other apps know it by."""
+        out = {}
+        for d in _mc(await self.get("/library/sections")).get("Directory") or []:
+            if d.get("type") in ("movie", "show"):
+                for m in await self._all(f"/library/sections/{d.get('key')}/all", {"includeGuids": 1}):
+                    out[str(m.get("ratingKey"))] = {"kind": "series" if d["type"] == "show" else "movie", "title": m.get("title"), "year": m.get("year"), **self._guids(m)}
+        return out
 
     async def search(self, q: str) -> list[dict[str, Any]]:
         machine = await self._machine()

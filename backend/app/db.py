@@ -155,6 +155,35 @@ class TrashRun(Base):
 
 
 
+class Play(Base):
+    """Something a person watched (D46). `seen` rows were timed by ArrHub while it played. `server` rows come from what the media
+    server remembers: they say when, and are as long as the title is."""
+    __tablename__ = "plays"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_id: Mapped[int] = mapped_column(Integer, index=True)
+    source: Mapped[str] = mapped_column(String(8))  # seen | server
+    user_id: Mapped[str] = mapped_column(String(64))
+    user_name: Mapped[str] = mapped_column(String(128), default="")
+    item_id: Mapped[str] = mapped_column(String(64))
+    title_id: Mapped[str] = mapped_column(String(64), index=True)  # the movie, or the episode's show
+    unit: Mapped[str] = mapped_column(String(400), index=True)  # the same movie or episode, whichever copy of it was played
+    kind: Mapped[str] = mapped_column(String(8))  # movie | episode | other
+    title: Mapped[str] = mapped_column(String(255))  # the movie or show
+    episode: Mapped[str] = mapped_column(String(255), default="")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tmdb: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    tvdb: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    imdb: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    image: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    ended: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)  # watched, pauses left out
+    runtime: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    device: Mapped[str] = mapped_column(String(128), default="")
+    client: Mapped[str] = mapped_column(String(128), default="")
+    method: Mapped[str | None] = mapped_column(String(16), nullable=True)  # direct_play | direct_stream | transcode
+
+
 class NotificationTarget(Base):
     """Where alerts are sent (Stage 12, D37): Apprise URLs (built-in library) or an external Apprise API.
     URLs, API addresses and keys live in `secret` (Fernet-encrypted JSON) and never reach the browser."""

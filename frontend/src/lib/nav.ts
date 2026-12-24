@@ -24,6 +24,7 @@ export function buildNav(catalog: Catalog | undefined, integrations: Integration
 
   const tools: NonNullable<NavSection["tools"]> = [];
   if (enabled.some((i) => i.type === "jellyfin" || i.type === "plex")) tools.push({ id: "now-playing", label: "Now Playing", href: "/tools/now-playing" });
+  if (enabled.some((i) => ["jellyfin", "plex", "sonarr", "radarr"].includes(i.type))) tools.push({ id: "statistics", label: "Statistics", href: "/tools/statistics" });
   // One TRaSH page for both engines (D32/D33); it links to the Recyclarr app when that engine is selected.
   if (enabled.some((i) => ["sonarr", "radarr", "recyclarr"].includes(i.type))) tools.push({ id: "trash", label: "TRaSH Profiles", href: "/tools/trash" });
   tools.push({ id: "connections", label: "Connections", href: "/connections" });

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -160,6 +161,16 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
         self.memo.pop("library", None)
         return {"episodes": len(pick), "searching": len(aired), "upcoming": len(pick) - len(aired), "monitored": len(unmonitored),
                 "series_monitored": series_monitored_now, "command": self._command(cmd) if cmd else None}
+
+    async def _all_files(self) -> list[dict]:
+        raw = await self.memoized("library", 60, lambda: self.get(self.library_path))
+        some = [s["id"] for s in raw or [] if (s.get("statistics") or {}).get("episodeFileCount")]
+        sem = asyncio.Semaphore(6)  # Sonarr only gives files one show at a time
+
+        async def one(sid: int) -> list[dict]:
+            async with sem:
+                return await self.get("/api/v3/episodefile", params={"seriesId": sid}) or []
+        return [f for files in await asyncio.gather(*(one(s) for s in some)) for f in files]
 
     async def files_for(self, item: dict) -> dict[int, dict]:
         params = {"seriesId": item["id"]}

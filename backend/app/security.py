@@ -74,6 +74,12 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin can see this")
+    return user
+
+
 def _aware(dt):  # SQLite drops tzinfo
     from datetime import timezone
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)

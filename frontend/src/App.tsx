@@ -11,6 +11,7 @@ import { SettingsPage } from "@/pages/settings/SettingsLayout";
 import { TrashPage } from "@/pages/trash/TrashPage";
 import { NotificationsPage } from "@/pages/Notifications";
 import { NowPlayingPage } from "@/pages/NowPlayingPage";
+import { StatisticsPage } from "@/pages/StatisticsPage";
 import { TimelinePage } from "@/pages/TimelinePage";
 import { JourneyPage } from "@/pages/JourneyPage";
 import { DiscoverPage } from "@/pages/discover/DiscoverPage";
@@ -48,6 +49,7 @@ export default function App() {
         <Route path="app/:id/*" element={<AppTabPage />} />
         <Route path="tools/trash/*" element={<TrashPage />} />
         <Route path="tools/now-playing" element={<NowPlayingPage />} />
+        <Route path="tools/statistics" element={<StatisticsPage />} />
         <Route path="timeline" element={<TimelinePage />} />
         <Route path="journey" element={<JourneyPage />} />
         <Route path="discover/*" element={<DiscoverPage />} />

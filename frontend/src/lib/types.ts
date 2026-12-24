@@ -115,4 +115,4 @@ export interface TestResult {
   details: Record<string, unknown>;
 }
 
-export interface AuthState { needs_setup: boolean; user: { id: number; username: string } | null }
+export interface AuthState { needs_setup: boolean; user: { id: number; username: string; is_admin?: boolean } | null }

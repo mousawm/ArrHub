@@ -15,10 +15,12 @@ def client():
     from app.db import init_db
     from app.main import create_app
     from app.security import login_limiter
+    from app.services.watching import watching
 
     init_db("sqlite://")  # fresh in-memory DB per test
     from sqlalchemy.pool import StaticPool  # noqa: F401
     login_limiter.hits.clear()
+    watching._reset()
     app = create_app(start_background=False)
     with TestClient(app, headers={"X-Requested-With": "ArrHub"}) as c:
         yield c

@@ -41,7 +41,7 @@ def auth_state(request: Request, db: Session = Depends(get_db)):
     if not needs_setup:
         try:
             u = get_current_user(request, db)
-            user = {"id": u.id, "username": u.username}
+            user = {"id": u.id, "username": u.username, "is_admin": u.is_admin}
         except HTTPException:
             pass
     return {"needs_setup": needs_setup, "user": user}
