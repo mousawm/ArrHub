@@ -20,6 +20,9 @@ HISTORY_ACTIONS = {0: "deleted", 1: "downloaded", 2: "manual", 3: "upgraded", 4:
 HISTORY_LABEL = {"deleted": "Deleted", "downloaded": "Downloaded", "manual": "Manual download", "upgraded": "Upgraded",
                  "uploaded": "Uploaded", "synced": "Synced", "translated": "Translated", "extracted": "Extracted from video"}
 TIMEFRAMES = {"week", "month", "trimester", "year"}
+SUBTITLE_FILES = (".srt", ".ass", ".ssa", ".sub", ".smi", ".txt", ".mpl")  # SUBTITLE_EXTENSIONS in Bazarr: it refuses anything else
+UPLOAD_TIMEOUT_S = 90  # older versions save (and sync) an uploaded subtitle before they answer
+NOT_TEXT = (b"\x00\x00\x01\xba", b"PK\x03\x04", b"Rar!", b"7z\xbc\xaf", b"\x1f\x8b")  # VobSub pictures and archives, whatever the name says
 
 
 def _lang(x: Any) -> dict[str, Any] | None:
@@ -35,6 +38,28 @@ def _flag(b: bool) -> str:
 def _code(sub: dict) -> str | None:
     c = sub.get("code2") or sub.get("code3")
     return str(c).lower() if c else None
+
+
+def variant(code: str, forced: bool = False, hi: bool = False) -> str:
+    """The kinds of subtitle that can be next to each other for one language: "ar", "ar:hi" and "ar:forced"."""
+    return code.lower() + (":forced" if forced else ":hi" if hi else "")
+
+
+def _variants(subs: Any) -> set[str]:
+    return {variant(c, bool(s.get("forced")), bool(s.get("hi"))) for s in subs or [] if (c := _code(s))}
+
+
+def _there(x: dict) -> tuple[list[str], list[str]]:
+    """What an episode or movie doesn't need any more, and which subtitle files it has. A normal and a hearing-impaired
+    one stand in for each other, unless Bazarr still wants that very one (it can be told to ignore built-in ones)."""
+    files = _variants(s for s in x.get("subtitles") or [] if s.get("path"))
+    have, missing = _variants(x.get("subtitles")), _variants(x.get("missing_subtitles"))
+    either = have | {v.removesuffix(":hi") if v.endswith(":hi") else f"{v}:hi" for v in have if not v.endswith(":forced")}
+    return sorted((either - missing) | files), sorted(files)
+
+
+def _file_name(path: Any) -> str | None:
+    return re.split(r"[\\/]", str(path))[-1] or None if path else None
 
 
 def _throttled(p: dict) -> bool:
@@ -168,6 +193,51 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
         else:
             raise ConnectorError("config", "kind must be movie or episode")
 
+    async def upload_languages(self) -> list[dict[str, Any]]:
+        """Every language Bazarr knows, to read them from file names. The enabled ones are the ones to offer."""
+        data = await self.get("/api/system/languages")
+        return [{"code": str(x["code2"]).lower(), "code3": x.get("code3"), "name": x.get("name") or x["code2"], "enabled": bool(x.get("enabled"))}
+                for x in data or [] if isinstance(x, dict) and x.get("code2")]
+
+    async def upload_subtitle(self, kind: str, item_id: int, language: str, filename: str, content: bytes, *, forced: bool = False, hi: bool = False,
+                              series_id: int | None = None, video: str | None = None, only_missing: bool = False) -> bool:
+        """Give Bazarr a subtitle file for one episode or movie. False when only missing ones were asked for and it has one.
+        `video` is the file the subtitle was matched to: Bazarr names the subtitle after the video it knows, so when that's
+        another one, the subtitle would end up at the wrong file."""
+        if not LANG_RE.match(language or ""):
+            raise ConnectorError("config", "Invalid language code")
+        if kind not in ("movie", "episode") or (kind == "episode" and not series_id):
+            raise ConnectorError("config", "kind must be movie or episode, and an episode needs its series_id")
+        if not filename.lower().endswith(SUBTITLE_FILES):
+            raise ConnectorError("validation", f"Bazarr only takes {', '.join(SUBTITLE_FILES)} files")
+        if not content.strip():
+            raise ConnectorError("validation", "The file is empty")
+        if content.startswith(NOT_TEXT):
+            raise ConnectorError("validation", "This isn't a text subtitle. Archives have to be unpacked first, and picture subtitles (VobSub) can't be used")
+        what = "movie" if kind == "movie" else "episode"
+        rows = ((await self.get("/api/movies", params={"radarrid[]": item_id}) if kind == "movie" else
+                 await self.get("/api/episodes", params={"episodeid[]": item_id})) or {}).get("data") or []
+        x = next((r for r in rows if r.get("radarrId" if kind == "movie" else "sonarrEpisodeId") == item_id
+                  and (kind == "movie" or r.get("sonarrSeriesId") == series_id)), None)
+        if not x:
+            raise ConnectorError("validation", f"Bazarr doesn't know this {what}. It learns about new files on its next sync")
+        known = _file_name(x.get("path"))
+        if video and known and _file_name(video).lower() != known.lower():
+            raise ConnectorError("validation", f"Bazarr has another video for this {what} ({known}), so the subtitle would go to the wrong file. Try again after Bazarr's next sync")
+        if only_missing and variant(language, forced, hi) in _there(x)[0]:
+            return False
+        path, ids = ("/api/movies/subtitles", {"radarrid": item_id}) if kind == "movie" else ("/api/episodes/subtitles", {"seriesid": series_id, "episodeid": item_id})
+        try:
+            await self.request("POST", path, params=ids, data={"language": language, "forced": _flag(forced), "hi": _flag(hi)},
+                               files={"file": (filename, content, "application/octet-stream")}, expect_json=False, timeout=UPLOAD_TIMEOUT_S)
+        except ConnectorError as e:
+            if e.kind == "timeout":
+                raise ConnectorError("timeout", "Bazarr took too long to answer. It may still be adding the subtitle, so check before you send it again") from e
+            if e.status_code == 409 or (e.status_code == 500 and "not found" in e.message.lower()):
+                raise ConnectorError("validation", "Bazarr can't get to the video's folder. Check its path mappings, and that it may write there", e.status_code) from e
+            raise
+        return True
+
     async def search_all(self, kind: str) -> None:
         if kind == "movies":
             await self.request("PATCH", "/api/movies", data={"action": "search-wanted"}, expect_json=False)
@@ -296,7 +366,8 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
                 if code and code not in langs:
                     langs[code] = {"code": code, "name": sub.get("name") or code, "state": "missing",
                                    "forced": bool(sub.get("forced")), "hi": bool(sub.get("hi"))}
-            out[key] = {"id": x.get("sonarrEpisodeId") if kind != "movie" else x.get("radarrId"), "subs": list(langs.values())}
+            has, files = _there(x)
+            out[key] = {"id": x.get("sonarrEpisodeId") if kind != "movie" else x.get("radarrId"), "subs": list(langs.values()), "has": has, "files": files}
         return out
 
     async def activity(self, limit: int = 20) -> list[dict[str, Any]]:

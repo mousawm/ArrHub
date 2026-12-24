@@ -932,9 +932,9 @@ async def coverage(rows: list[Integration], kind: str, iid: int, item_id: int) -
     tr = l_ok[0][1] if l_ok else None
     items: dict[str, dict[str, Any]] = {}
     for k, v in subs.items():
-        items[k] = {"bazarr_id": v["id"], "subs": v["subs"], "lingarr_id": None, "translations": []}
+        items[k] = {"bazarr_id": v["id"], "subs": v["subs"], "has": v["has"], "files": v["files"], "lingarr_id": None, "translations": []}
     for k, v in ((tr or {}).get("items") or {}).items():
-        items.setdefault(k, {"bazarr_id": None, "subs": [], "lingarr_id": None, "translations": []})
+        items.setdefault(k, {"bazarr_id": None, "subs": [], "has": [], "files": [], "lingarr_id": None, "translations": []})
         items[k]["lingarr_id"] = v["lingarr_id"]
         items[k]["translations"] = v["translations"]
     names: dict[str, str] = {}

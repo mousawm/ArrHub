@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, Trash2, TriangleAlert } from "lucide-react";
+import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { api } from "@/lib/api";
 import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
@@ -22,6 +22,7 @@ import { ItemDrawer } from "@/pages/apps/arr/ItemDrawer";
 import { TitlePanel } from "@/pages/discover/TitlePanel";
 import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Coverage";
 import { DeleteFilesDialog } from "./DeleteFiles";
+import { UploadSubtitlesDialog } from "./UploadSubtitles";
 
 type Kind = "movie" | "series";
 interface Ask { label: string; episode_ids?: number[]; season?: number }
@@ -115,6 +116,8 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const units = useMemo(() => seasons.flatMap((s) => s.episodes.map(unitOfEpisode)), [seasons]);
   const gaps = useMemo(() => gapsOf(units, cov.data), [units, cov.data]);
   const [onlyGaps, setOnlyGaps] = useState(false);
+  const [upload, setUpload] = useState(false);
+  const videos = useMemo(() => seasons.flatMap((s) => s.episodes.map((e) => ({ ...unitOfEpisode(e), title: e.title, absolute: e.absolute, file: e.file }))), [seasons]);
   const hasGap = (e: Episode) => askable(e) || episodeState(e) === "downloading" || hasLangGap(cov.data, unitOfEpisode(e));
 
   if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /><Skeleton className="h-10" /></Card>;
@@ -150,7 +153,9 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
               <Button size="sm" onClick={() => request({ label: allLabel, episode_ids: wantAll.map((e) => e.id) }, wantAll)} disabled={busy({ label: allLabel })}>
                 <Search /> Get all missing ({wantAll.length})
               </Button>
-            ) }} />
+            ) }}>
+          {actions.can.search && videos.some((v) => v.hasFile) && <UploadButton onClick={() => setUpload(true)} />}
+        </WhatsMissing>
       </div>
       {seasons.length > 0 && (
         <div className="mt-4 flex items-center justify-end">
@@ -211,9 +216,12 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
           busy={ask.isPending} onConfirm={() => { const { eps: _eps, ...a } = confirm; ask.mutate(a, { onSettled: () => setConfirm(null) }); }} />
       )}
       {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} {...del} onClose={() => setDel(null)} />}
+      {upload && cov.data && actions.bazarr && <UploadSubtitlesDialog bazarr={actions.bazarr} cov={cov.data} kind="series" itemId={copy.item_id} title={title} videos={videos} onClose={() => setUpload(false)} />}
     </Card>
   );
 }
+
+const UploadButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="ms-auto" onClick={onClick}><Upload /> Upload subtitles</Button>;
 
 /** An episode on disk still missing a subtitle language (or whose translation failed). */
 const hasLangGap = (cov: Coverage | undefined, u: Unit) =>
@@ -314,6 +322,8 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
   const actions = useCoverageActions(cov.data, "movie", copy.item_id, title);
   const unit: Unit = { key: "movie", label: title, hasFile: !!q.data?.has_file };
   const gaps = gapsOf([unit], cov.data);
+  const [upload, setUpload] = useState(false);
+  const videos = useMemo(() => [{ key: "movie", label: title, hasFile: !!q.data?.has_file, file: q.data?.file_path ?? null }], [title, q.data]);
   const ro = isReadOnly(app);
   const d = q.data;
   if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /></Card>;
@@ -363,11 +373,12 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
         </div>
       )}
       {d.has_file && coming?.upgrade && <NewFile step={coming} />}
-      {d.has_file && <div className="mt-3"><WhatsMissing kind="movie" units={[unit]} gaps={gaps} cov={cov.data} actions={actions} /></div>}
+      {d.has_file && <div className="mt-3"><WhatsMissing kind="movie" units={[unit]} gaps={gaps} cov={cov.data} actions={actions}>{actions.can.search && <UploadButton onClick={() => setUpload(true)} />}</WhatsMissing></div>}
       <p className="mt-3 text-xs text-faint">
         <button type="button" onClick={() => setDetails(true)} className="hover:text-fg hover:underline">Details and more actions</button>
       </p>
       {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} of={title} onClose={() => setDel(false)} />}
+      {upload && cov.data && actions.bazarr && <UploadSubtitlesDialog bazarr={actions.bazarr} cov={cov.data} kind="movie" itemId={copy.item_id} title={title} videos={videos} onClose={() => setUpload(false)} />}
       {details && <ItemDrawer app={app} id={copy.item_id} onClose={() => { setDetails(false); refreshJourney(qc); }} />}
       {confirm && (
         <ConfirmDialog open onOpenChange={setConfirm} title={`Ask ${app.name} for ${title}?`} confirmLabel={released ? "Monitor and search" : "Monitor"}
