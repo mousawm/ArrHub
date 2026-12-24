@@ -127,6 +127,10 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
         return {"episodes": 0, "searching": 1 if released else 0, "upcoming": 0 if released else 1, "monitored": 1 if monitored_now else 0,
                 "series_monitored": False, "command": self._command(cmd) if cmd else None}
 
+    async def _all_files(self) -> list[dict]:
+        raw = await self.memoized("library", 60, lambda: self.get(self.library_path))
+        return [m["movieFile"] for m in raw or [] if m.get("hasFile") and m.get("movieFile")]
+
     async def files_for(self, item: dict) -> dict[int, dict]:
         return {item["id"]: {"quality": item.get("file_quality"), "size": item.get("size"), "file": item.get("file_path")}} if item.get("has_file") else {}
 

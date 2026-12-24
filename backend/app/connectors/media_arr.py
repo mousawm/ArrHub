@@ -359,6 +359,27 @@ class TimelineMixin:
             await asyncio.sleep(1)
         raise ConnectorError("bad_response", f"{self.meta.name} took it out of the library, but {path} is still on the disk. It may still be deleting it, or it isn't allowed to.")
 
+    # ---- Statistics ----
+    async def _all_files(self: Any) -> list[dict]:
+        raise NotImplementedError
+
+    async def file_qualities(self: Any) -> dict[int, dict[str, int]]:
+        """How many files there are of each resolution (0: not known), and how much they take. Looked up at most once an hour."""
+        async def load() -> dict[int, dict[str, int]]:
+            out: dict[int, dict[str, int]] = {}
+            for f in await self._all_files():
+                res = int(((f.get("quality") or {}).get("quality") or {}).get("resolution") or 0)
+                b = out.setdefault(res, {"files": 0, "size": 0})
+                b["files"] += 1
+                b["size"] += f.get("size") or 0
+            return out
+        return await self.memoized("file-qualities", 3600, load)
+
+    async def imports_since(self: Any, since: str) -> list[str]:
+        """When each download came in, upgrades included. The app forgets this for titles that were deleted from it."""
+        rows = await self.memoized(f"imports:{since}", 900, lambda: self.get(f"{self.api_prefix}/history/since", params={"date": since, "eventType": "downloadFolderImported"}))
+        return [h["date"] for h in rows or [] if h.get("eventType") == "downloadFolderImported" and h.get("date")]
+
     # ---- deleting only files (services/removal.py) ----
     file_resource: str  # "moviefile" / "episodefile"
 

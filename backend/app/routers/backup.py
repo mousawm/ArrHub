@@ -68,8 +68,10 @@ async def import_apply(request: Request, file: UploadFile = File(...), passphras
         removed = backup.apply(db, user.id, payload)
     except backup.BackupError as e:
         raise HTTPException(422, str(e)) from e
+    from ..services.watching import watching
     for iid in removed:
         poller.forget(iid)
+        watching.forget(iid)
     for r in db.query(Integration).all():
         poller.invalidate(r.id)
     ig = p["integrations"]

@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { ArrowUpCircle, Bell, Brain, Cable, ChevronsLeft, ChevronsRight, Compass, House, MonitorPlay, Route, Settings, Sparkles } from "lucide-react";
+import { ArrowUpCircle, BarChart3, Bell, Brain, Cable, ChevronsLeft, ChevronsRight, Compass, House, MonitorPlay, Route, Settings, Sparkles } from "lucide-react";
 import { useBrainBrief } from "@/lib/brain";
 import { useUpdateStatus } from "@/lib/updates";
 import type { NavSection } from "@/lib/nav";
@@ -72,7 +72,7 @@ export function Sidebar({ sections, collapsed, onToggle, onNavigate, mobile }: {
             ))}
             {s.tools?.map((t) => (
               <Item key={t.id} to={t.href} label={t.label} collapsed={collapsed} onNavigate={onNavigate}>
-                {t.id === "trash" ? <Sparkles className="size-[18px] shrink-0 text-emerald-500" /> : t.id === "now-playing" ? <MonitorPlay className="size-[18px] shrink-0" /> : t.id === "connections" ? <Cable className="size-[18px] shrink-0" /> : <Bell className="size-[18px] shrink-0" />}
+                {t.id === "trash" ? <Sparkles className="size-[18px] shrink-0 text-emerald-500" /> : t.id === "now-playing" ? <MonitorPlay className="size-[18px] shrink-0" /> : t.id === "statistics" ? <BarChart3 className="size-[18px] shrink-0" /> : t.id === "connections" ? <Cable className="size-[18px] shrink-0" /> : <Bell className="size-[18px] shrink-0" />}
                 {!collapsed && t.label}
               </Item>
             ))}

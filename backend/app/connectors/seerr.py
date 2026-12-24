@@ -222,6 +222,23 @@ class SeerrConnector(SeerrSettingsMixin, BaseConnector):
         data = await self.memoized("pending", 20, lambda: self.get("/api/v1/request", params={"take": 100, "skip": 0, "filter": "pending", "sort": "added"}))
         return [{"type": r["type"], "tmdb": r["tmdb_id"], "id": r["id"]} for r in (self._request(q) for q in (data or {}).get("results") or []) if r["tmdb_id"]]
 
+    async def arrived_requests(self) -> list[dict[str, Any]]:
+        """Every requested title that can be watched by now (all of it, or some episodes), once per title."""
+        async def load() -> list[dict[str, Any]]:
+            out: dict[tuple, dict[str, Any]] = {}
+            skip = 0
+            while skip < 5000:
+                data = await self.get("/api/v1/request", params={"take": 100, "skip": skip, "filter": "all", "sort": "added"}) or {}
+                rows = data.get("results") or []
+                for q in (self._request(x) for x in rows):
+                    if q["media_status"] in ("available", "partially available") and q["tmdb_id"]:
+                        out.setdefault((q["type"], q["tmdb_id"]), {k: q[k] for k in ("type", "tmdb_id", "tvdb_id", "created_at")})
+                skip += 100
+                if len(rows) < 100:
+                    break
+            return list(out.values())
+        return await self.memoized("arrived", 300, load)
+
     async def create_request(self, kind: str, tmdb_id: int, seasons: list[int] | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {"mediaType": "movie" if kind == "movie" else "tv", "mediaId": int(tmdb_id)}
         if kind != "movie":

@@ -6,7 +6,7 @@ Now Playing tab and the merged Now Playing page share one renderer:
   id, user, device, client, title, subtitle, kind, image, progress, position_ms, duration_ms,
   state (playing|paused|buffering), paused, method (direct_play|direct_stream|transcode), transcode,
   video {source, target, decision}, audio {source, target, decision}, reasons [str], hw (bool),
-  quality, bitrate_kbps, local (bool), address
+  quality, bitrate_kbps, local (bool), address, media (see media_of)
 """
 from __future__ import annotations
 
@@ -19,6 +19,20 @@ LAN_NETS = [ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
     "100.64.0.0/10",  # CGNAT / Tailscale: private overlay, treated as LAN
     "::1/128", "fc00::/7", "fe80::/10")]
+
+
+def media_of(item_id: Any, kind: str | None, name: str | None, *, user_id: Any = None, series: str | None = None, series_id: Any = None,
+             season: Any = None, episode: Any = None, year: Any = None, runtime_s: float | None = None, image: str | None = None,
+             ids: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """What was played, in the shape the watch history keeps. None for what isn't watched: music, trailers, photos."""
+    k = {"movie": "movie", "episode": "episode"}.get((kind or "").lower())
+    if not k and (kind or "").lower() not in ("video", "musicvideo", "clip", "tvchannel", "livetvchannel", "program", "livetvprogram", "recording"):
+        return None
+    ids = ids or {}
+    return {"item_id": str(item_id), "user_id": str(user_id) if user_id is not None else None, "kind": k or "other", "name": name or "Unknown",
+            "series": series, "series_id": str(series_id) if series_id else None, "season": season, "episode": episode, "year": year,
+            "runtime": round(runtime_s) if runtime_s else None, "image": image,
+            **{i: ids.get(i) if k == "movie" else None for i in ("tmdb", "tvdb", "imdb")}}  # an episode's own ids don't name its show
 
 
 def is_lan(address: str | None) -> bool | None:

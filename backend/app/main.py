@@ -10,12 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from .config import get_settings
 from .db import init_db
 from .redact import MaskingFormatter
-from .routers import (alerts, apps, arr_settings, auth, backup, brain, connect, crossapp, discover, home, integrations, lists, notifications, system, trash,
-                      updates)
+from .routers import (alerts, apps, arr_settings, auth, backup, brain, connect, crossapp, discover, home, integrations, lists, notifications, stats, system,
+                      trash, updates)
 from .services.alerts import run_alerts
 from .services.brain.engine import engine as brain_engine
 from .services.poller import poller
 from .services.trash.runs import runner as trash_runner
+from .services.watching import watching
 from .services.updates import finish_pending, scheduler as update_scheduler
 
 settings = get_settings()
@@ -30,6 +31,8 @@ async def lifespan(app: FastAPI):
     init_db()
     if run_alerts not in poller.on_cycle:
         poller.on_cycle.append(run_alerts)
+    if watching.on_cycle not in poller.on_cycle:
+        poller.on_cycle.append(watching.on_cycle)
     poller.start()
     trash_runner.start_scheduler()
     finish_pending()
@@ -37,6 +40,7 @@ async def lifespan(app: FastAPI):
     brain_engine.start()
     yield
     await brain_engine.stop()
+    await watching.stop()
     await update_scheduler.stop()
     await trash_runner.stop()
     await poller.stop()
@@ -75,6 +79,7 @@ def create_app(start_background: bool = True) -> FastAPI:
     app.include_router(lists.router)
     app.include_router(brain.router)
     app.include_router(connect.router)
+    app.include_router(stats.router)
 
     static = settings.static_dir
     if (static / "index.html").exists():

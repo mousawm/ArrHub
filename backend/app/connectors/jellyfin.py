@@ -5,7 +5,7 @@ from ..reasons import explain_all, reason
 from ..redact import mask_secrets
 from .jellyfin_settings import JellyfinSettingsMixin
 from .base import BaseConnector, Capabilities, ConnectorError, ConnectorMeta, FeatureToggle, api_key_field, event, info_section, ref, same_title
-from .media_server import is_lan, quality_label, stream_totals
+from .media_server import is_lan, media_of, quality_label, stream_totals
 
 WHERE = "In Jellyfin: Dashboard → Advanced → API Keys → '+' to create a key named ArrHub."
 ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -13,6 +13,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 EACH_TITLE = {"Recursive": "true", "CollapseBoxSetItems": "false"}
 LOG_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,128}\.(log|txt)$")
 TICKS = 10_000  # 100ns ticks -> ms
+PAGE = 1000  # items asked for at once when a whole list is needed
 METHODS = {"DirectPlay": "direct_play", "DirectStream": "direct_stream", "Transcode": "transcode"}
 COUNT_TYPES = {"movies": "Movie", "tvshows": "Series", "music": "MusicAlbum", "books": "Book", "boxsets": "BoxSet",
                "musicvideos": "MusicVideo", "homevideos": "Video", "photos": "Photo"}
@@ -57,6 +58,13 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
         iid = item.get("SeriesId") or item.get("Id")
         return f"/Items/{iid}/Images/Primary" if iid else None
 
+    def _media(self, item: dict, user_id: str | None) -> dict[str, Any] | None:
+        ep = item.get("Type") == "Episode"
+        return media_of(item.get("Id"), item.get("Type"), item.get("Name"), user_id=user_id, series=item.get("SeriesName") if ep else None,
+                        series_id=item.get("SeriesId") if ep else None, season=item.get("ParentIndexNumber") if ep else None,
+                        episode=item.get("IndexNumber") if ep else None, year=None if ep else item.get("ProductionYear"),
+                        runtime_s=(item.get("RunTimeTicks") or 0) / TICKS / 1000, image=self._image(item), ids=self._ids(item))
+
     def _stream(self, s: dict) -> dict[str, Any]:
         item, play, ti = s.get("NowPlayingItem") or {}, s.get("PlayState") or {}, s.get("TranscodingInfo") or {}
         method = METHODS.get(play.get("PlayMethod") or "DirectPlay", "direct_play")
@@ -80,7 +88,7 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
             "hw": bool(hw) and str(hw).lower() != "none", "hw_type": hw if hw and str(hw).lower() != "none" else None,
             "quality": quality_label(height=ti.get("Height") or item.get("Height")),
             "bitrate_kbps": round(ti["Bitrate"] / 1000) if ti.get("Bitrate") else None,
-            "local": is_lan(s.get("RemoteEndPoint")), "address": s.get("RemoteEndPoint"),
+            "local": is_lan(s.get("RemoteEndPoint")), "address": s.get("RemoteEndPoint"), "media": self._media(item, s.get("UserId")),
         }
 
     def _recent(self, it: dict) -> dict[str, Any]:
@@ -273,6 +281,46 @@ class JellyfinConnector(JellyfinSettingsMixin, BaseConnector):
     async def path_gone(self, path: str) -> None:
         """Have it look at one path again, instead of waiting for the next scan of everything."""
         await self.request("POST", "/Library/Media/Updated", expect_json=False, json={"Updates": [{"Path": path, "UpdateType": "Deleted"}]})
+
+    # ---- watch history (Statistics) ---------------------------------------------------------
+    HISTORY_KEEPS = "last"  # Jellyfin remembers when each person last played a title, not every time
+
+    async def _all_items(self, params: dict[str, Any]) -> list[dict]:
+        out: list[dict] = []
+        while True:
+            data = await self.get("/Items", params={**EACH_TITLE, **params, "StartIndex": len(out), "Limit": PAGE}) or {}
+            got = data.get("Items") or []
+            out += got
+            if len(got) < PAGE or len(out) >= (data.get("TotalRecordCount") or 0):
+                return out
+
+    async def viewers(self) -> list[dict[str, Any]]:
+        return [{"id": u.get("Id"), "name": u.get("Name"), "last_seen": u.get("LastActivityDate")} for u in await self.get("/Users") or [] if u.get("Id")]
+
+    async def watch_history(self) -> list[dict[str, Any]]:
+        """Everything each person has watched, with when they last did. `at` is when that play started; None when Jellyfin doesn't know,
+        such as for what was imported from elsewhere."""
+        out = []
+        for u in await self.viewers():  # one after the other: these are the heaviest questions ArrHub asks
+            for it in await self._all_items({"userId": u["id"], "Filters": "IsPlayed", "IncludeItemTypes": "Movie,Episode", "Fields": "ProviderIds",
+                                             "EnableUserData": "true", "EnableTotalRecordCount": "true"}):
+                m = self._media(it, u["id"])
+                if m:
+                    out.append({"user": u["name"], "media": m, "at": (it.get("UserData") or {}).get("LastPlayedDate")})
+        return out
+
+    async def still_there(self, ids: list[str]) -> set[str]:
+        """Which of these items are still in the library."""
+        out: set[str] = set()
+        for i in range(0, len(ids), 100):
+            data = await self.get("/Items", params={"Ids": ",".join(ids[i:i + 100])})
+            out |= {it.get("Id") for it in (data or {}).get("Items") or []}
+        return out
+
+    async def title_ids(self) -> dict[str, dict[str, Any]]:
+        """Every movie and show with the ids other apps know it by."""
+        return {it["Id"]: {"kind": "series" if it.get("Type") == "Series" else "movie", "title": it.get("Name"), "year": it.get("ProductionYear"), **self._ids(it)}
+                for it in await self._all_items({"IncludeItemTypes": "Movie,Series", "Fields": "ProviderIds"}) if it.get("Id")}
 
     async def search(self, q: str) -> list[dict[str, Any]]:
         out = []
