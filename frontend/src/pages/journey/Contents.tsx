@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, FileX, Lock, MoreHorizontal, Plus, RefreshCw, Search, SlidersHorizontal, TextSearch, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
 import { parseTitleParam, titleParam } from "@/lib/discover";
@@ -13,6 +13,7 @@ import { Bar, Pill } from "@/components/widgets/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatBytes } from "@/lib/utils";
@@ -22,6 +23,8 @@ import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Cov
 import { DeleteFilesDialog } from "./DeleteFiles";
 import { askText, GetMovieDialog, useGetMissing, type Ask, type Kind } from "./GetMissing";
 import { ManagePanel } from "./Manage";
+import { wantEpisode, wantSeason, type Wanted } from "./Releases";
+import { ReleaseWindow, type ReleaseAsk } from "./ReplaceFile";
 import { UploadSubtitlesDialog } from "./UploadSubtitles";
 
 /** What the title has on disk and what it's missing, per Sonarr/Radarr copy, with a way to ask for the rest. */
@@ -91,6 +94,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<(Ask & { eps: Episode[] }) | null>(null);
   const [del, setDel] = useState<{ of: string; episodeIds?: number[] } | null>(null);
+  const [release, setRelease] = useState<ReleaseAsk | null>(null);
   const ask = useGetMissing(app, copy.item_id, "series");
   const ro = isReadOnly(app);
   const regular = seasons.filter((s) => s.season > 0);
@@ -181,13 +185,14 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
                     <Button size="icon-sm" variant="ghost" className={cn(!want.length && "ms-auto")} aria-label={`Delete the files of ${s.season === 0 ? "the specials" : `season ${s.season}`}`}
                       onClick={() => setDel({ of: label, episodeIds: s.episodes.filter((e) => e.has_file).map((e) => e.id) })}><Trash2 /></Button>
                   )}
+                  {!ro && <ReleaseMenu want={wantSeason(s, title)} className={cn(!want.length && !s.have && "ms-auto")} onAsk={setRelease} />}
                 </div>
                 {isOpen && (
                   <ul className="border-t border-border/70 bg-bg-subtle/30" aria-label={s.season === 0 ? "Specials" : `Season ${s.season} episodes`}>
                     {shown.map((e) => <EpisodeRow key={e.id} e={e} app={app.name} title={title} canAsk={!ro} busy={busy({ label: code(e, title) })}
                       badges={<LangBadges unit={unitOfEpisode(e)} cov={cov.data} actions={actions} />}
                       onAsk={() => request({ label: code(e, title), episode_ids: [e.id] }, [e])}
-                      onDelete={() => setDel({ of: code(e, title), episodeIds: [e.id] })} />)}
+                      onDelete={() => setDel({ of: code(e, title), episodeIds: [e.id] })} onRelease={setRelease} />)}
                   </ul>
                 )}
               </li>
@@ -206,6 +211,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
           busy={ask.isPending} onConfirm={() => { const { eps: _eps, ...a } = confirm; ask.mutate(a, { onSettled: () => setConfirm(null) }); }} />
       )}
       {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} {...del} onClose={() => setDel(null)} />}
+      <ReleaseWindow app={app} itemId={copy.item_id} title={title} ask={release} onAsk={setRelease} />
       {upload && cov.data && actions.bazarr && <UploadSubtitlesDialog bazarr={actions.bazarr} cov={cov.data} kind="series" itemId={copy.item_id} title={title} videos={videos} onClose={() => setUpload(false)} />}
     </Card>
   );
@@ -237,7 +243,21 @@ const episodeDownload = (d: NonNullable<Episode["download"]>, upgrade: boolean) 
   importing: d.state === "importPending" || d.state === "importing" || (d.progress ?? 0) >= 100, progress: d.progress, upgrade, to: d.quality,
 });
 
-function EpisodeRow({ e, app, title, canAsk, busy, onAsk, onDelete, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; onDelete: () => void; badges?: React.ReactNode }) {
+/** What can be done about the release of a season or an episode. A single file can be replaced, a season's are done one at a time. */
+function ReleaseMenu({ want, className, onAsk }: { want: Wanted; className?: string; onAsk: (a: ReleaseAsk) => void }) {
+  const picked = useRef<ReleaseAsk["do"] | null>(null); // its window opens once the menu is gone and the button has the focus again, to get it back afterwards
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button size="icon-sm" variant="ghost" className={className} aria-label={`Actions for ${want.of}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent onCloseAutoFocus={() => { const act = picked.current; picked.current = null; if (act) setTimeout(() => onAsk({ do: act, want })); }}>
+        <DropdownMenuItem onSelect={() => { picked.current = "choose"; }}><TextSearch /> Choose a release…</DropdownMenuItem>
+        {want.have === true && <DropdownMenuItem onSelect={() => { picked.current = "replace"; }}><FileX /> Replace a bad file…</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function EpisodeRow({ e, app, title, canAsk, busy, onAsk, onDelete, onRelease, badges }: { e: Episode; app: string; title: string; canAsk: boolean; busy: boolean; onAsk: () => void; onDelete: () => void; onRelease: (a: ReleaseAsk) => void; badges?: React.ReactNode }) {
   const st = episodeState(e);
   const date = e.air_date ? new Date(e.air_date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
   return (
@@ -261,10 +281,13 @@ function EpisodeRow({ e, app, title, canAsk, busy, onAsk, onDelete, badges }: { 
       )}
       {st === "missing" && <span className="flex items-center gap-1.5 text-xs text-warn"><CircleX className="size-3.5" />Missing</span>}
       {st === "upcoming" && <span className="flex items-center gap-1.5 text-xs text-muted"><CalendarClock className="size-3.5" />{e.monitored ? "Grabbed when it airs" : "Not aired yet"}</span>}
-      {canAsk && askable(e) && (
-        <Button size="sm" variant="ghost" onClick={onAsk} disabled={busy} aria-label={`Get ${code(e, title)}`}><Search /> Get</Button>
+      {canAsk && (
+        <span className="ms-auto flex items-center gap-x-3">
+          {askable(e) && <Button size="sm" variant="ghost" onClick={onAsk} disabled={busy} aria-label={`Get ${code(e, title)}`}><Search /> Get</Button>}
+          {e.has_file && <Button size="icon-sm" variant="ghost" onClick={onDelete} aria-label={`Delete the file of ${code(e, title)}`}><Trash2 /></Button>}
+          <ReleaseMenu want={wantEpisode(e, title)} onAsk={onRelease} />
+        </span>
       )}
-      {canAsk && e.has_file && <Button size="icon-sm" variant="ghost" onClick={onDelete} aria-label={`Delete the file of ${code(e, title)}`}><Trash2 /></Button>}
       {e.download?.attention && <Reasons reasons={e.download.reasons} app={app} tone="warn" className="basis-full sm:ps-[3.25rem]" />}
     </li>
   );
@@ -298,6 +321,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
   const ask = useGetMissing(app, copy.item_id, "movie");
   const [details, setDetails] = useState(false);
   const [del, setDel] = useState(false);
+  const [release, setRelease] = useState<ReleaseAsk | null>(null);
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const cov = useCoverage("movie", app.id, copy.item_id);
@@ -319,6 +343,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
     );
   }
   const released = d.available !== false;
+  const want: Wanted = { of: title, have: d.has_file };
   const when = [["In cinemas", d.in_cinemas], ["Digital", d.digital_release], ["Physical", d.physical_release]].filter(([, v]) => v) as [string, string][];
   const go = () => (d.monitored ? ask.mutate({ label: title }) : setConfirm(true));
   return (
@@ -329,6 +354,8 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
             <Search /> {released ? "Search for it now" : "Monitor it"}
           </Button>
         )}
+        {!ro && <Button size="sm" variant="ghost" onClick={() => setRelease({ do: "choose", want })}><TextSearch /> Choose a release</Button>}
+        {!ro && d.has_file && <Button size="sm" variant="ghost" onClick={() => setRelease({ do: "replace", want })}><FileX /> Replace a bad file</Button>}
         {!ro && d.has_file && <Button size="sm" variant="ghost" onClick={() => setDel(true)}><Trash2 /> Delete file</Button>}
       </Heading>
       {d.has_file ? (
@@ -360,6 +387,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
         <button type="button" onClick={() => setDetails(true)} className="hover:text-fg hover:underline">Details and more actions</button>
       </p>
       {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} of={title} onClose={() => setDel(false)} />}
+      <ReleaseWindow app={app} itemId={copy.item_id} title={title} ask={release} onAsk={setRelease} />
       {upload && cov.data && actions.bazarr && <UploadSubtitlesDialog bazarr={actions.bazarr} cov={cov.data} kind="movie" itemId={copy.item_id} title={title} videos={videos} onClose={() => setUpload(false)} />}
       {details && <ItemDrawer app={app} id={copy.item_id} onClose={() => { setDetails(false); refreshJourney(qc); }} />}
       {confirm && <GetMovieDialog app={app} itemId={copy.item_id} title={title} released={released} onClose={() => setConfirm(false)} />}

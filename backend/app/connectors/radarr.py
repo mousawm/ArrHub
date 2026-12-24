@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -34,6 +35,7 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
     activity_extra = {"includeMovie": "true"}
     media_key = "movieId"
     file_resource = "moviefile"
+    mapped_key = "mappedMovieId"
     exclusion_param = "addImportExclusion"
     SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "metadata", "host", "ui")
     SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
@@ -138,12 +140,33 @@ class RadarrConnector(TimelineMixin, MediaArrConnector):
         return await self.files_for(next((m for m in await self.library() if m["id"] == media_id), {}))
 
     async def _owned_files(self, raw: dict, episode_ids: set[int] | None) -> list[dict[str, Any]]:
-        return [{"id": f["id"], "name": f.get("relativePath") or f.get("path") or "File", "size": f.get("size"),
-                 "parts": [{"id": raw["id"], "label": raw.get("title") or "Movie", "monitored": bool(raw.get("monitored"))}]}
+        return [{"id": f["id"], "name": f.get("relativePath") or f.get("path") or "File", "path": f.get("path"), "size": f.get("size"),
+                 "parts": [{"id": raw["id"], "label": raw.get("title") or "Movie", "season": None, "monitored": bool(raw.get("monitored"))}]}
                 for f in await self.get("/api/v3/moviefile", params={"movieId": raw["id"]}) or []]
+
+    def _listens(self, raw: dict) -> bool:
+        return bool(raw.get("isAvailable"))  # until then only a search that's asked for finds anything
 
     async def monitor_parts(self, ids: list[int], monitored: bool) -> None:
         await self.request("PUT", "/api/v3/movie/editor", json={"movieIds": ids, "monitored": monitored})
+
+    def _release_target(self, item_id: int, episode_id: int | None, season: int | None) -> dict[str, int]:
+        return {"movieId": item_id}
+
+    def _search_covers(self, c: dict, item_id: int, parts: list[dict], listens: bool) -> bool:
+        return listens and c.get("name") == "MoviesSearch" and item_id in ((c.get("body") or {}).get("movieIds") or [])
+
+    OWN_SEARCH_CHECKS, OWN_SEARCH_WAIT_S = 20, 2.0
+
+    async def search_parts(self, ids: list[int]) -> dict[str, Any]:
+        # A search Radarr began by itself passes over a movie that isn't out yet, and asking for the same one while it runs
+        # only gets that one back. So that one goes first.
+        for _ in range(self.OWN_SEARCH_CHECKS):
+            if not any(c.get("name") == "MoviesSearch" and (c.get("body") or {}).get("movieIds") == ids and str(c.get("trigger") or "manual").lower() != "manual"
+                       and str(c.get("status") or "").lower() in ("queued", "started") for c in await self.get("/api/v3/command") or []):
+                break
+            await asyncio.sleep(self.OWN_SEARCH_WAIT_S)
+        return self._command(await self.request("POST", "/api/v3/command", json={"name": "MoviesSearch", "movieIds": ids}))
 
     def _history_label(self, h: dict) -> str:
         m = h.get("movie") or {}

@@ -22,7 +22,7 @@ from ..connectors import BaseConnector, get_connector_class
 from ..connectors.base import ConnectorError
 from ..db import Integration, User, get_db
 from ..security import get_current_user
-from ..services import removal
+from ..services import releases, removal
 from ..services.integrations import connection_config
 from ..services.poller import poller
 
@@ -514,12 +514,96 @@ async def files_delete(iid: int, item_id: int, body: DeleteFilesIn, request: Req
                        user: User = Depends(get_current_user)):
     """Delete only the files. The title stays in Sonarr/Radarr."""
     row, out = await _files(db, iid, lambda rows, row: removal.run_files(rows, row, item_id, body.episode_ids, body.key, body.unmonitor))
+    if out["deleted"]:
+        releases.outdate(iid, item_id)
     from ..services.crossapp import clear_activity_cache
     clear_activity_cache()
     audit(db, request, user, "library.delete_files" if out["ok"] else "library.delete_files_partly", row.name,
           {"target": body.label or out["title"], "deleted": out["deleted"][:50], "count": len(out["deleted"]), "unmonitored": out["unmonitored"],
            "failed": [f"{f['name']}: {f['error']}" for f in out["failed"][:50]]})
     return out
+
+
+class ReplaceIn(FilesIn):
+    key: str = Field(pattern=r"^[0-9a-f]{16}$")  # of the plan that was agreed to
+    block: bool  # whether that plan knew the release to block
+    label: str = Field("", max_length=300)  # human-readable target, audit only
+
+
+@router.post("/{iid}/library/{item_id}/files/replace")
+async def files_replace(iid: int, item_id: int, body: ReplaceIn, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """Delete one file, block the release it came from, and search for another."""
+    _writable(_row(db, iid))
+    row, out = await _files(db, iid, lambda rows, row: removal.run_replace(rows, row, item_id, body.episode_ids, body.key, body.block))
+    if out["deleted"]:
+        releases.outdate(iid, item_id)
+    from ..services.crossapp import clear_activity_cache
+    clear_activity_cache()
+    audit(db, request, user, "library.replace_file" if out["ok"] else "library.replace_file_partly", row.name,
+          {"target": body.label or out["title"], "file": out["file"], "deleted": out["deleted"], "release": out["release"], "blocked": out["blocked"],
+           "searching": bool(out["searching"]), "failed": [f"{e['step']}: {e['error']}" for e in out["errors"]]})
+    return out
+
+
+class ReleasesIn(BaseModel):
+    episode_id: int | None = None
+    season: int | None = Field(None, ge=0, le=5000)
+    again: bool = False  # search again, also when the last search can still be picked from
+
+
+class GrabIn(BaseModel):
+    search: str = Field(max_length=32)
+    release: int = Field(ge=0)
+    label: str = Field("", max_length=300)  # human-readable target, audit only
+
+
+def _release_app(db: Session, iid: int) -> Integration:
+    row = _row(db, iid)
+    if row.type not in ("sonarr", "radarr"):
+        raise HTTPException(404, f"{row.name} doesn't search for releases")
+    _writable(row)
+    return row
+
+
+@router.post("/{iid}/library/{item_id}/releases")
+async def releases_search(iid: int, item_id: int, body: ReleasesIn, db: Session = Depends(get_db)):
+    """Ask every indexer what it has for a movie, a season or an episode. It goes on by itself: ask for it to see how it's going."""
+    row = _release_app(db, iid)
+    if row.type == "sonarr" and body.episode_id is None and body.season is None:
+        raise HTTPException(400, "Choose a season or an episode to search for")
+    return releases.view(releases.start(row, item_id, body.episode_id, body.season, body.again), row)
+
+
+@router.get("/{iid}/library/{item_id}/releases/{search_id}")
+async def releases_found(iid: int, item_id: int, search_id: str, db: Session = Depends(get_db)):
+    """How a search is going, or what it found."""
+    row = _row(db, iid)
+    s = releases.find(row, item_id, search_id)
+    if not s:
+        raise HTTPException(404, "This search is gone. Search again.")
+    return releases.view(s, row)
+
+
+@router.post("/{iid}/library/{item_id}/releases/grab")
+async def releases_grab(iid: int, item_id: int, body: GrabIn, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """Send a release that was found to the download client, also one the app would have passed on."""
+    row = _release_app(db, iid)
+    try:
+        r = await releases.grab(row, item_id, body.search, body.release)
+    except releases.Expired as e:
+        raise HTTPException(410, f"{row.name} only remembers what it found for half an hour. Search again to pick a release.") from e
+    except ConnectorError as e:
+        raise HTTPException(400 if e.kind == "config" else 502, {"message": e.message, "kind": e.kind}) from e
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        raise HTTPException(502, {"message": f"{row.name} took too long to answer", "kind": "timeout"}) from e
+    from ..services.crossapp import clear_activity_cache
+    clear_activity_cache()
+    audit(db, request, user, "library.grab_release", row.name, {"target": body.label, "item": item_id, "release": r["title"], "indexer": r["indexer"],
+                                                                 **({"rejected": r["rejections"][:10]} if r["rejected"] else {})})
+    _after_write(row)
+    return {"ok": True}
 
 
 @router.post("/{iid}/library/monitor")
