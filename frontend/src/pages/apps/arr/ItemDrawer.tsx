@@ -1,11 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { Bookmark, BookmarkX, ExternalLink, FolderSearch, GitCommitHorizontal, RefreshCw, Search } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api } from "@/lib/api";
 import { timelineHref } from "@/lib/crossapp";
-import { appErr, imageUrl, isReadOnly, nativeItemUrl, useApp, useArrCommand } from "@/lib/apps";
+import { imageUrl, isReadOnly, nativeItemUrl, useApp, useArrCommand } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -14,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { formatBytes } from "@/lib/utils";
 import type { LibraryItem } from "./LibraryTab";
+import { MonitorDialog } from "./MonitorDialog";
 
 interface Detail extends LibraryItem {
   overview?: string; path?: string; genres?: string[]; runtime?: number; rating?: number | null; file_path?: string | null;
@@ -23,23 +21,12 @@ interface Detail extends LibraryItem {
 
 export function ItemDrawer({ app, id, onClose }: { app: Integration; id: number; onClose: () => void }) {
   const q = useApp<Detail>(app.id, `library/${id}`);
-  const qc = useQueryClient();
   const cmd = useArrCommand(app);
   const ro = isReadOnly(app);
   const [confirmMon, setConfirmMon] = useState(false);
   const [pendingCmd, setPendingCmd] = useState<{ action: string; label: string; help: string } | null>(null);
   const d = q.data;
   const isSeries = app.type === "sonarr";
-
-  const monitor = useMutation({
-    mutationFn: (monitored: boolean) => api(`/api/apps/${app.id}/library/monitor`, { method: "POST", json: { ids: [id], monitored, labels: [d?.title ?? ""] } }),
-    onSuccess: (_r, monitored) => {
-      qc.invalidateQueries({ queryKey: ["app", app.id] });
-      setConfirmMon(false);
-      toast.success(`${d?.title} is ${monitored ? "now monitored" : "no longer monitored"}`, { action: { label: "Undo", onClick: () => monitor.mutate(!monitored) } });
-    },
-    onError: (e) => toast.error("Couldn't update", { description: appErr(e) }),
-  });
 
   const itemCmds = [
     { action: "search", label: `Search ${isSeries ? "series" : "movie"}`, help: `Search indexers for ${isSeries ? "all monitored episodes of this series" : "this movie"}.`, Icon: Search },
@@ -117,12 +104,7 @@ export function ItemDrawer({ app, id, onClose }: { app: Integration; id: number;
               </Link>            </div>
           )}
         </div>
-        {d && confirmMon && (
-          <ConfirmDialog open onOpenChange={setConfirmMon} title={`${d.monitored ? "Stop monitoring" : "Monitor"} ${d.title}?`}
-            description={d.monitored ? "It won't be searched for or upgraded automatically." : "It will be searched for and upgraded automatically."}
-            diff={[{ field: "Monitored", from: d.monitored ? "Yes" : "No", to: d.monitored ? "No" : "Yes" }]}
-            confirmLabel={d.monitored ? "Unmonitor" : "Monitor"} busy={monitor.isPending} onConfirm={() => monitor.mutate(!d.monitored)} />
-        )}
+        {d && confirmMon && <MonitorDialog app={app} item={{ id, title: d.title, monitored: d.monitored }} onClose={() => setConfirmMon(false)} />}
         {d && pendingCmd && (
           <ConfirmDialog open onOpenChange={(o) => !o && setPendingCmd(null)} title={`${pendingCmd.label}: ${d.title}?`} description={pendingCmd.help}
             diff={[{ field: "Command", from: "idle", to: "queued" }]} confirmLabel="Run"

@@ -164,6 +164,20 @@ class BazarrConnector(BazarrSettingsMixin, BaseConnector):
                               "tags": x.get("tags") or [], "scene": x.get("sceneName")})
         return {"items": items, "total": data.get("total") or len(items), "start": start, "length": length, "jobs": self._jobs(r["jobs"])}
 
+    async def missing_subtitles(self, kind: str) -> dict[int, dict[str, Any]]:
+        """Sonarr/Radarr id -> how many of its episodes (or the movie) lack a subtitle, and in which languages."""
+        what, key = ("movies", "radarrId") if kind == "movie" else ("episodes", "sonarrSeriesId")
+        data = await self.memoized(f"missing_subtitles:{what}", 60, lambda: self.get(f"/api/{what}/wanted", params={"start": 0, "length": -1}))
+        out: dict[int, dict[str, Any]] = {}
+        for x in (data or {}).get("data") or []:
+            names = {m["name"] for m in (_lang(y) for y in x.get("missing_subtitles") or []) if m and m["name"]}
+            if x.get(key) is None or not names:
+                continue
+            hit = out.setdefault(x[key], {"title": x.get("seriesTitle") or x.get("title"), "count": 0, "languages": set()})
+            hit["count"] += 1
+            hit["languages"] |= names
+        return {k: {**v, "languages": sorted(v["languages"])} for k, v in out.items()}
+
     @staticmethod
     def _jobs(raw: Any) -> list[dict[str, Any]] | None:
         if not isinstance(raw, dict):

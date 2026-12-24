@@ -1,12 +1,10 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, Trash2, TriangleAlert, Upload } from "lucide-react";
-import { api } from "@/lib/api";
-import { appErr, followCommand, isReadOnly, useApp } from "@/lib/apps";
+import { appErr, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
 import { parseTitleParam, titleParam } from "@/lib/discover";
-import { downloadLabel, episodeState, gapsOf, langState, missingSummary, refreshJourney, seasonsOf, shownSteps, swapOf, unitOfEpisode, useCoverage, type Coverage, type Episode, type MissingResult, type Season, type Unit } from "@/lib/journey";
+import { downloadLabel, episodeState, gapsOf, langState, refreshJourney, seasonsOf, shownSteps, swapOf, unitOfEpisode, useCoverage, videoOfEpisode, type Coverage, type Episode, type Season, type Unit } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
 import { AppIcon } from "@/components/AppIcon";
@@ -22,10 +20,8 @@ import { ItemDrawer } from "@/pages/apps/arr/ItemDrawer";
 import { TitlePanel } from "@/pages/discover/TitlePanel";
 import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Coverage";
 import { DeleteFilesDialog } from "./DeleteFiles";
+import { askText, GetMovieDialog, useGetMissing, type Ask, type Kind } from "./GetMissing";
 import { UploadSubtitlesDialog } from "./UploadSubtitles";
-
-type Kind = "movie" | "series";
-interface Ask { label: string; episode_ids?: number[]; season?: number }
 
 /** What the title has on disk and what it's missing, per Sonarr/Radarr copy, with a way to ask for the rest. */
 export function LibraryContents({ t, kind }: { t: Timeline; kind: Kind }) {
@@ -60,20 +56,6 @@ function NotInLibrary({ r, title, arrName }: { r: MediaRef; title: string; arrNa
       <TitlePanel r={parseTitleParam(asking)} onClose={() => { setAsking(null); refreshJourney(qc); }} onOpen={setAsking} />
     </Card>
   );
-}
-
-function useGetMissing(app: Integration, itemId: number, kind: Kind) {
-  const qc = useQueryClient();
-  const refresh = () => { void qc.invalidateQueries({ queryKey: ["app", app.id] }); refreshJourney(qc); };
-  return useMutation({
-    mutationFn: (a: Ask) => api<MissingResult>(`/api/apps/${app.id}/library/${itemId}/missing`, { method: "POST", json: a }),
-    onSuccess: (r, a) => {
-      toast.success(`Asked ${app.name} for ${a.label}`, { description: missingSummary(r, app.name, kind) });
-      refresh();
-      if (r.command) void followCommand(app, r.command, `Search for ${a.label}`).then(refresh);
-    },
-    onError: (e, a) => toast.error(`Couldn't ask for ${a.label}`, { description: appErr(e) }),
-  });
 }
 
 function Heading({ app, title, showApp, children }: { app: Integration; title: string; showApp: boolean; children?: React.ReactNode }) {
@@ -117,7 +99,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const gaps = useMemo(() => gapsOf(units, cov.data), [units, cov.data]);
   const [onlyGaps, setOnlyGaps] = useState(false);
   const [upload, setUpload] = useState(false);
-  const videos = useMemo(() => seasons.flatMap((s) => s.episodes.map((e) => ({ ...unitOfEpisode(e), title: e.title, absolute: e.absolute, file: e.file }))), [seasons]);
+  const videos = useMemo(() => seasons.flatMap((s) => s.episodes.map(videoOfEpisode)), [seasons]);
   const hasGap = (e: Episode) => askable(e) || episodeState(e) === "downloading" || hasLangGap(cov.data, unitOfEpisode(e));
 
   if (q.isLoading) return <Card className="space-y-3 p-5"><Skeleton className="h-6 w-48" /><Skeleton className="h-10" /><Skeleton className="h-10" /></Card>;
@@ -230,14 +212,6 @@ const hasLangGap = (cov: Coverage | undefined, u: Unit) =>
 const sum = (ss: Season[], k: "have" | "missing" | "downloading" | "upcoming") => ss.reduce((n, s) => n + s[k], 0);
 const pad = (n: number) => String(n).padStart(2, "0");
 const code = (e: Episode, title?: string) => `${title ? `${title} ` : ""}S${pad(e.season)}E${pad(e.episode)}`;
-
-function askText(arr: string, eps: Episode[], seriesOff: boolean): string {
-  const aired = eps.filter((e) => e.aired).length, later = eps.length - aired;
-  const parts = [`${arr} will monitor ${eps.length === 1 ? "this episode" : `these ${eps.length} episodes`}${seriesOff ? " and turn monitoring on for the series" : ""}`];
-  if (aired) parts.push(`then search your indexers now for the ${aired === 1 ? "one that has" : `${aired} that have`} aired`);
-  const out = parts.join(", ") + ".";
-  return later ? `${out} ${later === 1 ? "The one that hasn't aired yet is" : `The ${later} that haven't aired yet are`} grabbed once ${later === 1 ? "it airs" : "they air"}.` : out;
-}
 
 function SeasonCounts({ s }: { s: Season }) {
   return (
@@ -380,12 +354,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
       {del && <DeleteFilesDialog app={app} itemId={copy.item_id} title={title} of={title} onClose={() => setDel(false)} />}
       {upload && cov.data && actions.bazarr && <UploadSubtitlesDialog bazarr={actions.bazarr} cov={cov.data} kind="movie" itemId={copy.item_id} title={title} videos={videos} onClose={() => setUpload(false)} />}
       {details && <ItemDrawer app={app} id={copy.item_id} onClose={() => { setDetails(false); refreshJourney(qc); }} />}
-      {confirm && (
-        <ConfirmDialog open onOpenChange={setConfirm} title={`Ask ${app.name} for ${title}?`} confirmLabel={released ? "Monitor and search" : "Monitor"}
-          description={released ? `${app.name} will monitor it and search your indexers now.` : `${app.name} will monitor it and grab it once it's released.`}
-          diff={[{ field: "Monitored", from: "No", to: "Yes" }, ...(released ? [{ field: "Search now", from: "–", to: "Yes" }] : [])]}
-          busy={ask.isPending} onConfirm={() => ask.mutate({ label: title }, { onSettled: () => setConfirm(false) })} />
-      )}
+      {confirm && <GetMovieDialog app={app} itemId={copy.item_id} title={title} released={released} onClose={() => setConfirm(false)} />}
     </Card>
   );
 }

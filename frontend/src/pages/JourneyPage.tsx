@@ -4,8 +4,8 @@ import { motion } from "framer-motion";
 import { ArrowLeft, ChevronDown, Clapperboard, ExternalLink, GitCommitHorizontal, ImageOff, Plus, RefreshCw, Route, Search, TriangleAlert, Tv } from "lucide-react";
 import { parseRef, timelineHref, useSearch, useTimeline, type MediaRef } from "@/lib/crossapp";
 import {
-  STAGES, cardSteps, currentStage, journeyHref, journeyStages, journeySummary, shownSteps, stageHint, useJourneyLibrary, useJourneys, whereLabel,
-  type AppNames, type JourneyGroup, type JourneyItem,
+  STAGES, cardSteps, currentStage, inLibrary, journeyHref, journeyStages, journeySummary, shownSteps, stageHint, useJourneyLibrary, useJourneys, whereLabel,
+  type AppNames, type JourneyGroup, type JourneyItem, type LibraryTitle,
 } from "@/lib/journey";
 import { useConnectorMap, useIntegrations } from "@/lib/queries";
 import { appErr } from "@/lib/apps";
@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, timeAgo } from "@/lib/utils";
 import { LibraryView } from "./journey/Library";
+import { HOLDABLE, PosterMenu, usePosterMenu } from "./journey/PosterMenu";
 import { LibraryContents } from "./journey/Contents";
 import { DeleteTitle } from "./journey/DeleteTitle";
 import { SearchMissing } from "./journey/SearchMissing";
@@ -133,6 +134,7 @@ const FINISHED_FIRST = 6;
 function Overview() {
   const integrations = useIntegrations().data ?? [];
   const q = useJourneys();
+  const movies = useJourneyLibrary("movie").data, shows = useJourneyLibrary("series").data; // what each title's menu can do depends on what it has
   const [params, setParams] = useSearchParams();
   const [allFinished, setAllFinished] = useState(false);
   const items = q.data?.items ?? [];
@@ -175,7 +177,7 @@ function Overview() {
                   <span className="text-sm font-normal text-faint tabular">{list.length}{g.key === "finished" ? ` · last ${q.data!.days} days` : ""}</span>
                 </h2>
                 <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={g.title}>
-                  {cards.map((i, n) => <JourneyCard key={i.key} i={i} stages={q.data!.stages} index={n} />)}
+                  {cards.map((i, n) => <JourneyCard key={i.key} i={i} t={inLibrary(i.type === "movie" ? movies : shows, i.ref)} stages={q.data!.stages} index={n} />)}
                 </ul>
                 {list.length > cards.length && (
                   <div className="flex justify-center"><Button variant="secondary" size="sm" onClick={() => setAllFinished(true)}>Show more ({list.length - cards.length} left)</Button></div>
@@ -240,7 +242,8 @@ function HowItWorks({ integrations, startOpen }: { integrations: Integration[]; 
   );
 }
 
-function JourneyCard({ i, stages, index }: { i: JourneyItem; stages: { key: string; label: string }[]; index: number }) {
+function JourneyCard({ i, t, stages, index }: { i: JourneyItem; t: LibraryTitle | undefined; stages: { key: string; label: string }[]; index: number }) {
+  const menu = usePosterMenu();
   const st = STATE[i.state];
   const href = journeyHref(i.ref);
   const { search } = useLocation();
@@ -252,7 +255,7 @@ function JourneyCard({ i, stages, index }: { i: JourneyItem; stages: { key: stri
         {i.image ? <img src={i.image} alt="" loading="lazy" className="h-full w-full object-cover" /> : <div className="grid h-full place-items-center text-faint">{i.type === "series" ? <Tv className="size-4" /> : <Clapperboard className="size-4" />}</div>}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{i.title ?? "Unknown title"}{i.year ? <span className="font-normal text-faint"> ({i.year})</span> : null}</p>
+        <p className="truncate pe-7 font-medium">{i.title ?? "Unknown title"}{i.year ? <span className="font-normal text-faint"> ({i.year})</span> : null}</p>
         <p className={cn("mt-0.5 flex items-center gap-1 text-xs font-medium", st.text)}>
           <st.icon className={cn("size-3.5 shrink-0", i.state === "active" && "animate-spin [animation-duration:2.5s]")} />
           <span className="min-w-0 truncate">{whereLabel(i)}</span>
@@ -273,9 +276,11 @@ function JourneyCard({ i, stages, index }: { i: JourneyItem; stages: { key: stri
     </>
   );
   return (
-    <motion.li initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * 0.03, 0.3) }}>
+    <motion.li className={cn("relative", HOLDABLE)} {...(href ? menu.on : {})} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * 0.03, 0.3) }}>
       {href ? <Link to={href} state={{ back: search }} className="flex h-full gap-3 rounded-2xl border border-border bg-card p-3 transition-colors hover:border-border-strong">{body}</Link>
         : <div className="flex h-full gap-3 rounded-2xl border border-border bg-card p-3">{body}</div>}
+      {href && <PosterMenu kind={i.type} r={i.ref} title={i.title ?? "Unknown title"} year={i.year} t={t} way={i.group === "finished" ? null : i} open={menu.open} onOpenChange={menu.setOpen}
+        className="absolute end-1.5 top-1.5 grid size-8 place-items-center rounded-lg text-muted outline-none transition-colors hover:bg-fg/[0.07] hover:text-fg focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-fg/[0.07]" />}
     </motion.li>
   );
 }

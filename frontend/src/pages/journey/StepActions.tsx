@@ -74,15 +74,20 @@ function QueueActions({ app, steps, children }: { app: Integration; steps: Timel
   );
 }
 
-function PauseButton({ app, d }: { app: Integration; d: NonNullable<TimelineStep["download"]> }) {
+/** Pause or resume a title's downloads in their client. */
+export function usePause(app: Integration, downloads: { id: string; name: string }[]) {
   const qc = useQueryClient();
   const refresh = useRefresh();
-  const act = useMutation({
-    mutationFn: (action: "pause" | "resume") => api(`/api/apps/${app.id}/downloads/action`, { method: "POST", json: { action, ids: [d.id], delete_files: false, labels: [d.name] } }),
-    onSuccess: (_r, action) => toast.success(`${action === "pause" ? "Paused" : "Resumed"} "${d.name}"`),
+  return useMutation({
+    mutationFn: (action: "pause" | "resume") => api(`/api/apps/${app.id}/downloads/action`, { method: "POST", json: { action, ids: downloads.map((d) => d.id), delete_files: false, labels: downloads.map((d) => d.name) } }),
+    onSuccess: (_r, action) => toast.success(`${action === "pause" ? "Paused" : "Resumed"} ${downloads.length === 1 ? `"${downloads[0].name}"` : `${downloads.length} downloads`}`),
     onError: (e, action) => toast.error(`Couldn't ${action}`, { description: appErr(e) }),
     onSettled: () => { qc.invalidateQueries({ queryKey: ["app", app.id, "downloads"] }); refresh(); },
   });
+}
+
+function PauseButton({ app, d }: { app: Integration; d: NonNullable<TimelineStep["download"]> }) {
+  const act = usePause(app, [d]);
   return (
     <Button size="sm" onClick={() => act.mutate(d.paused ? "resume" : "pause")} disabled={act.isPending}>{d.paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</Button>
   );

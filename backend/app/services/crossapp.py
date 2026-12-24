@@ -858,6 +858,8 @@ async def journeys(rows: list[Integration]) -> dict[str, Any]:
         items.append({"key": g, "ref": refm, "type": refm.get("type") or "movie", "title": title, "year": refm.get("year"), "image": image,
                       "stage": cur["stage"], "state": cur["state"], "detail": cur["detail"], "ts": max(e["ts"] or "" for e in es) or None,
                       "progress": cur.get("progress"), "app": cur["app"], "href": cur.get("href"), "reached": reached,
+                      # first files on their way, per app: what's missing without these is what nothing is being done about
+                      "coming": Counter(u[0] for u in {e["unit"] for e in es if e.get("live") and not e.get("upgrade") and e["state"] != "failed"}),
                       "events": len(es), "group": group, "upgrade": bool(cur.get("upgrade")), "importing": bool(cur.get("importing"))})
     items.sort(key=lambda i: i["ts"] or "", reverse=True)
     items.sort(key=lambda i: JOURNEY_GROUPS.index(i["group"]))  # so the limit only ever drops finished titles first
@@ -873,15 +875,25 @@ def clear_journey_cache() -> None:
 
 
 # ---- the whole library: every movie or show in Radarr/Sonarr, with its journey stage when on its way --------
+GAPS_TIMEOUT_S = 5.0  # what's missing is an extra: a slow app may not keep the library waiting
 LIBRARY_KEYS = ("id", "title", "sort_title", "year", "monitored", "status", "have", "want", "missing", "percent", "has_file",
                 "available", "seasons", "added", "size", "file_quality", "next_airing", "network", "studio")
 
 
 async def library(rows: list[Integration], kind: str) -> dict[str, Any]:
-    """Every title in every Radarr (movies) or Sonarr (series), one entry per title across instances."""
+    """Every title in every Radarr (movies) or Sonarr (series), one entry per title across instances, with what each copy
+    misses: files, episodes Sonarr isn't looking for, and subtitles. `unchecked` says which of that couldn't be looked up."""
     arr_type = "radarr" if kind == "movie" else "sonarr"
     arr_rows = [r for r in rows if r.type == arr_type and _usable(r, "library")]
-    (ok, errors), flight = await asyncio.gather(gather(arr_rows, lambda c: c.library()), journeys(rows))
+    baz = [r for r in rows if r.type == "bazarr" and r.enabled][:1]
+    baz_off = [r for r in baz if not _usable(r, "missing_subtitles")]
+    (ok, errors), flight, (subs_ok, unchecked) = await asyncio.gather(
+        gather(arr_rows, lambda c: c.library()), journeys(rows),
+        gather([r for r in baz if r not in baz_off], lambda c: c.missing_subtitles(kind), GAPS_TIMEOUT_S))
+    off_ok, off_errors = await gather([r for r, _ in ok if _usable(r, "not_monitored")], lambda c: c.not_monitored(), GAPS_TIMEOUT_S)
+    unchecked = unchecked + off_errors + [{**app_ref(r), "message": "It's offline", "reasons": []} for r in baz_off]
+    not_monitored = {r.id: x for r, x in off_ok}
+    subs = subs_ok[0][1] if subs_ok else None
     on_way: dict[str, dict] = {}
     for j in flight["items"]:
         if j["type"] == kind:
@@ -894,19 +906,24 @@ async def library(rows: list[Integration], kind: str) -> dict[str, Any]:
             if not r:
                 continue
             keys = _ref_keys(r)
-            copy = {**{k: x.get(k) for k in LIBRARY_KEYS}, "app": app_ref(row)}
+            j = next((on_way[k] for k in keys if k in on_way), None)
+            no_subs = (subs or {}).get(x.get("id"))
+            if no_subs and len(arr_rows) > 1 and no_subs["title"] != x.get("title"):
+                no_subs = None  # Bazarr follows one Sonarr/Radarr, and another one gives the same number to another title
+            copy = {**{k: x.get(k) for k in LIBRARY_KEYS}, "app": app_ref(row), "coming": j["coming"].get(row.id, 0) if j else 0,
+                    "not_monitored": not_monitored[row.id].get(x.get("id"), 0) if row.id in not_monitored else None,
+                    "no_subtitles": {"count": no_subs["count"], "languages": no_subs["languages"]} if no_subs else None}
             hit = next((items[k] for k in keys if k in items), None)
             if hit:
                 hit["copies"].append(copy)
                 continue
-            j = next((on_way[k] for k in keys if k in on_way), None)
             entry = {"key": keys[0], "ref": r, "title": x.get("title"), "sort_title": x.get("sort_title") or "", "year": x.get("year"),
                      "image": image_url(row, x.get("poster")), "copies": [copy],
                      "journey": {k: j[k] for k in ("stage", "state", "detail", "progress", "ts", "group", "upgrade", "importing")} if j else None}
             for k in keys:
                 items[k] = entry
     out = sorted({id(e): e for e in items.values()}.values(), key=lambda e: e["sort_title"])
-    return {"type": kind, "items": out, "errors": errors + [e for e in flight["errors"] if e["type"] == arr_type],
+    return {"type": kind, "items": out, "errors": errors + [e for e in flight["errors"] if e["type"] == arr_type], "unchecked": unchecked,
             "stages": flight["stages"], "apps": [app_ref(r) for r in arr_rows]}
 
 

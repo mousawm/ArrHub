@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Clapperboard, Plus, RefreshCw, Search, TriangleAlert, Tv } from "lucide-react";
-import { journeyHref, SHELF, shelfOf, useJourneyLibrary, whereLabel, type LibraryTitle, type Shelf } from "@/lib/journey";
+import { Captions, CircleAlert, Clapperboard, EyeOff, Plus, RefreshCw, Search, TriangleAlert, Tv, type LucideIcon } from "lucide-react";
+import { episodesOut, journeyHref, marksOf, SHELF, shelfOf, useJourneyLibrary, whereLabel, type LibraryTitle, type Mark } from "@/lib/journey";
 import { appErr } from "@/lib/apps";
 import { AppErrors } from "@/components/Reasons";
 import { EmptyState } from "@/components/States";
@@ -12,19 +12,36 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { HOLDABLE, PosterMenu, usePosterMenu } from "./PosterMenu";
 import { STATE, type JourneyTab } from "./shared";
 
-type Filter = "all" | "way" | Shelf;
+type Filter = "all" | "way" | "gaps" | "missing" | "subs" | "unmonitored" | "complete" | "upcoming" | "empty";
 type Sort = "title" | "added" | "missing";
 const SORTS: Sort[] = ["title", "added", "missing"];
 const FILTERS: { key: Filter; label: string }[] = [
-  { key: "all", label: "All" }, { key: "way", label: "On its way" }, { key: "missing", label: SHELF.missing.label }, { key: "complete", label: SHELF.complete.label },
-  { key: "upcoming", label: SHELF.upcoming.label }, { key: "unmonitored", label: SHELF.unmonitored.label }, { key: "empty", label: SHELF.empty.label },
+  { key: "all", label: "All" }, { key: "way", label: "On its way" }, { key: "gaps", label: "Anything missing" }, { key: "missing", label: SHELF.missing.label },
+  { key: "subs", label: "Missing subtitles" }, { key: "unmonitored", label: SHELF.unmonitored.label }, { key: "complete", label: SHELF.complete.label },
+  { key: "upcoming", label: SHELF.upcoming.label }, { key: "empty", label: SHELF.empty.label },
 ];
 const PAGE = 60;
 
 /** A title is "on its way" while something is still happening to it (a finished import alone doesn't count). */
 export const onItsWay = (t: LibraryTitle) => !!t.journey && t.journey.group !== "finished";
+
+/** Every filter a title belongs under. It can miss several things at once. */
+function filtersOf(t: LibraryTitle, kind: "movie" | "series"): Set<Filter> {
+  const out = new Set<Filter>(["all"]), marks = marksOf(t, kind), shelf = shelfOf(t, kind);
+  if (onItsWay(t)) out.add("way");
+  if (marks.length) out.add("gaps");
+  for (const m of marks) out.add(({ files: "missing", subs: "subs", off: "unmonitored" } as const)[m.kind]);
+  if (shelf === "complete" || shelf === "upcoming" || shelf === "unmonitored" || shelf === "empty") out.add(shelf);
+  return out;
+}
+/** How much of each thing a title misses: files first, then episodes nobody is looking for, then subtitles. */
+const missingOrder = (t: LibraryTitle, kind: "movie" | "series") => {
+  const n = (k: Mark["kind"]) => marksOf(t, kind).find((m) => m.kind === k)?.count ?? 0;
+  return [n("files"), n("off"), n("subs")];
+};
 
 /** Media journey → Movies / Shows: every title in Radarr or Sonarr, what it has, and where it is on its way.
  *  Filter, sort and search live in the address, so they're still there when you come back from a title. */
@@ -53,16 +70,19 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
 
   const items = q.data?.items ?? [];
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: items.length, way: items.filter(onItsWay).length };
-    for (const t of items) c[shelfOf(t, kind)] = (c[shelfOf(t, kind)] ?? 0) + 1;
+    const c: Partial<Record<Filter, number>> = {};
+    for (const t of items) for (const f of filtersOf(t, kind)) c[f] = (c[f] ?? 0) + 1;
     return c;
   }, [items, kind]);
   const shown = useMemo(() => {
     const typed = text.trim().toLowerCase();
     const out = items.filter((t) => (!typed || t.title.toLowerCase().includes(typed))
-      && (filter === "all" || (filter === "way" ? onItsWay(t) : shelfOf(t, kind) === filter)));
+      && filtersOf(t, kind).has(filter));
     if (sort === "added") out.sort((a, b) => (b.copies[0].added ?? "").localeCompare(a.copies[0].added ?? ""));
-    if (sort === "missing") out.sort((a, b) => (b.copies[0].missing ?? 0) - (a.copies[0].missing ?? 0) || a.sort_title.localeCompare(b.sort_title));
+    if (sort === "missing") {
+      const by = new Map(out.map((t) => [t, missingOrder(t, kind)]));
+      out.sort((a, b) => { const x = by.get(a)!, y = by.get(b)!; return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] || a.sort_title.localeCompare(b.sort_title); });
+    }
     return out;
   }, [items, text, filter, sort, kind]);
 
@@ -97,6 +117,7 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
         ))}
       </div>
       <AppErrors errors={q.data.errors} what={`some ${noun} may be missing.`} />
+      <AppErrors errors={q.data.unchecked} what="some posters may not show everything that's missing." />
       {shown.length === 0 ? (
         <EmptyState icon={kind === "movie" ? Clapperboard : Tv} title={items.length ? `No ${noun} match` : `No ${noun} in ${arr} yet`}>
           {items.length ? "Try another filter or search." : `Once ${arr} has ${noun}, they show up here.`}
@@ -115,17 +136,24 @@ export function LibraryView({ kind }: { kind: "movie" | "series" }) {
   );
 }
 
+const MARK: Record<Mark["kind"], { icon: LucideIcon; cls: string }> = {
+  files: { icon: CircleAlert, cls: "border-warn bg-warn text-black hover:bg-warn/90" },
+  subs: { icon: Captions, cls: "border-warn/50 bg-card/95 text-amber-700 hover:bg-card dark:text-warn" },
+  off: { icon: EyeOff, cls: "border-border-strong bg-card/95 text-muted hover:bg-card hover:text-fg" },
+};
+
 function TitleCard({ t, kind, tab, back, multi }: { t: LibraryTitle; kind: "movie" | "series"; tab: JourneyTab; back: string; multi: boolean }) {
   const c = t.copies[0];
-  const shelf = SHELF[shelfOf(t, kind)];
+  const on = shelfOf(t, kind), shelf = SHELF[on], marks = marksOf(t, kind), out = episodesOut(c);
+  const menu = usePosterMenu();
   const way = onItsWay(t) ? t.journey : null;
   const st = way ? STATE[way.state] : null;
   const href = journeyHref(t.ref);
   const what = kind === "series"
-    ? (c.want ? `${c.have ?? 0}/${c.want} episodes` : `${c.seasons ?? 0} season${c.seasons === 1 ? "" : "s"}`)
+    ? (out ? `${c.have ?? 0}/${out} episodes` : `${c.seasons ?? 0} season${c.seasons === 1 ? "" : "s"}`)
     : (c.has_file ? c.file_quality ?? "On disk" : null);
   return (
-    <li>
+    <li className={cn("relative", HOLDABLE)} {...menu.on}>
       <Link to={href ? `${href}&from=${tab}` : "/journey"} state={{ back }} className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-border-strong">
         <div className="relative aspect-[2/3] overflow-hidden bg-bg-subtle">
           {t.image ? <img src={t.image} alt="" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]" />
@@ -141,13 +169,30 @@ function TitleCard({ t, kind, tab, back, multi }: { t: LibraryTitle; kind: "movi
           <p className="line-clamp-2 text-sm font-medium leading-snug">{t.title}{t.year ? <span className="font-normal text-faint"> ({t.year})</span> : null}</p>
           {way?.group === "attention" && way.detail && <p className={cn("line-clamp-4 break-words text-[11px] leading-snug", st?.text)} title={way.detail}>{way.detail}</p>}
           <div className="mt-auto flex flex-wrap items-center gap-1">
-            <Pill tone={shelf.tone}>{shelf.label}{kind === "series" && shelf.label === SHELF.missing.label && c.missing ? ` ${c.missing}` : ""}</Pill>
+            <Pill tone={shelf.tone}>{shelf.label}{kind === "series" && on === "missing" ? ` ${marks.find((m) => m.kind === "files")?.count}` : ""}</Pill>
             {what && <span className="text-[11px] text-faint tabular">{what}</span>}
           </div>
-          {kind === "series" && (c.want ?? 0) > 0 && <Bar value={c.percent ?? 0} accent={(c.missing ?? 0) > 0 ? "var(--color-warn)" : "var(--color-ok)"} label={`${t.title} episodes on disk`} />}
+          {kind === "series" && out > 0 && <Bar value={(100 * (c.have ?? 0)) / out} accent={on === "missing" ? "var(--color-warn)" : on === "complete" ? "var(--color-ok)" : on === "coming" ? "var(--color-sky-500)" : "var(--color-off)"} label={`${t.title} episodes on disk`} />}
           {multi && <p className="truncate text-[11px] text-faint">{t.copies.map((x) => x.app.name).join(" · ")}</p>}
         </div>
       </Link>
+      <PosterMenu kind={kind} r={t.ref} title={t.title} year={t.year} t={t} way={way} open={menu.open} onOpenChange={menu.setOpen}
+        className="absolute end-2 top-2 grid size-8 place-items-center rounded-lg bg-black/60 text-white outline-none backdrop-blur transition-colors hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-white/70 data-[state=open]:bg-black/80" />
+      {marks.length > 0 && ( // over the picture, not in the link: they open the menu
+        <div className="pointer-events-none absolute inset-x-px top-px flex aspect-[2/3] flex-col justify-end">
+          <div className={cn("flex flex-col gap-1 px-1.5", way ? "pb-9" : "pb-1.5")}>
+            {marks.map((m) => {
+              const { icon: Icon, cls } = MARK[m.kind];
+              return (
+                <button key={m.kind} type="button" onClick={() => menu.setOpen(true)} title={m.full} aria-label={`${t.title}: ${m.full}. Show what to do`}
+                  className={cn("pointer-events-auto flex min-h-6.5 items-center gap-1 rounded-lg border px-1.5 py-1 text-start text-[11px] font-medium outline-none backdrop-blur transition-colors focus-visible:ring-2 focus-visible:ring-ring", cls)}>
+                  <Icon className="size-3 shrink-0" /><span className="min-w-0 break-words leading-tight">{m.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </li>
   );
 }
