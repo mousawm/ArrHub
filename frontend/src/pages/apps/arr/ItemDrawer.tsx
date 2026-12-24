@@ -1,15 +1,15 @@
 import { useState } from "react";
-import { Bookmark, BookmarkX, ExternalLink, FolderSearch, GitCommitHorizontal, RefreshCw, Search } from "lucide-react";
+import { Bookmark, BookmarkX, ExternalLink, GitCommitHorizontal } from "lucide-react";
 import { Link } from "react-router-dom";
 import { timelineHref } from "@/lib/crossapp";
-import { imageUrl, isReadOnly, nativeItemUrl, useApp, useArrCommand } from "@/lib/apps";
+import { imageUrl, isReadOnly, nativeItemUrl, useApp } from "@/lib/apps";
 import type { Integration } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Bar, Pill } from "@/components/widgets/primitives";
 import { formatBytes } from "@/lib/utils";
+import { ItemCommands } from "./ItemCommands";
 import type { LibraryItem } from "./LibraryTab";
 import { MonitorDialog } from "./MonitorDialog";
 
@@ -21,18 +21,10 @@ interface Detail extends LibraryItem {
 
 export function ItemDrawer({ app, id, onClose }: { app: Integration; id: number; onClose: () => void }) {
   const q = useApp<Detail>(app.id, `library/${id}`);
-  const cmd = useArrCommand(app);
   const ro = isReadOnly(app);
   const [confirmMon, setConfirmMon] = useState(false);
-  const [pendingCmd, setPendingCmd] = useState<{ action: string; label: string; help: string } | null>(null);
   const d = q.data;
   const isSeries = app.type === "sonarr";
-
-  const itemCmds = [
-    { action: "search", label: `Search ${isSeries ? "series" : "movie"}`, help: `Search indexers for ${isSeries ? "all monitored episodes of this series" : "this movie"}.`, Icon: Search },
-    { action: "refresh", label: "Refresh & scan", help: "Refresh metadata and rescan the folder on disk.", Icon: RefreshCw },
-    { action: "rescan", label: "Rescan disk", help: "Rescan the folder for added or removed files.", Icon: FolderSearch },
-  ];
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -57,10 +49,9 @@ export function ItemDrawer({ app, id, onClose }: { app: Integration; id: number;
               </div>
 
               {!ro && (
-                <div className="flex flex-wrap gap-2">
-                  {itemCmds.map((c) => <Button key={c.action} size="sm" variant={c.action === "search" ? "primary" : "secondary"} onClick={() => setPendingCmd(c)}><c.Icon /> {c.label}</Button>)}
+                <ItemCommands app={app} id={id} title={d.title} lead>
                   <Button size="sm" variant="ghost" onClick={() => setConfirmMon(true)}>{d.monitored ? <><BookmarkX /> Unmonitor</> : <><Bookmark /> Monitor</>}</Button>
-                </div>
+                </ItemCommands>
               )}
 
               {isSeries && d.season_stats && (
@@ -105,11 +96,6 @@ export function ItemDrawer({ app, id, onClose }: { app: Integration; id: number;
           )}
         </div>
         {d && confirmMon && <MonitorDialog app={app} item={{ id, title: d.title, monitored: d.monitored }} onClose={() => setConfirmMon(false)} />}
-        {d && pendingCmd && (
-          <ConfirmDialog open onOpenChange={(o) => !o && setPendingCmd(null)} title={`${pendingCmd.label}: ${d.title}?`} description={pendingCmd.help}
-            diff={[{ field: "Command", from: "idle", to: "queued" }]} confirmLabel="Run"
-            onConfirm={() => { cmd.mutate({ action: pendingCmd.action, ids: [id], label: `${pendingCmd.label} (${d.title})` }); setPendingCmd(null); }} />
-        )}
       </DialogContent>
     </Dialog>
   );

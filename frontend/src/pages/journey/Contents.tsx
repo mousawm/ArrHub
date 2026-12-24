@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { CalendarClock, ChevronDown, CircleArrowUp, CircleCheck, CircleX, Download, Lock, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { appErr, isReadOnly, useApp } from "@/lib/apps";
 import type { ArrCopy, MediaRef, Timeline, TimelineStep } from "@/lib/crossapp";
 import { parseTitleParam, titleParam } from "@/lib/discover";
@@ -21,6 +21,7 @@ import { TitlePanel } from "@/pages/discover/TitlePanel";
 import { LangBadges, SeasonLangs, useCoverageActions, WhatsMissing } from "./Coverage";
 import { DeleteFilesDialog } from "./DeleteFiles";
 import { askText, GetMovieDialog, useGetMissing, type Ask, type Kind } from "./GetMissing";
+import { ManagePanel } from "./Manage";
 import { UploadSubtitlesDialog } from "./UploadSubtitles";
 
 /** What the title has on disk and what it's missing, per Sonarr/Radarr copy, with a way to ask for the rest. */
@@ -58,16 +59,23 @@ function NotInLibrary({ r, title, arrName }: { r: MediaRef; title: string; arrNa
   );
 }
 
-function Heading({ app, title, showApp, children }: { app: Integration; title: string; showApp: boolean; children?: React.ReactNode }) {
+function Heading({ app, itemId, title, showApp, children }: { app: Integration; itemId: number; title: string; showApp: boolean; children?: React.ReactNode }) {
   const meta = useConnectorMap();
+  const [manage, setManage] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="me-auto flex items-center gap-2 text-base font-semibold">
         In your library
         {showApp && <span className="inline-flex items-center gap-1.5 text-sm font-normal text-muted"><AppIcon icon={meta[app.type]?.icon ?? ""} accent={app.accent} size="xs" />{app.name}</span>}
       </h2>
-      {children}
+      {!isReadOnly(app) && (
+        <div className="-ms-3 flex flex-wrap items-center gap-2 sm:ms-0"> {/* on a phone they go below the heading together, in line with it */}
+          <Button size="sm" variant="ghost" onClick={() => setManage(true)}><SlidersHorizontal /> Manage</Button>
+          {children}
+        </div>
+      )}
       {isReadOnly(app) && <Pill><Lock className="size-3" /> Read-only</Pill>}
+      {manage && <ManagePanel app={app} itemId={itemId} title={title} onClose={() => setManage(false)} />}
       <span className="sr-only">{title}</span>
     </div>
   );
@@ -106,7 +114,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   if (q.isError) {
     return (
       <Card className="p-5">
-        <Heading app={app} title={title} showApp={showApp} />
+        <Heading app={app} itemId={copy.item_id} title={title} showApp={showApp} />
         <p className="mt-2 flex items-center gap-2 text-sm text-muted"><TriangleAlert className="size-4 text-warn" /> Couldn't load the episodes from {app.name}: {appErr(q.error)}
           <Button size="sm" variant="ghost" onClick={() => q.refetch()}><RefreshCw /> Retry</Button></p>
       </Card>
@@ -115,7 +123,7 @@ function SeriesContents({ app, copy, title, showApp }: { app: Integration; copy:
   const allLabel = `everything ${title} is missing`;
   return (
     <Card className="p-5">
-      <Heading app={app} title={title} showApp={showApp}>
+      <Heading app={app} itemId={copy.item_id} title={title} showApp={showApp}>
         {!ro && all.concat(seasons.find((s) => s.season === 0)?.episodes ?? []).some((e) => e.has_file) && (
           <Button size="sm" variant="ghost" onClick={() => setDel({ of: title })}><Trash2 /> Delete all files</Button>
         )}
@@ -304,7 +312,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
   if (q.isError || !d) {
     return (
       <Card className="p-5">
-        <Heading app={app} title={title} showApp={showApp} />
+        <Heading app={app} itemId={copy.item_id} title={title} showApp={showApp} />
         <p className="mt-2 flex items-center gap-2 text-sm text-muted"><TriangleAlert className="size-4 text-warn" /> Couldn't load it from {app.name}: {appErr(q.error)}
           <Button size="sm" variant="ghost" onClick={() => q.refetch()}><RefreshCw /> Retry</Button></p>
       </Card>
@@ -315,7 +323,7 @@ function MovieContents({ app, copy, title, showApp, coming }: { app: Integration
   const go = () => (d.monitored ? ask.mutate({ label: title }) : setConfirm(true));
   return (
     <Card className="p-5">
-      <Heading app={app} title={title} showApp={showApp}>
+      <Heading app={app} itemId={copy.item_id} title={title} showApp={showApp}>
         {!ro && !d.has_file && !coming && (
           <Button size="sm" onClick={go} disabled={ask.isPending}>
             <Search /> {released ? "Search for it now" : "Monitor it"}

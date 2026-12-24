@@ -119,3 +119,100 @@ async def test_app_status_filters_logs_and_detects_update():
 async def test_logs_all_levels():
     respx.get(f"{S}/log").mock(return_value=httpx.Response(200, json={"records": [{"level": "Info", "message": "a"}, {"level": "Error", "message": "b"}]}))
     assert [x["level"] for x in await son().logs()] == ["info", "error"]
+
+
+# ---- managing one title -------------------------------------------------------------------------------------------
+PROFILES = [{"id": 1, "name": "HD"}, {"id": 2, "name": "UHD"}]
+
+
+def show(**over):
+    return {"id": 3, "title": "Show", "path": "/tv/Show", "monitored": True, "qualityProfileId": 1, "tags": [7], "statistics": {},
+            "seasons": [{"seasonNumber": 2, "monitored": True}, {"seasonNumber": 0, "monitored": False}, {"seasonNumber": 1, "monitored": False},
+                        {"seasonNumber": 3, "monitored": True}]} | over
+
+
+def episodes():  # season 2 is on, but one of its episodes isn't; season 3 has been announced without episodes
+    return [{"id": 10 * s + n, "seasonNumber": s, "episodeNumber": n, "hasFile": f, "monitored": m, "airDateUtc": "2020-01-01T00:00:00Z"}
+            for s, n, f, m in ((0, 1, False, False), (1, 1, False, False), (1, 2, False, False), (2, 1, True, True), (2, 2, True, False))]
+
+
+def mock_show(series=None):
+    respx.get(f"{S}/series/3").mock(return_value=httpx.Response(200, json=series or show()))
+    respx.get(f"{S}/episode").mock(return_value=httpx.Response(200, json=episodes()))
+    respx.get(f"{S}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
+    return (respx.put(f"{S}/series/3").mock(return_value=httpx.Response(202, json={})), respx.put(f"{S}/episode/monitor").mock(return_value=httpx.Response(202, json=[])),
+            respx.put(f"{S}/series/editor").mock(return_value=httpx.Response(202, json=[])))
+
+
+def body(route, n=0):
+    return json.loads(route.calls[n].request.content)
+
+
+@respx.mock
+async def test_manage_view_lists_profiles_and_every_season():
+    mock_show()
+    v = await son().manage_view(3)
+    assert (v["profile_id"], v["profile"], v["monitored"]) == (1, "HD", True)
+    assert v["profiles"] == PROFILES
+    assert [(s["season"], s["on"], s["monitored"], s["have"], s["episodes"]) for s in v["season_list"]] == [
+        (1, False, 0, 0, 2), (2, True, 1, 2, 2), (3, True, 0, 0, 0), (0, False, 0, 0, 1)]
+
+
+@respx.mock
+async def test_manage_changes_profile_and_monitoring_without_touching_anything_else():
+    series, eps, editor = mock_show()
+    assert await son().manage_save(3, profile_id=2, monitored=False) == {"profile": "UHD", "warning": None}
+    assert body(editor) == {"seriesIds": [3], "monitored": False, "qualityProfileId": 2}
+    await son().manage_save(3, monitored=True)
+    assert body(editor, 1) == {"seriesIds": [3], "monitored": True}
+    assert not series.called and not eps.called
+
+
+@respx.mock
+async def test_manage_seasons():
+    series, eps, editor = mock_show()
+    await son().manage_save(3, profile_id=2, seasons={1: True, 2: True, 3: False})
+    sent = body(series)
+    assert {s["seasonNumber"]: s["monitored"] for s in sent["seasons"]} == {0: False, 1: True, 2: True, 3: False}
+    assert (sent["qualityProfileId"], sent["monitored"], sent["path"], sent["tags"]) == (2, True, "/tv/Show", [7])  # the rest goes back as it was
+    assert [body(eps, i) for i in range(len(eps.calls))] == [{"episodeIds": [22], "monitored": True}]  # season 2 was on already, so Sonarr leaves its episodes alone
+    assert not editor.called
+
+
+@respx.mock
+async def test_manage_season_that_only_has_episodes_to_change():
+    series, eps, _ = mock_show()
+    await son().manage_save(3, seasons={2: True})
+    assert not series.called and body(eps) == {"episodeIds": [22], "monitored": True}
+
+
+@respx.mock
+async def test_manage_says_what_was_not_saved():
+    _, eps, _ = mock_show()
+    eps.mock(return_value=httpx.Response(500))
+    out = await son().manage_save(3, seasons={1: True, 2: True})
+    assert "The rest is saved, but 1 episode couldn't be changed" in out["warning"]
+    with pytest.raises(ConnectorError):  # nothing else was saved, so it simply failed
+        await son().manage_save(3, seasons={2: True})
+
+
+@respx.mock
+async def test_manage_refuses_what_it_cannot_do():
+    series, eps, editor = mock_show()
+    respx.get(f"{R}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
+    movies = respx.put(f"{R}/movie/editor").mock(return_value=httpx.Response(202, json=[]))
+    for app, kw in ((son(), {}), (son(), {"profile_id": 9}), (son(), {"seasons": {8: True}}), (rad(), {"seasons": {1: True}}), (rad(), {"profile_id": 9})):
+        with pytest.raises(ConnectorError) as e:
+            await app.manage_save(3, **kw)
+        assert e.value.kind == "config"
+    assert not any(r.called for r in (series, eps, editor, movies))
+    await rad().manage_save(4, profile_id=2)
+    assert body(movies) == {"movieIds": [4], "qualityProfileId": 2}
+
+
+@respx.mock
+async def test_manage_view_of_a_movie():
+    respx.get(f"{R}/movie/4").mock(return_value=httpx.Response(200, json={"id": 4, "title": "Dune", "monitored": True, "qualityProfileId": 2}))
+    respx.get(f"{R}/qualityprofile").mock(return_value=httpx.Response(200, json=PROFILES))
+    v = await rad().manage_view(4)
+    assert (v["profile_id"], v["profile"], v["season_list"]) == (2, "UHD", [])

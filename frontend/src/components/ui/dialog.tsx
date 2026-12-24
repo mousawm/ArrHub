@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { useRef, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
@@ -8,8 +8,9 @@ export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
 export function DialogContent({
-  className, children, side = "center", title, description, hideClose, ...props
+  className, children, side = "center", title, description, hideClose, onOpenAutoFocus, onCloseAutoFocus, ...props
 }: Omit<ComponentProps<typeof DialogPrimitive.Content>, "title"> & { side?: "center" | "end" | "start"; title: ReactNode; description?: ReactNode; hideClose?: boolean }) {
+  const opener = useRef<Element | null>(null); // most dialogs open without a DialogTrigger, and then nothing gives the focus back
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-[fadeIn_150ms_ease-out]" />
@@ -21,6 +22,14 @@ export function DialogContent({
           side === "start" && "inset-y-0 start-0 w-72 max-w-[85vw] rounded-e-2xl",
           className,
         )}
+        onOpenAutoFocus={(e) => { opener.current = document.activeElement; onOpenAutoFocus?.(e); }}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e);
+          const back = opener.current;
+          if (e.defaultPrevented || !(back instanceof HTMLElement) || back === document.body || !back.isConnected) return;
+          e.preventDefault();
+          back.focus({ preventScroll: true });
+        }}
         {...props}
       >
         <div className={cn("flex items-start justify-between gap-4 px-6 pt-5", side === "start" && "sr-only")}>

@@ -47,7 +47,7 @@ export function ConfirmDialog({
             <div className="mt-1.5 text-sm text-muted">{description}</div>
           </AD.Description>
           {diff && diff.length > 0 && (
-            <div className="mt-4 overflow-hidden rounded-xl border border-border">
+            <div className="mt-4 max-h-[50vh] overflow-y-auto rounded-xl border border-border scrollbar-thin">
               <table className="w-full text-[13px]">
                 <thead className="bg-bg-subtle text-faint">
                   <tr><th className="px-3 py-2 text-start font-medium">Field</th><th className="px-3 py-2 text-start font-medium">Before</th><th className="px-3 py-2 text-start font-medium">After</th></tr>

@@ -24,9 +24,26 @@ def test_action_audited(authed):
 
 def test_read_only_blocks_writes(authed):
     iid = add(authed, options={"read_only": True})
-    for path, body in (("actions", {"action": "rss_sync"}), ("queue/remove", {"ids": [1]}), ("library/monitor", {"ids": [1], "monitored": True})):
+    for path, body in (("actions", {"action": "rss_sync"}), ("queue/remove", {"ids": [1]}), ("library/monitor", {"ids": [1], "monitored": True}),
+                       ("library/1/manage", {"monitored": True})):
         r = authed.post(f"/api/apps/{iid}/{path}", json=body)
         assert r.status_code == 403 and "read-only" in r.json()["detail"]
+
+
+@respx.mock
+def test_manage_is_audited_with_what_changed(authed):
+    iid = add(authed)
+    api = "http://10.0.0.5:8989/api/v3"
+    respx.get(f"{api}/qualityprofile").mock(return_value=httpx.Response(200, json=[{"id": 2, "name": "UHD"}]))
+    respx.get(f"{api}/series/3").mock(return_value=httpx.Response(200, json={"id": 3, "title": "Show", "seasons": [{"seasonNumber": 1, "monitored": False}]}))
+    respx.get(f"{api}/episode").mock(return_value=httpx.Response(200, json=[]))
+    saved = respx.put(f"{api}/series/3").mock(return_value=httpx.Response(202, json={}))
+    r = authed.post(f"/api/apps/{iid}/library/3/manage", json={"profile_id": 2, "seasons": {"1": True}, "label": "Show"})
+    assert r.status_code == 200 and r.json() == {"ok": True, "warning": None} and saved.called
+    with SessionLocal() as db:
+        row = db.query(AuditLog).filter(AuditLog.action == "library.manage").one()
+        assert row.details == {"item": 3, "target": "Show", "profile": "UHD", "seasons": {"1": True}}
+    assert authed.post(f"/api/apps/{iid}/library/3/manage", json={}).status_code == 400
 
 
 def test_unsupported_operation_404(authed):

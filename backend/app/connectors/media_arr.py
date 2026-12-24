@@ -152,6 +152,43 @@ class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
     async def item_extra(self, raw: dict) -> dict[str, Any]:
         return {}
 
+    # ---- managing one title: quality profile, monitoring, seasons ---------------
+    async def manage_view(self, item_id: int) -> dict[str, Any]:
+        """What can be changed about a title, and what it can be changed to."""
+        raw = await self.get(f"{self.library_path}/{item_id}")
+        self.memo.pop("profiles", None)  # a profile made a minute ago has to be there to pick
+        profiles = await self._profiles()
+        return self.normalize(raw, profiles) | {"profile_id": raw.get("qualityProfileId"), "profiles": [{"id": k, "name": v} for k, v in profiles.items()],
+                                                "season_list": await self.season_list(raw)}
+
+    async def season_list(self, raw: dict) -> list[dict[str, Any]]:
+        return []
+
+    async def manage_save(self, item_id: int, profile_id: int | None = None, monitored: bool | None = None,
+                          seasons: dict[int, bool] | None = None) -> dict[str, Any]:
+        """Change only what's given. Files stay where they are and nothing is searched for."""
+        change: dict[str, Any] = {} if monitored is None else {"monitored": monitored}
+        name = None
+        if profile_id is not None:
+            self.memo.pop("profiles", None)
+            name = (await self._profiles()).get(profile_id)
+            if name is None:
+                raise ConnectorError("config", f"{self.meta.name} doesn't have that quality profile any more")
+            change["qualityProfileId"] = profile_id
+        if not change and not seasons:
+            raise ConnectorError("config", "Nothing to change")
+        try:
+            return {"profile": name, "warning": await self._save_title(item_id, change, seasons or {})}
+        finally:
+            self.memo.pop("library", None)
+
+    async def _save_title(self, item_id: int, change: dict[str, Any], seasons: dict[int, bool]) -> str | None:
+        """Returns what didn't work, when the rest was saved."""
+        if seasons:
+            raise ConnectorError("config", f"{self.meta.name} has no seasons")
+        await self.request("PUT", f"{self.library_path}/editor", json={self.editor_ids_key: [item_id], **change})
+        return None
+
     # ---- manual import ---------------------------------------------------------
     SCAN_TTL: ClassVar[int] = 3600
 
