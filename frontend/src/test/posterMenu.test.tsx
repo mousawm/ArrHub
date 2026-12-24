@@ -107,7 +107,7 @@ describe("The poster menu", () => {
     expect(asked).not.toContain("/api/timeline"); // nothing is looked up before it's needed
     const gone = () => waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "Actions for Andor" }));
-    expect(await rows()).toEqual(["Not in Jellyfin yet", "Upload subtitles…", "Stop monitoring…", "Delete…"]); // it's missing nothing
+    expect(await rows()).toEqual(["Not in Jellyfin yet", "Upload subtitles…", "Manage…", "Stop monitoring…", "Delete…"]); // it's missing nothing
     await user.keyboard("{Escape}"); await gone();
 
     await user.click(within(card("Lost")).getByRole("button", { name: /2 episodes missing/ }));

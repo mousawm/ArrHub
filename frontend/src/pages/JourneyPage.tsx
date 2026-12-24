@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, timeAgo } from "@/lib/utils";
 import { LibraryView } from "./journey/Library";
-import { HOLDABLE, PosterMenu, usePosterMenu } from "./journey/PosterMenu";
+import { HOLDABLE, MenuWindows, PosterMenu, usePosterMenu } from "./journey/PosterMenu";
 import { LibraryContents } from "./journey/Contents";
 import { DeleteTitle } from "./journey/DeleteTitle";
 import { SearchMissing } from "./journey/SearchMissing";
@@ -49,7 +49,7 @@ export function JourneyPage() {
         <>
           <JourneyTabs tab={tab} onChange={(t) => setParams(t === "way" ? {} : { tab: t }, { replace: true })} />
           <div role="tabpanel" id={`journey-${tab}`} aria-labelledby={`journey-tab-${tab}`}>
-            {tab === "way" ? <Overview /> : <LibraryView key={tab} kind={tab === "movies" ? "movie" : "series"} />}
+            <MenuWindows key={tab}>{tab === "way" ? <Overview /> : <LibraryView kind={tab === "movies" ? "movie" : "series"} />}</MenuWindows>
           </div>
         </>
       )}

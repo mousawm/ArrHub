@@ -449,6 +449,34 @@ async def fetch_missing(iid: int, item_id: int, body: MissingIn, request: Reques
     return result
 
 
+@router.get("/{iid}/library/{item_id}/manage")
+async def manage_view(iid: int, item_id: int, db: Session = Depends(get_db)):
+    """A title's quality profile, monitoring and seasons, with the profiles to choose from."""
+    return await _call(_row(db, iid), "manage_view", item_id)
+
+
+class ManageIn(BaseModel):
+    profile_id: int | None = None
+    monitored: bool | None = None
+    seasons: dict[int, bool] = Field(default_factory=dict, max_length=1000)  # season number -> monitored, every episode in it
+    label: str = Field("", max_length=300)  # human-readable target, audit only
+
+
+@router.post("/{iid}/library/{item_id}/manage")
+async def manage_save(iid: int, item_id: int, body: ManageIn, request: Request, db: Session = Depends(get_db),
+                      user: User = Depends(get_current_user)):
+    """Change a title's quality profile, monitoring or seasons. Only what's given is changed."""
+    row = _row(db, iid)
+    _writable(row)
+    result = await _call(row, "manage_save", item_id, body.profile_id, body.monitored, body.seasons)
+    audit(db, request, user, "library.manage", row.name, {"item": item_id, "target": body.label, **({"profile": result["profile"]} if result["profile"] else {}),
+                                                          **({} if body.monitored is None else {"monitored": body.monitored}),
+                                                          **({"seasons": {str(k): v for k, v in sorted(body.seasons.items())}} if body.seasons else {}),
+                                                          **({"warning": result["warning"]} if result["warning"] else {})})
+    _after_write(row)
+    return {"ok": True, "warning": result["warning"]}
+
+
 class FilesIn(BaseModel):
     episode_ids: list[int] | None = Field(None, min_length=1, max_length=5000)  # None: every file of the title
 

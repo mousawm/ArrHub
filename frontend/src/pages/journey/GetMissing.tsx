@@ -46,7 +46,7 @@ export function GetMovieDialog({ app, itemId, title, released, onClose }: { app:
   );
 }
 
-const seasonName = (n: number) => (n === 0 ? "Specials" : `Season ${n}`);
+export const seasonName = (n: number) => (n === 0 ? "Specials" : `Season ${n}`);
 const episodes = (n: number) => `${n} episode${n === 1 ? "" : "s"}`;
 
 /** Pick seasons of a show to get. `off`: the episodes nobody is looking for, where nothing is picked yet. Otherwise the missing ones, all picked. */

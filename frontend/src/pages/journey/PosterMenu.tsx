@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode, type SyntheticEvent, type TouchEvent } from "react";
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type SyntheticEvent, type TouchEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, Captions, Check, Eye, EyeOff, ListChecks, MoreHorizontal, Pause, Play, Search, Trash2, Tv, Upload, X } from "lucide-react";
+import { Ban, Captions, Check, Eye, EyeOff, ListChecks, MoreHorizontal, Pause, Play, Search, SlidersHorizontal, Trash2, Tv, Upload, X } from "lucide-react";
 import { isReadOnly } from "@/lib/apps";
 import { useTimeline, type MediaRef, type TimelineStep } from "@/lib/crossapp";
 import { marksOf, refreshJourney, type JourneyItem, type LibraryTitle } from "@/lib/journey";
@@ -14,6 +14,7 @@ import { QueueRemoveDialog } from "@/pages/apps/arr/QueueRemove";
 import { RequestDecision } from "@/pages/apps/seerr/RequestDecision";
 import { DeleteDialog } from "./DeleteTitle";
 import { GetEpisodesDialog, GetMovieDialog, useGetMissing, type Kind } from "./GetMissing";
+import { ManagePanel } from "./Manage";
 import { usePause } from "./StepActions";
 import { FindSubtitlesDialog, UploadSubtitlesFor } from "./TitleSubtitles";
 
@@ -59,22 +60,28 @@ interface About {
   way?: Pick<JourneyItem, "stage"> | null;
 }
 
+const Show = createContext<(d: ReactNode) => void>(() => undefined);
+/** Around the posters. What their menus open lives here, not with the poster: that can leave the list, by a filter, while its window is open. */
+export function MenuWindows({ children }: { children: ReactNode }) {
+  const [dialog, setDialog] = useState<ReactNode>(null);
+  return <Show.Provider value={setDialog}>{children}{dialog}</Show.Provider>;
+}
+
 /** The ⋯ button on a poster: what the title is missing and how to get it, then everything else that can be done with it. */
 export function PosterMenu({ open, onOpenChange, className, ...about }: About & { open: boolean; onOpenChange: (o: boolean) => void; className?: string }) {
-  const [dialog, setDialog] = useState<ReactNode>(null);
+  const setDialog = useContext(Show);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = () => { setDialog(null); setTimeout(() => button.current?.focus({ preventScroll: true })); }; // back to where it was opened, once the window has let go of the focus
   return (
-    <>
-      <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={`Actions for ${about.title}`} className={className}><MoreHorizontal className="size-4" /></button>
-        </DropdownMenuTrigger>
-        {/* on a Mac the right button is still down when the menu opens: letting it go over an item isn't choosing it */}
-        <DropdownMenuContent className="w-64" onPointerUpCapture={(e) => { if (e.button === 2) e.stopPropagation(); }}>
-          <Items {...about} show={(d) => setDialog(d(() => setDialog(null)))} />
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {dialog}
-    </>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger asChild>
+        <button ref={button} type="button" aria-label={`Actions for ${about.title}`} className={className}><MoreHorizontal className="size-4" /></button>
+      </DropdownMenuTrigger>
+      {/* on a Mac the right button is still down when the menu opens: letting it go over an item isn't choosing it */}
+      <DropdownMenuContent className="w-64" onPointerUpCapture={(e) => { if (e.button === 2) e.stopPropagation(); }}>
+        <Items {...about} show={(d) => setDialog(d(close))} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -141,8 +148,10 @@ function Items({ kind, r, title, year, t, way, show }: About & { show: (d: (clos
       <DropdownMenuItem key={`remove-${a.id}`} onSelect={() => remove(false)}><X /> Remove {n > 1 ? `${n} downloads` : "download"}…</DropdownMenuItem>);
   }
   if (arr && c) {
+    const where = t!.copies.length > 1 ? ` in ${arr.name}` : "";
+    acts.push(<DropdownMenuItem key="manage" onSelect={() => show((close) => <ManagePanel app={arr} itemId={c.id} title={title} onClose={close} />)}><SlidersHorizontal /> Manage{where}…</DropdownMenuItem>);
     acts.push(<DropdownMenuItem key="monitor" onSelect={() => show((close) => <MonitorDialog app={arr} item={{ id: c.id, title, monitored: !!c.monitored }} onClose={close} />)}>
-      {c.monitored ? <><EyeOff /> Stop monitoring</> : <><Eye /> Monitor</>}{t!.copies.length > 1 ? ` in ${arr.name}` : ""}…</DropdownMenuItem>);
+      {c.monitored ? <><EyeOff /> Stop monitoring</> : <><Eye /> Monitor</>}{where}…</DropdownMenuItem>);
   }
 
   const groups: ReactNode[][] = [

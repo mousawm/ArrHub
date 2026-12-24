@@ -101,6 +101,39 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                 s["missing"] += 1
         return {"season_stats": sorted(seasons.values(), key=lambda x: x["season"])}
 
+    async def season_list(self, raw: dict) -> list[dict[str, Any]]:
+        """A season has its own switch in Sonarr, and so has every episode in it: they can say different things. Sonarr looks for
+        an episode when the episode's is on; the season's decides about new episodes and whether a search of the show covers it."""
+        counts = {s["season"]: s for s in (await self.item_extra(raw))["season_stats"]}
+        none = {"episodes": 0, "have": 0, "missing": 0, "monitored": 0}
+        return sorted(({**counts.get(s.get("seasonNumber") or 0, none), "season": s.get("seasonNumber") or 0, "on": bool(s.get("monitored"))}
+                       for s in raw.get("seasons") or []), key=lambda s: (s["season"] == 0, s["season"]))  # specials last
+
+    async def _save_title(self, item_id: int, change: dict[str, Any], seasons: dict[int, bool]) -> str | None:
+        if not seasons:
+            return await super()._save_title(item_id, change, seasons)
+        series = await self.get(f"/api/v3/series/{item_id}")
+        flags = {s.get("seasonNumber"): s for s in series.get("seasons") or []}
+        if gone := sorted(seasons.keys() - flags.keys()):
+            raise ConnectorError("config", f"Sonarr doesn't have season {gone[0]} of this show any more")
+        eps = await self.get("/api/v3/episode", params={"seriesId": item_id})
+        flip = {n for n, on in seasons.items() if bool(flags[n].get("monitored")) != on}
+        if flip or change:
+            for n in flip:
+                flags[n]["monitored"] = seasons[n]
+            await self.request("PUT", f"/api/v3/series/{item_id}", json={**series, **change})
+        # Sonarr brings a season's episodes in line only when the season's own switch changes
+        for on in (True, False):
+            ids = [e["id"] for e in eps or [] if (n := e.get("seasonNumber")) not in flip and seasons.get(n) is on and bool(e.get("monitored")) != on]
+            if ids:
+                try:
+                    await self.monitor_parts(ids, on)
+                except ConnectorError as e:
+                    if not flip and not change:
+                        raise
+                    return f"The rest is saved, but {len(ids)} episode{'' if len(ids) == 1 else 's'} couldn't be changed: {e.message}"
+        return None
+
     def _scan_item(self, x: dict) -> dict[str, Any]:
         series = x.get("series") or {}
         eps = x.get("episodes") or []
