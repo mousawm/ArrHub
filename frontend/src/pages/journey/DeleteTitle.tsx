@@ -30,7 +30,7 @@ export function DeleteTitle({ r, title, onDeleted }: { r: MediaRef; title: strin
   );
 }
 
-function DeleteDialog({ r, title, onClose, onDeleted }: { r: MediaRef; title: string; onClose: () => void; onDeleted: () => void }) {
+export function DeleteDialog({ r, title, onClose, onDeleted }: { r: MediaRef; title: string; onClose: () => void; onDeleted?: () => void }) {
   const qc = useQueryClient();
   const [exclude, setExclude] = useState(true);
   const body = { type: r.type, tmdb: r.tmdb ?? null, tvdb: r.tvdb ?? null, imdb: r.imdb ?? null, title: r.title ?? title, year: r.year ?? null };
@@ -54,7 +54,7 @@ function DeleteDialog({ r, title, onClose, onDeleted }: { r: MediaRef; title: st
       refresh();
     }
     onClose();
-    if (done) onDeleted();
+    if (done) onDeleted?.();
   };
   const p = plan.data, failed = remove.data?.results.filter((x) => !x.ok) ?? [];
   const go = p?.items.filter((i) => !i.keep) ?? [], stay = p?.items.filter((i) => i.keep) ?? [];

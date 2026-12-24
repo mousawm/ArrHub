@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Timeline, TimelineStep } from "@/lib/crossapp";
 import {
-  currentStage, episodeRanges, gapsOf, journeyHref, journeyStages, journeySummary, langState, missingSummary, seasonsOf, shelfOf, sameDownload, shownSteps, stageHint, unitOfEpisode, whereLabel,
+  currentStage, episodeRanges, episodesOut, gapsOf, journeyHref, journeyStages, journeySummary, langState, marksOf, missingSummary, seasonsOf, shelfOf, sameDownload, shownSteps, stageHint, unitOfEpisode, whereLabel,
   type Coverage, type Episode, type JourneysData, type LibraryData, type LibraryTitle,
 } from "@/lib/journey";
 import { JourneyPage } from "@/pages/JourneyPage";
@@ -143,6 +143,31 @@ describe("library helpers", () => {
     expect(shelfOf(title({ has_file: false, available: false }), "movie")).toBe("upcoming");
     expect(shelfOf(title({ has_file: true }), "movie")).toBe("complete");
   });
+  it("doesn't call a show complete while episodes nobody is looking for are missing", () => {
+    const bleach = title({ have: 50, want: 50, not_monitored: 366 });
+    expect(shelfOf(bleach, "series")).toBe("partial");
+    expect(episodesOut(bleach.copies[0])).toBe(416);
+    expect(shelfOf(title({ have: 0, want: 0, not_monitored: 24 }), "series")).toBe("unmonitored");
+    expect(shelfOf(title({ have: 50, want: 50, not_monitored: null }), "series")).toBe("complete"); // couldn't be checked: said elsewhere
+    expect(shelfOf(title({ have: 8, want: 10, missing: 2, coming: 2 }), "series")).toBe("coming");
+    expect(shelfOf(title({ has_file: false, available: true, coming: 1 }), "movie")).toBe("coming");
+  });
+  it("marks what a title is missing, and nothing else", () => {
+    const labels = (c: Parameters<typeof title>[0], kind: "movie" | "series" = "series") => marksOf(title(c), kind).map((m) => m.label);
+    expect(labels({ have: 0, want: 12, missing: 12, not_monitored: 0 })).toEqual(["12 missing"]);
+    expect(labels({ have: 11, want: 12, missing: 1 })).toEqual(["1 missing"]);
+    expect(labels({ have: 50, want: 50, not_monitored: 366, no_subtitles: { count: 33, languages: ["Arabic", "English"] } })).toEqual(["33 missing subs", "366 not monitored"]);
+    expect(labels({ have: 6, want: 6, no_subtitles: { count: 6, languages: ["English"] } })).toEqual(["6 without English subs"]);
+    expect(marksOf(title({ no_subtitles: { count: 33, languages: ["Arabic", "English"] }, have: 50, want: 50 }), "series")[0].full).toBe("33 episodes missing Arabic or English subtitles");
+    expect(labels({ have: 8, want: 10, missing: 2, coming: 2 })).toEqual([]); // on its way
+    expect(labels({ have: 0, want: 12, missing: 12, coming: 1 })).toEqual(["11 missing"]);
+    expect(labels({ have: 10, want: 10, not_monitored: 0 })).toEqual([]);
+    expect(labels({ has_file: false, available: true }, "movie")).toEqual(["Missing"]);
+    expect(labels({ has_file: false, available: false }, "movie")).toEqual([]); // not out yet
+    expect(labels({ has_file: false, available: true, coming: 1 }, "movie")).toEqual([]);
+    expect(labels({ has_file: false, available: true, monitored: false }, "movie")).toEqual(["Not monitored"]);
+    expect(labels({ has_file: true, no_subtitles: { count: 1, languages: ["Arabic"] } }, "movie")).toEqual(["No Arabic subs"]);
+  });
   it("groups episodes into seasons with specials last", () => {
     const s = seasonsOf([ep(1, 0, 1), ep(2, 2, 1, { has_file: true }), ep(3, 1, 2), ep(4, 1, 1, { download: { progress: 10, status: "downloading", state: null, attention: false, messages: [] } }),
       ep(5, 1, 3, { aired: false })]);
@@ -230,7 +255,7 @@ describe("Media journey page", () => {
           reached: ["imported"], events: 1, group: "finished" }))],
     };
     qc.setQueryData(["journeys"], data);
-    const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}`, copies: [] })) }) as unknown as LibraryData;
+    const shelf = (n: number) => ({ type: "series", errors: [], apps: [], stages: [], items: Array.from({ length: n }, (_, i) => ({ key: `k${i}`, ref: { type: "series", title: `k${i}` }, copies: [] })) }) as unknown as LibraryData;
     qc.setQueryData(["journey-library", "movie"], shelf(3));
     qc.setQueryData(["journey-library", "series"], shelf(38));
     render(<QueryClientProvider client={qc}><TooltipProvider><MemoryRouter initialEntries={["/journey"]}><JourneyPage /></MemoryRouter></TooltipProvider></QueryClientProvider>);

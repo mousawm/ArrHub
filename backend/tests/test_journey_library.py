@@ -67,6 +67,110 @@ def test_library_lists_every_title_once_with_its_journey(authed):
     assert authed.get("/api/journeys/library", params={"type": "tv"}).status_code == 422
 
 
+def _show(sid, title, tvdb, total, want, have, monitored=True):
+    return {"id": sid, "title": title, "sortTitle": title.lower(), "year": 2004, "tvdbId": tvdb, "monitored": monitored,
+            "statistics": {"episodeFileCount": have, "episodeCount": want, "totalEpisodeCount": total}}
+
+
+def _off(sid, season, monitored=False):
+    return {"seriesId": sid, "seasonNumber": season, "monitored": monitored}
+
+
+@respx.mock
+def test_library_says_what_sonarr_and_bazarr_are_missing(authed):
+    crossapp.clear_journey_cache()
+    poller.memo.clear()
+    iid = sonarr(authed)
+    add(authed, type="bazarr", name="Bazarr", host="10.0.0.9", port=6767, credentials={"api_key": "k"})
+    rows = [_show(1, "Bleach", 74796, 424, 50, 50), _show(2, "Andor", 393189, 24, 24, 24), _show(3, "Lost", 73739, 10, 10, 4, monitored=False),
+            _show(4, "Severance", 371980, 19, 19, 16)]
+    series = respx.get(f"{S}/series").mock(return_value=httpx.Response(200, json=rows))
+    respx.get(f"{S}/qualityprofile").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{S}/history").mock(return_value=httpx.Response(200, json={"records": []}))
+    ep = {"series": {"title": "Severance", "year": 2022, "tvdbId": 371980}, "seriesId": 4, "size": 100, "sizeleft": 50}
+    respx.get(f"{S}/queue").mock(return_value=httpx.Response(200, json={"records": [
+        {**ep, "id": 5, "episodeId": 41, "title": "Severance.S02E01", "status": "downloading", "episode": {"seasonNumber": 2, "episodeNumber": 1}},
+        {**ep, "id": 6, "episodeId": 42, "title": "Severance.S02E02", "status": "downloading", "trackedDownloadStatus": "error", "episode": {"seasonNumber": 2, "episodeNumber": 2}},
+        {**ep, "id": 7, "episodeId": 40, "title": "Severance.S01E09", "status": "downloading", "episode": {"seasonNumber": 1, "episodeNumber": 9, "hasFile": True}}]}))
+    pages = {"1": [_off(1, 1)] * 366 + [_off(1, 0)] * 8, "2": [_off(3, 1, monitored=True)] * 6 + [_off(4, 2, monitored=True)] * 3}
+    off = respx.get(f"{S}/wanted/missing", params={"monitored": "false"}).mock(
+        side_effect=lambda q: httpx.Response(200, json={"totalRecords": 383, "records": pages[q.url.params["page"]]}))
+    lang = lambda *names: {"missing_subtitles": [{"name": n, "code2": n[:2].lower()} for n in names]}
+    subs = respx.get(f"{B}/episodes/wanted").mock(return_value=httpx.Response(200, json={"total": 3, "data": [
+        {"sonarrSeriesId": 1, "seriesTitle": "Bleach", **lang("English")}, {"sonarrSeriesId": 1, "seriesTitle": "Bleach", **lang("English", "Arabic")},
+        {"sonarrSeriesId": 2, "seriesTitle": "Andor", **lang()}]}))
+
+    def lib():
+        d = authed.get("/api/journeys/library", params={"type": "series"}).json()
+        return d, {i["title"]: i["copies"][0] for i in d["items"]}
+
+    d, c = lib()
+    assert d["unchecked"] == [] and d["errors"] == []
+    assert c["Bleach"]["not_monitored"] == 366 and c["Bleach"]["missing"] == 0  # specials aren't counted
+    assert c["Bleach"]["no_subtitles"] == {"count": 2, "languages": ["Arabic", "English"]}
+    assert c["Andor"]["not_monitored"] == 0 and c["Andor"]["no_subtitles"] is None
+    assert c["Lost"]["not_monitored"] == 6  # the show is off, so its monitored episodes aren't looked for either
+    assert c["Severance"]["missing"] == 3 and c["Severance"]["not_monitored"] == 0  # what Sonarr does look for isn't counted, whatever it answers
+    assert c["Severance"]["coming"] == 1  # not the download that failed, nor the upgrade
+    assert subs.calls.last.request.url.params["length"] == "-1"
+
+    lib()
+    assert off.call_count == 2  # both pages, once: Sonarr's counts haven't changed
+    rows[0] = _show(1, "Bleach", 74796, 424, 70, 50)
+    series.mock(return_value=httpx.Response(200, json=rows))
+    poller.memo[iid].pop("library")
+    lib()
+    assert off.call_count == 4  # someone turned a season on
+
+
+@respx.mock
+def test_library_still_loads_when_the_gaps_cannot_be_checked(authed):
+    crossapp.clear_journey_cache()
+    poller.memo.clear()
+    a = sonarr(authed)
+    sonarr(authed, name="Sonarr 4K", host="10.0.0.14")
+    baz = add(authed, type="bazarr", name="Bazarr", host="10.0.0.9", port=6767, credentials={"api_key": "k"})
+    for base, rows in ((S, [_show(1, "Bleach", 74796, 424, 50, 50)]), ("http://10.0.0.14:8989/api/v3", [_show(1, "Andor", 393189, 12, 12, 12)])):
+        respx.get(f"{base}/series").mock(return_value=httpx.Response(200, json=rows))
+        respx.get(f"{base}/qualityprofile").mock(return_value=httpx.Response(200, json=[]))
+        respx.get(f"{base}/history").mock(return_value=httpx.Response(200, json={"records": []}))
+        respx.get(f"{base}/queue").mock(return_value=httpx.Response(200, json={"records": []}))
+    respx.get(f"{S}/wanted/missing").mock(return_value=httpx.Response(500))
+    subs = respx.get(f"{B}/episodes/wanted").mock(return_value=httpx.Response(200, json={"data": [
+        {"sonarrSeriesId": 1, "seriesTitle": "Bleach", "missing_subtitles": [{"name": "English", "code2": "en"}]}]}))
+    d = authed.get("/api/journeys/library", params={"type": "series"}).json()
+    c = {i["title"]: i["copies"][0] for i in d["items"]}
+    assert c["Bleach"]["not_monitored"] is None and [e["id"] for e in d["unchecked"]] == [a]
+    assert c["Andor"]["not_monitored"] == 0  # nothing to ask about: no request
+    assert c["Bleach"]["no_subtitles"]["count"] == 1 and c["Andor"]["no_subtitles"] is None  # another show with the same number, in the other Sonarr
+
+    poller.memo.clear()
+    subs.mock(return_value=httpx.Response(500))
+    d = authed.get("/api/journeys/library", params={"type": "series"}).json()
+    assert len(d["items"]) == 2 and [e["name"] for e in d["unchecked"]] == ["Bazarr", "Sonarr"]
+
+    assert authed.patch(f"/api/integrations/{baz}", json={"enabled": False}).status_code == 200
+    d = authed.get("/api/journeys/library", params={"type": "series"}).json()
+    assert [e["name"] for e in d["unchecked"]] == ["Sonarr"]  # someone turned Bazarr off: nothing to warn about
+
+
+@respx.mock
+def test_library_marks_movies_without_subtitles(authed):
+    crossapp.clear_journey_cache()
+    poller.memo.clear()
+    add(authed, type="radarr", name="Radarr", host="10.0.0.5", port=7878, credentials={"api_key": "k"})
+    add(authed, type="bazarr", name="Bazarr", host="10.0.0.9", port=6767, credentials={"api_key": "k"})
+    respx.get(f"{R}/movie").mock(return_value=httpx.Response(200, json=[{"id": 70, "title": "Ice Twister", "sortTitle": "ice twister", "tmdbId": 5, "hasFile": True, "monitored": True}]))
+    respx.get(f"{R}/qualityprofile").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{R}/history").mock(return_value=httpx.Response(200, json={"records": []}))
+    respx.get(f"{R}/queue").mock(return_value=httpx.Response(200, json={"records": []}))
+    respx.get(f"{B}/movies/wanted").mock(return_value=httpx.Response(200, json={"data": [
+        {"radarrId": 70, "title": "Ice Twister", "missing_subtitles": [{"name": "Arabic", "code2": "ar"}]}]}))
+    d = authed.get("/api/journeys/library", params={"type": "movie"}).json()
+    c = d["items"][0]["copies"][0]
+    assert c["no_subtitles"] == {"count": 1, "languages": ["Arabic"]} and c["coming"] == 0 and c["not_monitored"] is None and d["unchecked"] == []
+
+
 @respx.mock
 def test_episodes_show_what_is_there_downloading_and_missing(authed):
     iid = sonarr(authed)

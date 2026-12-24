@@ -321,12 +321,18 @@ export interface LibraryCopy {
   app: AppRef; id: number; title: string; year: number | null; monitored: boolean | null; status: string | null;
   have?: number | null; want?: number | null; missing: number | null; percent?: number | null; has_file: boolean;
   available?: boolean | null; seasons?: number | null; added: string | null; size: number | null; file_quality?: string | null; next_airing?: string | null;
+  /** How many of what's missing is on its way: in the queue, without a problem. */
+  coming?: number;
+  /** Shows: episodes that are out, not on disk, and that Sonarr isn't looking for (so they aren't in `missing`). Null when that couldn't be checked. */
+  not_monitored?: number | null;
+  /** Episodes on disk (or the movie) that Bazarr has no subtitles for in some language. */
+  no_subtitles?: { count: number; languages: string[] } | null;
 }
 export interface LibraryTitle {
   key: string; ref: MediaRef; title: string; sort_title: string; year: number | null; image: string | null; copies: LibraryCopy[];
   journey: { stage: string; state: StepState; detail: string; progress: number | null; ts: string | null; group: JourneyGroup; upgrade?: boolean } | null;
 }
-export interface LibraryData { type: "movie" | "series"; items: LibraryTitle[]; errors: AppError[]; stages: { key: string; label: string }[]; apps: AppRef[] }
+export interface LibraryData { type: "movie" | "series"; items: LibraryTitle[]; errors: AppError[]; unchecked?: AppError[]; stages: { key: string; label: string }[]; apps: AppRef[] }
 
 export function useJourneyLibrary(type: "movie" | "series", enabled = true) {
   return useQuery({ queryKey: ["journey-library", type], queryFn: () => api<LibraryData>(`/api/journeys/library?type=${type}`), refetchInterval: 60_000, retry: 1, enabled });
@@ -336,22 +342,56 @@ export function useJourneyLibrary(type: "movie" | "series", enabled = true) {
 export const missingIn = (lib: LibraryData, appId: number) =>
   lib.items.reduce((n, t) => n + t.copies.reduce((m, c) => m + (c.app.id === appId && c.monitored ? c.missing ?? 0 : 0), 0), 0);
 
-export type Shelf = "complete" | "missing" | "upcoming" | "unmonitored" | "empty";
+/** Monitored, out, not on disk, and not on its way either. */
+const stillMissing = (c: LibraryCopy) => (c.monitored ? Math.max(0, (c.missing ?? 0) - (c.coming ?? 0)) : 0);
+/** Episodes that are out and not on disk, but that Sonarr isn't looking for. */
+export const notMonitored = (c: LibraryCopy) => c.not_monitored ?? (c.monitored ? 0 : c.missing ?? 0);
+/** Every episode of a show that's out: the ones Sonarr looks for and the ones it doesn't. */
+export const episodesOut = (c: LibraryCopy) => (c.have ?? 0) + (c.monitored ? c.missing ?? 0 : 0) + notMonitored(c);
+
+export type Shelf = "complete" | "partial" | "missing" | "coming" | "upcoming" | "unmonitored" | "empty";
 /** Where a title stands in the library, from its first (primary) Sonarr/Radarr copy. */
 export function shelfOf(t: LibraryTitle, kind: "movie" | "series"): Shelf {
   const c = t.copies[0];
   if (kind === "movie") {
     if (c.has_file) return "complete";
+    if (c.coming) return "coming";
     if (!c.monitored) return "unmonitored";
     return c.available === false ? "upcoming" : "missing";
   }
-  if ((c.missing ?? 0) > 0) return c.monitored ? "missing" : "unmonitored";
-  if ((c.want ?? 0) === 0) return c.monitored ? "upcoming" : "empty";
-  return "complete";
+  if ((c.missing ?? 0) > 0) return !c.monitored ? "unmonitored" : stillMissing(c) ? "missing" : "coming";
+  if ((c.want ?? 0) === 0) return notMonitored(c) ? "unmonitored" : c.monitored ? "upcoming" : "empty";
+  return notMonitored(c) ? "partial" : "complete";
 }
+
+export interface Mark { kind: "files" | "subs" | "off"; count: number; label: string; full: string }
+/** What a title misses, for on its poster: a few words, and all of it for a screen reader or a tooltip. Nothing missing, no marks. */
+export function marksOf(t: LibraryTitle, kind: "movie" | "series"): Mark[] {
+  const c = t.copies[0], shelf = shelfOf(t, kind), out: Mark[] = [];
+  const eps = (n: number) => `${n} episode${n === 1 ? "" : "s"}`;
+  if (shelf === "missing") {
+    const n = kind === "movie" ? 1 : stillMissing(c);
+    out.push(kind === "movie" ? { kind: "files", count: 1, label: "Missing", full: "It's out, but not on disk" } : { kind: "files", count: n, label: `${n} missing`, full: `${eps(n)} missing` });
+  }
+  if (c.no_subtitles?.count) {
+    const { count, languages: l } = c.no_subtitles, one = l.length === 1 ? `${l[0]} ` : "";
+    out.push(kind === "movie" ? { kind: "subs", count: 1, label: one ? `No ${one}subs` : "Missing subs", full: `No ${l.join(" or ")} subtitles` }
+      : { kind: "subs", count, label: one ? `${count} without ${one}subs` : `${count} missing subs`, full: `${eps(count)} missing ${l.join(" or ")} subtitles` });
+  }
+  const off = kind === "movie" ? (shelf === "unmonitored" && c.available !== false ? 1 : 0) : notMonitored(c);
+  if (off) out.push({ kind: "off", count: off, label: kind === "movie" ? "Not monitored" : `${off} not monitored`, full: kind === "movie" ? "It's out, but not on disk, and not monitored" : `${eps(off)} not on disk and not monitored` });
+  return out;
+}
+
+/** The library's entry for a title that came from somewhere else, like the board. */
+export const inLibrary = (lib: LibraryData | undefined, r: MediaRef) =>
+  lib?.items.find((t) => (["tmdb", "tvdb", "imdb"] as const).some((k) => r[k] && t.ref[k] === r[k]));
+
 export const SHELF: Record<Shelf, { label: string; tone: "ok" | "warn" | "muted" | "info" }> = {
   complete: { label: "Complete", tone: "ok" },
+  partial: { label: "Partly on disk", tone: "muted" },
   missing: { label: "Missing", tone: "warn" },
+  coming: { label: "On its way", tone: "info" },
   upcoming: { label: "Not out yet", tone: "info" },
   unmonitored: { label: "Not monitored", tone: "muted" },
   empty: { label: "Nothing wanted", tone: "muted" },
@@ -443,6 +483,9 @@ export function translateSource(cov: Coverage | undefined, item: CoverageItem | 
   const s = item?.subs.find((x) => x.state === "have" && x.code !== code && cov?.lingarr?.sources.includes(x.code));
   return s?.name ?? null;
 }
+
+/** The same for matching subtitle files to it: also what it's called and the file it has. */
+export const videoOfEpisode = (e: Episode) => ({ ...unitOfEpisode(e), title: e.title, absolute: e.absolute, file: e.file });
 
 /** "S01E03, E07–E10 · S02E01": compact episode ranges for a sentence. */
 export function episodeRanges(units: Unit[], max = 6): string {

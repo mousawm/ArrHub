@@ -66,7 +66,7 @@ export function useCoverageActions(cov: Coverage | undefined, kind: "movie" | "s
     onError: (e) => toast.error("That didn't work", { description: appErr(e) }),
   });
   return {
-    run: m.mutate, busy: m.isPending, pending: m.variables, bazarr,
+    run: m.mutate, runAsync: m.mutateAsync, busy: m.isPending, pending: m.variables, bazarr,
     can: { search: !!bazarr && !isReadOnly(bazarr), translate: !!lingarr && !isReadOnly(lingarr) },
     names: { bazarr: bazarr?.name ?? "Bazarr", lingarr: lingarr?.name ?? "Lingarr" }, name,
   };

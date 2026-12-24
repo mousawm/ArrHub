@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -8,6 +9,7 @@ from .media_arr import MediaArrConnector, TimelineMixin, import_common, scan_com
 from .base import Capabilities, ConnectorError, ConnectorMeta, api_key_field
 
 WHERE = "In Sonarr: Settings → General → Security → API Key."
+NOT_MONITORED_TTL_S = 1800
 
 
 class SonarrConnector(TimelineMixin, MediaArrConnector):
@@ -138,6 +140,33 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                 "download": {"quality": q.get("quality"), "progress": q.get("progress"), "status": q.get("status"), "state": q.get("tracked_state"),
                              "attention": q.get("attention"), "messages": q.get("messages"), "reasons": q.get("reasons")} if q else None,
             })
+        return out
+
+    async def not_monitored(self) -> dict[int, int]:
+        """Series id -> episodes that are out, have no file, and that Sonarr isn't looking for. It leaves these out of what it
+        calls missing. Specials don't count: hardly anyone has all of them."""
+        series = await self.memoized("library", 60, lambda: self.get(self.library_path)) or []
+        numbers = [(s.get("id"), bool(s.get("monitored")), *((s.get("statistics") or {}).get(k) or 0 for k in ("totalEpisodeCount", "episodeCount", "episodeFileCount")))
+                   for s in series]
+        if not any(total > want or (want > have and not on) for _, on, total, want, have in numbers):
+            return {}
+        hit = self.memo.get("not_monitored")  # asked again when Sonarr's own counts change, or after a while: another episode can have aired
+        if hit and hit[1] == numbers and time.monotonic() - hit[0] < NOT_MONITORED_TTL_S:
+            return hit[2]
+        off = {sid for sid, on, *_ in numbers if not on}
+        out: dict[int, int] = {}
+        page, seen, total = 1, 0, 1
+        while seen < total and page <= 20:
+            data = await self.get("/api/v3/wanted/missing", params={"page": page, "pageSize": 1000, "monitored": "false"}) or {}
+            rows = data.get("records") or []
+            for e in rows:  # checked here too: a version that ignored the filter would return what it does look for
+                sid = e.get("seriesId")
+                if (e.get("seasonNumber") or 0) > 0 and (sid in off or not e.get("monitored")):
+                    out[sid] = out.get(sid, 0) + 1
+            if not rows:
+                break
+            page, seen, total = page + 1, seen + len(rows), data.get("totalRecords") or 0
+        self.memo["not_monitored"] = (time.monotonic(), numbers, out)
         return out
 
     async def fetch_missing(self, series_id: int, episode_ids: list[int] | None = None, season: int | None = None) -> dict[str, Any]:
