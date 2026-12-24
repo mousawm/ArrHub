@@ -431,7 +431,7 @@ async def task_run(iid: int, task_id: str, request: Request, db: Session = Depen
 
 class MissingIn(BaseModel):
     episode_ids: list[int] | None = Field(None, max_length=5000)
-    season: int | None = Field(None, ge=0, le=1000)
+    season: int | None = Field(None, ge=0, le=5000)  # some shows number them by year
     label: str = Field("", max_length=300)  # human-readable target, audit only
 
 

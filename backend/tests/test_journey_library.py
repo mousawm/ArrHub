@@ -187,6 +187,19 @@ def test_episodes_show_what_is_there_downloading_and_missing(authed):
 
 
 @respx.mock
+def test_get_missing_takes_a_season_numbered_by_year(authed):
+    iid = sonarr(authed)
+    respx.get(f"{S}/episode").mock(return_value=httpx.Response(200, json=[e | {"seasonNumber": 2023} if e["id"] == 12 else e for e in EPISODES]))
+    respx.get(f"{S}/series/1").mock(return_value=httpx.Response(200, json=SERIES))
+    respx.put(f"{S}/series/editor").mock(return_value=httpx.Response(202, json={}))
+    cmd = respx.post(f"{S}/command").mock(return_value=httpx.Response(201, json={"id": 9, "name": "EpisodeSearch", "status": "queued"}))
+    for body in ({"season": 2023}, {"season": 2023, "episode_ids": [12]}):  # the page sends both
+        r = authed.post(f"/api/apps/{iid}/library/1/missing", json=body)
+        assert r.status_code == 200, r.text
+        assert json.loads(cmd.calls.last.request.content)["episodeIds"] == [12]
+
+
+@respx.mock
 def test_get_missing_monitors_and_searches_what_has_aired(authed):
     iid = sonarr(authed)
     respx.get(f"{S}/episode").mock(return_value=httpx.Response(200, json=EPISODES))
