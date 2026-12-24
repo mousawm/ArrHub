@@ -169,6 +169,7 @@ def test_coverage_lays_subtitles_and_translations_over_episodes(authed):
     e1, e2 = d["items"]["1:1"], d["items"]["1:2"]
     assert {s["code"]: s["state"] for s in e1["subs"]} == {"en": "have", "ar": "embedded"}
     assert {s["code"]: s["state"] for s in e2["subs"]} == {"en": "have", "ar": "missing"}
+    assert e1["has"] == ["ar", "ar:hi", "en", "en:hi"] and e1["files"] == ["en"] and e2["has"] == ["en", "en:hi"]
     assert e2["bazarr_id"] == 11 and e2["lingarr_id"] == 71
     assert e2["translations"] == [{"job_id": 3, "target": "ar", "source": "en", "status": "failed", "progress": None,
                                    "error": "Rate limited", "reasons": explain_all(["Rate limited"], "Lingarr"), "updated": None}]  # only the newest job per language

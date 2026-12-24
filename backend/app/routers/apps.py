@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -617,6 +618,33 @@ async def subtitle_search(iid: int, body: SubtitleSearchIn, request: Request, db
     audit(db, request, user, "subtitles.search", row.name, {"kind": body.kind, "id": body.id, "title": body.title, "language": body.language})
     _after_write(row)
     return {"ok": True}
+
+
+MAX_SUBTITLE = 10 * 1024 * 1024  # a styled one with its fonts can be a few MB
+
+
+@router.get("/{iid}/subtitles/languages")
+async def subtitle_languages(iid: int, db: Session = Depends(get_db)):
+    return await _call(_row(db, iid), "upload_languages")
+
+
+@router.post("/{iid}/subtitles/upload")
+async def subtitle_upload(iid: int, request: Request, file: UploadFile = File(...), kind: Literal["movie", "episode"] = Form(...), id: int = Form(..., ge=1),
+                          series_id: int | None = Form(None, ge=1), language: str = Form(..., min_length=2, max_length=10), forced: bool = Form(False),
+                          hi: bool = Form(False), video: str | None = Form(None, max_length=1000), only_missing: bool = Form(True),
+                          title: str = Form("", max_length=300), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Hand one subtitle file to Bazarr. The page sends them one by one, so each has its own answer."""
+    row = _row(db, iid)
+    _writable(row)
+    name = "".join(c for c in re.split(r"[\\/]", file.filename or "")[-1] if c.isprintable())[-200:]
+    content = await file.read(MAX_SUBTITLE + 1)
+    if len(content) > MAX_SUBTITLE:
+        raise HTTPException(422, {"message": "The file is too big for a subtitle (over 10 MB)", "kind": "validation"})
+    sent = await _call(row, "upload_subtitle", kind, id, language, name, content, forced=forced, hi=hi, series_id=series_id, video=video, only_missing=only_missing)
+    if sent:
+        audit(db, request, user, "subtitles.upload", row.name, {"kind": kind, "id": id, "title": title, "language": language, "forced": forced, "hi": hi, "file": name})
+        _after_write(row)
+    return {"ok": True, "sent": sent}
 
 
 class SearchAllIn(BaseModel):

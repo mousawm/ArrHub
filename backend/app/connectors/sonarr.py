@@ -129,6 +129,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
             q = queue.get(e.get("id"))
             out.append({
                 "id": e.get("id"), "season": e.get("seasonNumber"), "episode": e.get("episodeNumber"), "title": e.get("title"),
+                "absolute": e.get("absoluteEpisodeNumber"),  # counted through the whole show, the way anime files are often named
                 "has_file": e.get("hasFile"), "air_date": e.get("airDateUtc"), "monitored": bool(e.get("monitored")),
                 "aired": bool(e.get("airDateUtc") and e["airDateUtc"] <= now),
                 "quality": ((f.get("quality") or {}).get("quality") or {}).get("name") if f else None,

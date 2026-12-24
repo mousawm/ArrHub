@@ -359,7 +359,7 @@ export const SHELF: Record<Shelf, { label: string; tone: "ok" | "warn" | "muted"
 
 // ---- what a title has and misses, and asking for the missing pieces ----------------------------------------
 export interface Episode {
-  id: number; season: number; episode: number; title: string | null; has_file: boolean; air_date: string | null; monitored: boolean; aired: boolean;
+  id: number; season: number; episode: number; absolute?: number | null; title: string | null; has_file: boolean; air_date: string | null; monitored: boolean; aired: boolean;
   quality: string | null; size: number | null; file: string | null;
   download: { quality?: string | null; progress: number | null; status: string | null; state: string | null; attention: boolean; messages: string[]; reasons?: Reason[] } | null;
 }
@@ -399,7 +399,8 @@ export function missingSummary(r: MissingResult, arr: string, kind: "movie" | "s
 // ---- coverage: subtitles (Bazarr) and translations (Lingarr) per episode or movie --------------------------
 export interface SubState { code: string; name: string; state: "have" | "embedded" | "missing"; forced: boolean; hi: boolean }
 export interface TranslationState { job_id: number; target: string; source: string | null; status: string; progress: number | null; error: string | null; reasons?: Reason[]; updated: string | null }
-export interface CoverageItem { bazarr_id: number | null; subs: SubState[]; lingarr_id: number | null; translations: TranslationState[] }
+/** `has` and `files` are variants ("ar", "ar:hi", "ar:forced"): what isn't needed any more, and which subtitle files are there. */
+export interface CoverageItem { bazarr_id: number | null; subs: SubState[]; has?: string[]; files?: string[]; lingarr_id: number | null; translations: TranslationState[] }
 export interface Coverage {
   title: string; items: Record<string, CoverageItem>; languages: { code: string; name: string }[]; errors: AppError[];
   bazarr: AppRef | null; lingarr: (AppRef & { media_id: number | null; targets: string[]; sources: string[] }) | null;
