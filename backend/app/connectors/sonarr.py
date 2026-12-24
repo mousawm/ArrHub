@@ -279,6 +279,26 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
             raise ConnectorError("config", "Choose a season or an episode to search for")
         return {"seriesId": item_id, "seasonNumber": season}
 
+    WHOLE_SEASON_MAX = 3
+
+    async def one_by_one(self, item_id: int, season: int) -> list[dict[str, Any]]:
+        """Sonarr has no single search for a season of anime or for the specials: it asks every indexer again for each episode, one
+        after another, and holds on to all it finds. Up to version 4 it even keeps that until it restarts (Sonarr issue 9022, about
+        140 KB for each release), so a long season takes ages and can use up its memory."""
+        return await self.memoized(f"one_by_one:{item_id}:{season}", 60, lambda: self._one_by_one(item_id, season))  # a window that waits its turn keeps asking
+
+    async def _one_by_one(self, item_id: int, season: int) -> list[dict[str, Any]]:
+        series, eps = await asyncio.gather(self.get(f"/api/v3/series/{item_id}"), self.get("/api/v3/episode", params={"seriesId": item_id, "seasonNumber": season}))
+        anime = series.get("seriesType") == "anime"
+        if season and not anime:
+            return []
+        now = iso(datetime.now(timezone.utc))
+        eps = [e for e in eps or [] if e.get("seasonNumber") == season and (not anime or (e.get("airDateUtc") and e["airDateUtc"] <= now))]
+        if len(eps) <= self.WHOLE_SEASON_MAX:
+            return []
+        return [{"id": e["id"], "season": season, "episode": e.get("episodeNumber") or 0, "title": e.get("title"), "has_file": bool(e.get("hasFile"))}
+                for e in sorted(eps, key=lambda e: e.get("episodeNumber") or 0)]
+
     def _release_covers(self, x: dict) -> dict[str, Any]:
         """What Sonarr made of it counts, and else what its name says."""
         mapped = x.get("mappedEpisodeNumbers") or []

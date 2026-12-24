@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Loader2, RefreshCw, SearchX, TimerOff, TriangleAlert } from "lucide-react";
+import { Download, ListVideo, Loader2, RefreshCw, Search, SearchX, TimerOff, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { appErr } from "@/lib/apps";
@@ -29,11 +29,13 @@ export interface Release {
   other_title: boolean;
   season: number | null; episodes: number[]; whole_season: boolean; sent: boolean;
 }
-export interface ReleaseSearch { id: string; state: "searching" | "done" | "failed" | "expired"; seconds: number; age: number | null; error: string | null; reasons: Reason[]; items: Release[] }
+type Part = Pick<Episode, "id" | "season" | "episode" | "title" | "has_file">;
+/** `waiting`: the app is busy with another search, and this one hasn't begun. `one_by_one`: too much for one search, so it takes one of `episodes`. */
+export interface ReleaseSearch { id: string; state: "waiting" | "searching" | "one_by_one" | "done" | "failed" | "expired"; seconds: number; age: number | null; error: string | null; reasons: Reason[]; episodes: Part[]; items: Release[] }
 
 /** What to look for: a movie as a whole, one season or one episode. `of` reads like "Bleach season 2". `have`: whether there's a file for it now, and for a season the numbers of its episodes that have one. */
 export interface Wanted { of: string; season?: number; episode_id?: number; have: boolean | number[] }
-export const wantEpisode = (e: Episode, title: string): Wanted => ({ of: `${title} S${pad(e.season)}E${pad(e.episode)}`, season: e.season, episode_id: e.id, have: e.has_file });
+export const wantEpisode = (e: Omit<Part, "title">, title: string): Wanted => ({ of: `${title} S${pad(e.season)}E${pad(e.episode)}`, season: e.season, episode_id: e.id, have: e.has_file });
 export const wantSeason = (s: Season, title: string): Wanted => ({ of: `${title} ${s.season ? `season ${s.season}` : "specials"}`, season: s.season, have: s.episodes.filter((e) => e.has_file).map((e) => e.episode) });
 /** How many files a release would take the place of. */
 const replaces = (r: Release, { have }: Wanted) => (!Array.isArray(have) ? Number(have) : r.episodes.length ? r.episodes.filter((n) => have.includes(n)).length : r.whole_season ? have.length : 0);
@@ -66,7 +68,9 @@ const about = (r: Release) => [r.size ? formatBytes(r.size) : null, age(r.age_ho
 const isLost = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 /** Every release Sonarr or Radarr finds for one movie, season or episode, to pick one by hand. The search runs on ArrHub's side: it goes on when this is closed. */
-export function ReleasesDialog({ app, itemId, title, want, onClose }: { app: Integration; itemId: number; title: string; want: Wanted; onClose: () => void }) {
+export function ReleasesDialog({ app, itemId, title, want: asked, onClose }: { app: Integration; itemId: number; title: string; want: Wanted; onClose: () => void }) {
+  const [one, setOne] = useState<Wanted | null>(null); // the episode picked from a season that's too much for one search
+  const want = one ?? asked;
   const qc = useQueryClient();
   const url = `/api/apps/${app.id}/library/${itemId}/releases`;
   const target = { ...(want.episode_id != null ? { episode_id: want.episode_id } : want.season != null ? { season: want.season } : {}) };
@@ -76,9 +80,10 @@ export function ReleasesDialog({ app, itemId, title, want, onClose }: { app: Int
   const start = useQuery({
     queryKey: ["release-search", app.id, itemId, target, round], queryFn: () => api<ReleaseSearch>(url, { method: "POST", json: { ...target, again: round > 0 } }),
     staleTime: Infinity, gcTime: 0, retry: false, refetchOnReconnect: false,
+    refetchInterval: (q) => (q.state.data?.state === "waiting" ? 2000 : false), // nothing began yet: ask until it's this one's turn
   });
   const now = useQuery({
-    queryKey: ["release-search", app.id, itemId, start.data?.id], queryFn: () => api<ReleaseSearch>(`${url}/${start.data!.id}`), enabled: !!start.data && start.data.id !== old,
+    queryKey: ["release-search", app.id, itemId, start.data?.id], queryFn: () => api<ReleaseSearch>(`${url}/${start.data!.id}`), enabled: !!start.data?.id && start.data.id !== old,
     initialData: start.data, staleTime: 1000, gcTime: 0,
     refetchInterval: (q) => (isLost(q.state.error) ? false : q.state.data?.state === "searching" ? 1500 : q.state.data?.state === "done" ? 60_000 : false), // once it's done, only to know when it's too old
   });
@@ -101,7 +106,9 @@ export function ReleasesDialog({ app, itemId, title, want, onClose }: { app: Int
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5 scrollbar-thin">
           {start.isError ? <EmptyState icon={TriangleAlert} title="Couldn't start the search" action={retry("Try again")}>{appErr(start.error)}</EmptyState>
             : gone && s.state === "searching" ? <EmptyState icon={TriangleAlert} title="The search was cut off" action={retry("Search again")}>ArrHub was restarted while it ran, so there are no results.</EmptyState>
+            : s?.state === "waiting" ? <Busy title={`${app.name} is still busy with another search`}>It gets one at a time, so it isn't overloaded. Yours starts by itself after that, as long as this stays open.</Busy>
             : !s || s.state === "searching" ? <Searching key={s?.id} app={app} seconds={s?.seconds ?? 0} />
+            : s.state === "one_by_one" ? <PickOne app={app} episodes={s.episodes} onPick={(e) => { setOne(wantEpisode(e, title)); setRound(0); }} />
             : gone ? <EmptyState icon={TimerOff} title="These results are too old" action={retry("Search again")}>{s.id === old && "Nothing was downloaded. "}{app.name} only remembers what it found for half an hour. Search again to pick a release.</EmptyState>
             : s.state === "failed" ? <EmptyState icon={TriangleAlert} title="The search didn't work" action={retry("Search again")}><Reasons reasons={s.reasons} app={app.name} /></EmptyState>
             : !s.items.length ? <EmptyState icon={SearchX} title="Nothing found" action={retry("Search again")}>None of your indexers has a release for {want.of} right now.</EmptyState>
@@ -113,18 +120,42 @@ export function ReleasesDialog({ app, itemId, title, want, onClose }: { app: Int
   );
 }
 
+function Busy({ title, time, children }: { title: string; time?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center px-6 py-14 text-center text-sm text-muted">
+      <Loader2 className="size-6 animate-spin" />
+      <p role="status" className="mt-4 text-base font-semibold text-fg">{title}</p>
+      {time && <p className="mt-0.5 tabular" aria-hidden>{time}</p>}
+      <p className="mt-1.5 max-w-md">{children}</p>
+    </div>
+  );
+}
+
+/** A season that Sonarr would search episode by episode, for as long as that takes. */
+function PickOne({ app, episodes, onPick }: { app: Integration; episodes: Part[]; onPick: (e: Part) => void }) {
+  const [id, setId] = useState(episodes[0].id);
+  return (
+    <EmptyState icon={ListVideo} title="Pick one episode to search for" action={
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Select aria-label="Episode" className="w-64" value={id} onChange={(e) => setId(Number(e.target.value))}>
+          {episodes.map((e) => <option key={e.id} value={e.id}>E{pad(e.episode)}{e.title ? ` · ${e.title}` : ""}</option>)}
+        </Select>
+        <Button variant="primary" onClick={() => onPick(episodes.find((e) => e.id === id)!)}><Search /> Search</Button>
+      </div>}>
+      {app.name} would search for all {episodes.length} episodes of this season one after another. That takes a long time and can use up its memory until it crashes. Packs that hold more episodes can show up too.
+    </EmptyState>
+  );
+}
+
 function Searching({ app, seconds }: { app: Integration; seconds: number }) {
   const [from] = useState(() => Date.now() - seconds * 1000); // it may have been going for a while
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   const passed = Math.max(0, Math.round((now - from) / 1000));
   return (
-    <div className="flex flex-col items-center px-6 py-14 text-center text-sm text-muted">
-      <Loader2 className="size-6 animate-spin" />
-      <p role="status" className="mt-4 text-base font-semibold text-fg">Searching your indexers</p>
-      <p className="mt-0.5 tabular" aria-hidden>{Math.floor(passed / 60)}:{pad(passed % 60)}</p>
-      <p className="mt-1.5 max-w-md">{app.name} waits for the slowest one, so this can take a minute or two. You can close this: the search goes on, and it's here when you come back.</p>
-    </div>
+    <Busy title="Searching your indexers" time={`${Math.floor(passed / 60)}:${pad(passed % 60)}`}>
+      {app.name} waits for the slowest one, so this can take a few minutes. You can close this: the search goes on, and it's here when you come back.
+    </Busy>
   );
 }
 

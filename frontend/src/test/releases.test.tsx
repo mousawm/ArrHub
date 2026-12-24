@@ -15,7 +15,7 @@ const rel = (id: number, title: string, over: Partial<Release> = {}): Release =>
   rejected: false, rejections: [], other_title: false, season: null, episodes: [], whole_season: false, sent: false, ...over });
 const GOOD = rel(0, "Quiet.Engine.1080p-NORTH", { score: 50, formats: ["Atmos"] });
 const BAD = rel(1, "Quiet.Engine.CAM-DOCK", { quality: "CAM", seeders: 0, rejected: true, rejections: ["CAM is not wanted in profile", "Release is blocklisted"] });
-const search = (over: Partial<ReleaseSearch> = {}): ReleaseSearch => ({ id: "s1", state: "done", seconds: 9, age: 0, error: null, reasons: [], items: [GOOD, BAD], ...over });
+const search = (over: Partial<ReleaseSearch> = {}): ReleaseSearch => ({ id: "s1", state: "done", seconds: 9, age: 0, error: null, reasons: [], episodes: [], items: [GOOD, BAD], ...over });
 
 const file = { id: 71, name: "Quiet Engine CAM.mkv", size: 2e9, episodes: [] as string[], release: { name: "Quiet.Engine.CAM-DOCK", indexer: "Lighthouse", others: 0 } as { name: string; indexer: string | null; others: number } | null };
 const plan = { key: "k".repeat(16), blocked: null as string | null, recycle_bin: null, monitored: 1, unmonitored: 0, title_monitored: true, coming: false, files: [file], downloads: [] as object[] };
@@ -189,6 +189,38 @@ describe("Choosing a release", () => {
     expect(box.queryByText("S01E02")).toBeNull(); // the title says it already
     expect(starts()).toEqual([{ season: 1, again: false }, { episode_id: 2, again: false }]);
   });
+
+  it("asks for one episode of a season the app would go through one by one, and searches for that", async () => {
+    const parts = [1, 2, 3, 4].map((n) => ({ id: n, season: 1, episode: n, title: n === 3 ? null : `Part ${n}`, has_file: n < 3 }));
+    const { user, starts, grabs } = open("series", { starts: [search({ id: "", state: "one_by_one", items: [], episodes: parts }), search()] });
+    await fromMenu(user, "Quiet Engine season 1", "Choose a release…");
+    let box = await picker("Choose a release for Quiet Engine season 1");
+    expect(await box.findByText("Pick one episode to search for")).toBeInTheDocument();
+    expect(box.getByText(/Sonarr would search for all 4 episodes of this season one after another/)).toBeInTheDocument();
+    expect(within(box.getByRole("combobox", { name: "Episode" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["E01 · Part 1", "E02 · Part 2", "E03", "E04 · Part 4"]);
+    await user.selectOptions(box.getByRole("combobox", { name: "Episode" }), "E02 · Part 2");
+    expect(starts()).toHaveLength(1);
+    await press(user, "Search", box);
+    box = await picker("Choose a release for Quiet Engine S01E02");
+    await press(user, "Download Quiet.Engine.1080p-NORTH", box);
+    const ask = await question();
+    expect(ask.getByText(/It then replaces the file you have/)).toBeInTheDocument();
+    await press(user, "Download", ask);
+    await waitFor(() => expect(grabs()).toEqual([{ search: "s1", release: 0, label: "Quiet Engine S01E02" }]));
+    expect(starts()).toEqual([{ season: 1, again: false }, { episode_id: 2, again: false }]);
+  });
+
+  it("waits for its turn while the app is busy with another search, and only while it's open", async () => {
+    const waiting = search({ id: "", state: "waiting", age: null, items: [] });
+    const { user, starts } = open("movie", { starts: [waiting, waiting, search()] });
+    await press(user, "Choose a release");
+    const box = await picker();
+    expect(await box.findByRole("status")).toHaveTextContent("Radarr is still busy with another search");
+    expect(await box.findByText("Radarr would take these · 1", {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(starts()).toHaveLength(3);
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(starts()).toHaveLength(3); // it has its results: nothing more is asked for
+  }, 15_000);
 
   it("filters and sorts a long list", async () => {
     const many = Array.from({ length: 10 }, (_, i) => rel(i, `Quiet.Engine.R${i}`, { seeders: i, indexer: i % 2 ? "Lighthouse" : "Breakwater" }));

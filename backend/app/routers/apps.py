@@ -572,7 +572,8 @@ async def releases_search(iid: int, item_id: int, body: ReleasesIn, db: Session 
     row = _release_app(db, iid)
     if row.type == "sonarr" and body.episode_id is None and body.season is None:
         raise HTTPException(400, "Choose a season or an episode to search for")
-    return releases.view(releases.start(row, item_id, body.episode_id, body.season, body.again), row)
+    parts = await _call(row, "one_by_one", item_id, body.season) if body.season is not None and body.episode_id is None else None
+    return releases.view(releases.start(row, item_id, body.episode_id, body.season, body.again, parts), row)
 
 
 @router.get("/{iid}/library/{item_id}/releases/{search_id}")
