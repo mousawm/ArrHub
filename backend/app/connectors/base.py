@@ -139,12 +139,23 @@ class TestResult(BaseModel):
 
 
 class ConnectorError(Exception):
-    """The message often quotes the app, so credentials are masked here, for everything that shows, stores or logs it."""
+    """The message often quotes the app, so credentials are masked here, for everything that shows, stores or logs it.
+    `said` is only the app's own sentence, when it gave one."""
 
-    def __init__(self, kind: ErrorKind, message: str, status_code: int | None = None) -> None:
+    def __init__(self, kind: ErrorKind, message: str, status_code: int | None = None, said: str | None = None) -> None:
         message = mask_secrets(message)
         super().__init__(message)
-        self.kind, self.message, self.status_code = kind, message, status_code
+        self.kind, self.message, self.status_code, self.said = kind, message, status_code, mask_secrets(said)
+
+
+def _said(resp: httpx.Response) -> str | None:
+    """The sentence in a Servarr-style error: {"message": "…", "description": "…"}."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    said = body.get("message") if isinstance(body, dict) else None
+    return said.strip()[:300] or None if isinstance(said, str) else None
 
 
 def _validation_message(resp: httpx.Response) -> str | None:
@@ -232,7 +243,7 @@ class BaseConnector:
         if resp.status_code in (401, 403):
             raise ConnectorError("auth", f"HTTP {resp.status_code}: credentials rejected", resp.status_code)
         if resp.status_code == 404:
-            raise ConnectorError("not_found", f"HTTP 404 for {resp.request.url.path}", 404)
+            raise ConnectorError("not_found", f"HTTP 404 for {resp.request.url.path}", 404, _said(resp))
         if 300 <= resp.status_code < 400:
             loc = resp.headers.get("location", "")
             if "login" in loc.lower():
@@ -243,7 +254,7 @@ class BaseConnector:
             if msg:
                 raise ConnectorError("validation", msg, 400)
         if resp.status_code >= 400:
-            raise ConnectorError("bad_response", f"HTTP {resp.status_code}: {mask_secrets(resp.text)[:200]}", resp.status_code)
+            raise ConnectorError("bad_response", f"HTTP {resp.status_code}: {mask_secrets(resp.text)[:200]}", resp.status_code, _said(resp))
         if not expect_json:
             return resp
         try:

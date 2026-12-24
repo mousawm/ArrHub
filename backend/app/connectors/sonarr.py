@@ -23,6 +23,7 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
     activity_extra = {"includeSeries": "true", "includeEpisode": "true"}
     media_key = "seriesId"
     file_resource = "episodefile"
+    mapped_key = "mappedSeriesId"
     exclusion_param = "addImportListExclusion"
     SETTINGS_CONFIG = ("mediamanagement", "naming", "indexer", "downloadclient", "importlist", "host", "ui")
     SETTINGS_PROVIDERS = ("downloadclient", "indexer", "importlist", "notification", "metadata")
@@ -259,13 +260,41 @@ class SonarrConnector(TimelineMixin, MediaArrConnector):
                 continue
             eps.sort(key=lambda e: (e.get("seasonNumber") or 0, e.get("episodeNumber") or 0))
             f = files[fid]
-            out.append({"id": fid, "name": f.get("relativePath") or f.get("path") or "File", "size": f.get("size"),
+            out.append({"id": fid, "name": f.get("relativePath") or f.get("path") or "File", "path": f.get("path"), "size": f.get("size"),
                         "order": (eps[0].get("seasonNumber") or 0, eps[0].get("episodeNumber") or 0),
-                        "parts": [{"id": e["id"], "label": f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}", "monitored": bool(e.get("monitored"))} for e in eps]})
+                        "parts": [{"id": e["id"], "label": f"S{e.get('seasonNumber') or 0:02d}E{e.get('episodeNumber') or 0:02d}", "season": e.get("seasonNumber") or 0,
+                                   "monitored": bool(e.get("monitored"))} for e in eps]})
         return sorted(out, key=lambda f: f.pop("order"))
+
+    def _listens(self, raw: dict) -> bool:
+        return bool(raw.get("monitored"))
 
     async def monitor_parts(self, ids: list[int], monitored: bool) -> None:
         await self.request("PUT", "/api/v3/episode/monitor", json={"episodeIds": ids, "monitored": monitored})
+
+    def _release_target(self, item_id: int, episode_id: int | None, season: int | None) -> dict[str, int]:
+        if episode_id is not None:
+            return {"episodeId": episode_id}
+        if season is None:
+            raise ConnectorError("config", "Choose a season or an episode to search for")
+        return {"seriesId": item_id, "seasonNumber": season}
+
+    def _release_covers(self, x: dict) -> dict[str, Any]:
+        """What Sonarr made of it counts, and else what its name says."""
+        mapped = x.get("mappedEpisodeNumbers") or []
+        season = x.get("mappedSeasonNumber") if mapped else x.get("seasonNumber")
+        return {"season": season, "episodes": mapped or x.get("episodeNumbers") or [], "whole_season": bool(x.get("fullSeason"))}
+
+    def _search_covers(self, c: dict, item_id: int, parts: list[dict], listens: bool) -> bool:
+        """After a release is blocked, Sonarr searches for its episodes, or for the season when it was all of one. The
+        first finds what isn't monitored too, the second doesn't."""
+        body = c.get("body") or {}
+        if c.get("name") == "EpisodeSearch":
+            return {w["id"] for w in parts} <= set(body.get("episodeIds") or [])
+        return listens and c.get("name") == "SeasonSearch" and body.get("seriesId") == item_id and {w["season"] for w in parts} == {body.get("seasonNumber")}
+
+    async def search_parts(self, ids: list[int]) -> dict[str, Any]:
+        return self._command(await self.request("POST", "/api/v3/command", json={"name": "EpisodeSearch", "episodeIds": ids}))
 
     def _history_label(self, h: dict) -> str:
         s, e = h.get("series") or {}, h.get("episode") or {}

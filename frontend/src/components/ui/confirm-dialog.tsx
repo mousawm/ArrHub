@@ -14,7 +14,7 @@ export const DONE_MS = 1200;
  * With `done` ("Deleted") the hold button turns green and says so, and the dialog closes by itself a moment later.
  */
 export function ConfirmDialog({
-  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", destructive, hold = destructive, onConfirm, busy, done, children, wide,
+  open, onOpenChange, title, description, diff, confirmLabel = "Confirm", cancelLabel = "Cancel", destructive, hold = destructive, onConfirm, busy, done, children, wide,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -22,6 +22,7 @@ export function ConfirmDialog({
   description?: ReactNode;
   diff?: DiffRow[];
   confirmLabel?: string;
+  cancelLabel?: string;
   destructive?: boolean;
   hold?: boolean;
   onConfirm: () => void;
@@ -66,7 +67,7 @@ export function ConfirmDialog({
           )}
           {children && <div className="mt-4">{children}</div>}
           <div className="mt-6 flex justify-end gap-2">
-            {!done && <AD.Cancel asChild><Button variant="ghost">Cancel</Button></AD.Cancel>}
+            {!done && <AD.Cancel asChild><Button variant="ghost">{cancelLabel}</Button></AD.Cancel>}
             {hold ? <HoldButton label={confirmLabel} disabled={busy} done={done} onConfirm={onConfirm} /> : (
               <Button variant={destructive ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button>
             )}

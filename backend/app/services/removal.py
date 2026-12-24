@@ -5,6 +5,7 @@ First plan() says what there is, then run() deletes exactly that. A title is onl
 id, never by name, and run() refuses when the plan isn't the one that was agreed to any more.
 
 plan_files() and run_files() do the same for only the files of one title in one app. The title stays in the library.
+run_replace() deletes one file that way, blocks the release it came from and has the app search for another.
 """
 from __future__ import annotations
 
@@ -259,7 +260,9 @@ async def _still_there(rows: list[Integration], wanted: list[str]) -> list[dict[
 async def plan_files(rows: list[Integration], row: Integration, item_id: int, episode_ids: list[int] | None) -> dict[str, Any]:
     p = await _build_files(row, item_id, episode_ids)
     return {k: p[k] for k in ("title", "year", "key", "blocked", "recycle_bin", "coming")} | {
-        "files": [{"id": f["id"], "name": f["name"], "size": f["size"], "episodes": [w["label"] for w in f["parts"]] if row.type == "sonarr" else []} for f in p["files"]],
+        "files": [{"id": f["id"], "name": f["name"], "size": f["size"], "episodes": [w["label"] for w in f["parts"]] if row.type == "sonarr" else [],
+                   "release": f["release"] and {k: f["release"][k] for k in ("name", "indexer", "others")}} for f in p["files"]],
+        "unmonitored": sum(not w["monitored"] for f in p["files"] for w in f["parts"]), "title_monitored": p["title_monitored"],
         "monitored": sum(w["monitored"] for f in p["files"] for w in f["parts"]), "downloads": await _still_there(rows, p["downloads"])}
 
 
@@ -289,6 +292,56 @@ async def run_files(rows: list[Integration], row: Integration, item_id: int, epi
         poller.poke(row.id)
         return {"title": p["title"], "year": p["year"], "ok": not errors, "deleted": [f["name"] for f in done], "unmonitored": len(off),
                 "failed": [{"name": f["name"], "error": errors[f["id"]]} for f in p["files"] if f["id"] in errors]}
+
+
+async def run_replace(rows: list[Integration], row: Integration, item_id: int, episode_ids: list[int] | None, key: str, block: bool) -> dict[str, Any]:
+    """Delete one file, block the release it came from, and search again. `block` is what was agreed to: without it the
+    release isn't known, and it's only deleted and searched for.
+
+    The file goes first: blocking can make the app search by itself, and while the file is there it would turn everything
+    down that isn't better. For the same reason its own search is looked for before another is asked for."""
+    p = await _build_files(row, item_id, episode_ids)
+    if p["blocked"]:
+        raise Blocked(p["blocked"])
+    if len(p["files"]) != 1:
+        raise Blocked("Only one file can be replaced at a time.")
+    f = p["files"][0]
+    release, ids = f["release"], [w["id"] for w in f["parts"]]
+    if p["key"] != key or bool(release) != block:
+        raise Changed
+    known = await _run(row, lambda c: c.command_ids(), READ_TIMEOUT_S)
+    gone = await run_files(rows, row, item_id, episode_ids, key, False)
+    out: dict[str, Any] = {"title": p["title"], "year": p["year"], "file": f["name"], "release": release and release["name"], "deleted": gone["ok"], "blocked": False,
+                           "monitored": False, "searching": None, "errors": [{"step": "delete", "error": x["error"]} for x in gone["failed"]]}
+    if not gone["ok"]:
+        return out | {"ok": False}
+
+    async def step(name: str, fn: Any, timeout: float = READ_TIMEOUT_S) -> Any:
+        try:
+            return await _run(row, fn, timeout)
+        except Exception as e:  # noqa: BLE001 - the file is gone, so what didn't work is told and the rest goes on
+            out["errors"].append({"step": name, "error": _message(e)})
+            return None
+
+    async def monitor(c: Any) -> bool:
+        await c.monitor_parts(ids, True)  # the app may have turned it off itself when the file went
+        return True
+
+    async def blocking(c: Any) -> bool:
+        await c.block_release(item_id, release["id"], release["name"])
+        return True
+
+    out["monitored"] = bool(await step("monitor", monitor))
+    if release:
+        out["blocked"] = bool(await step("block", blocking, WRITE_TIMEOUT_S))
+        try:
+            out["searching"] = await _run(row, lambda c: c.started_search(item_id, f["parts"], known, p["listens"] and out["monitored"]), READ_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - then it's asked for below; the app doesn't run the same search twice at a time
+            pass
+    if not out["searching"] and (out["blocked"] or not release):  # with the release not blocked it would only come back
+        out["searching"] = await step("search", lambda c: c.search_parts(ids), WRITE_TIMEOUT_S)
+    poller.poke(row.id)
+    return out | {"ok": not out["errors"]}
 
 
 async def _forget(c: Any) -> None:

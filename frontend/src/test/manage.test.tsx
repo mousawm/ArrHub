@@ -49,7 +49,7 @@ function open(start: Managed | null, { kind = "series" as "movie" | "series", at
   return { app, sent, saves: () => sent.filter((s) => s.url.endsWith("/manage")).map((s) => s.body), user: userEvent.setup({ pointerEventsCheck: 0 }) };
 }
 type User = ReturnType<typeof userEvent.setup>;
-const panel = async (user: User) => { await user.click(await screen.findByRole("button", { name: "Manage" })); const p = await screen.findByRole("dialog", { name: /^Manage / }); await within(p).findByRole("combobox"); return within(p); };
+const panel = async (user: User) => { await user.click(await screen.findByRole("button", { name: "Manage" })); const p = await screen.findByRole("dialog", { name: /^Manage / }); await within(p).findByRole("combobox", { name: "Quality profile" }); return within(p); };
 const ask = async (user: User, p: ReturnType<typeof within>) => { await user.click(p.getByRole("button", { name: "Save changes" })); return within(await screen.findByRole("alertdialog")); };
 const diff = (box: ReturnType<typeof within>) => box.getAllByRole("row").slice(1).map((r: HTMLElement) => within(r).getAllByRole("cell").map((c) => c.textContent));
 
@@ -78,7 +78,7 @@ describe("The Manage panel", () => {
   it("lists every change, asks once and sends only those", async () => {
     const { user, saves } = open(show());
     const p = await panel(user);
-    await user.selectOptions(p.getByRole("combobox"), "UHD");
+    await user.selectOptions(p.getByRole("combobox", { name: "Quality profile" }), "UHD");
     await user.click(p.getByRole("switch", { name: "Season 1 monitored" }));
     await user.click(p.getByRole("button", { name: "Monitor all of Season 2" }));
     await user.click(p.getByRole("switch", { name: "Season 4 monitored" }));
@@ -90,7 +90,7 @@ describe("The Manage panel", () => {
     await user.click(box.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(p.getByText("No changes")).toBeInTheDocument());
     expect(saves()).toEqual([{ profile_id: 2, seasons: { 1: true, 2: true, 4: false }, label: "Bleach" }]);
-    expect(p.getByRole("combobox")).toHaveDisplayValue("UHD"); // it stays open, with what's there now
+    expect(p.getByRole("combobox", { name: "Quality profile" })).toHaveDisplayValue("UHD"); // it stays open, with what's there now
     expect(p.queryByRole("button", { name: /Monitor all/ })).not.toBeInTheDocument();
   });
 
@@ -146,7 +146,7 @@ describe("The Manage panel", () => {
     const { user, app, sent } = open(show({ title: "Heat", network: null, runtime: 170, profile_id: 9, season_list: [] }), { kind: "movie" });
     const p = await panel(user);
     expect(p.getByText(/Radarr · 170 min/)).toBeInTheDocument();
-    expect(p.getByRole("combobox")).toHaveDisplayValue("Unknown"); // its profile was deleted
+    expect(p.getByRole("combobox", { name: "Quality profile" })).toHaveDisplayValue("Unknown"); // its profile was deleted
     expect(p.queryByText("Seasons to monitor")).not.toBeInTheDocument();
     await user.click(p.getByRole("button", { name: "Search movie" }));
     await user.click(within(await screen.findByRole("alertdialog", { name: "Search movie: Heat?" })).getByRole("button", { name: "Run" }));

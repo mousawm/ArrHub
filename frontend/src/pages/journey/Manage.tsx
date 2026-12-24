@@ -1,10 +1,10 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Loader2, RefreshCw, RotateCcw, TriangleAlert } from "lucide-react";
+import { ExternalLink, FileX, Loader2, RefreshCw, RotateCcw, TextSearch, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { appErr, nativeItemUrl, useApp } from "@/lib/apps";
-import { refreshJourney } from "@/lib/journey";
+import { refreshJourney, seasonsOf, type Episode } from "@/lib/journey";
 import type { Integration } from "@/lib/types";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
@@ -17,12 +17,15 @@ import { Switch } from "@/components/ui/switch";
 import { formatBytes } from "@/lib/utils";
 import { ItemCommands } from "@/pages/apps/arr/ItemCommands";
 import { seasonName } from "./GetMissing";
+import { wantEpisode, wantSeason, type Wanted } from "./Releases";
+import { ReleaseWindow, type ReleaseAsk } from "./ReplaceFile";
 
 /** `on` is the season's own switch in Sonarr, `monitored` how many of its episodes have theirs on. */
 export interface ManagedSeason { season: number; on: boolean; episodes: number; have: number; monitored: number }
 export interface Managed {
   id: number; title: string; year: number | null; monitored: boolean; profile_id: number | null; profiles: { id: number; name: string }[]; season_list: ManagedSeason[];
   path?: string | null; size?: number | null; network?: string | null; studio?: string | null; runtime?: number | null; slug?: string | null; tmdb_id?: number | null;
+  has_file?: boolean; file_quality?: string | null;
 }
 /** Only what was touched. A season that's set gets all its episodes set. */
 interface Draft { profile?: number; monitored?: boolean; seasons: Record<number, boolean> }
@@ -173,10 +176,51 @@ function Settings({ app, m, draft, setDraft, busy, changed }: { app: Integration
         {changed && <p className="mt-2 text-xs text-muted">Save first: a search only covers what's saved.</p>}
       </section>
 
+      <ReleaseSection app={app} m={m} />
+
       <section className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
         <p className="min-w-0 flex-1 basis-48 break-all font-mono text-xs text-muted"><span className="sr-only">Folder: </span>{m.path ?? "–"}</p>
         <Button size="sm" variant="ghost" className="-ms-3 sm:ms-0" asChild><a href={nativeItemUrl(app, m)} target="_blank" rel="noreferrer"><ExternalLink /> Open in {app.name}</a></Button>
       </section>
     </div>
+  );
+}
+
+/** Pick a release by hand, or replace a bad file. For a show that's about one season or one episode, so that's asked first. */
+function ReleaseSection({ app, m }: { app: Integration; m: Managed }) {
+  const id = useId(), show = app.type === "sonarr";
+  const q = useApp<Episode[]>(app.id, `library/${m.id}/episodes`, { enabled: show });
+  const seasons = useMemo(() => seasonsOf(Array.isArray(q.data) ? q.data : []), [q.data]);
+  const [season, setSeason] = useState<number | null>(null);
+  const [episode, setEpisode] = useState<number | null>(null);
+  const [ask, setAsk] = useState<ReleaseAsk | null>(null);
+  const s = seasons.length === 1 ? seasons[0] : seasons.find((x) => x.season === season), e = s?.episodes.find((x) => x.id === episode);
+  const want: Wanted | null = !show ? { of: m.title, have: !!m.has_file } : e ? wantEpisode(e, m.title) : s ? wantSeason(s, m.title) : null;
+  const file = show ? e : { has_file: !!m.has_file, quality: m.file_quality, size: m.size }; // the one that could be replaced
+  const about = file ? (file.has_file ? [file.quality, file.size ? formatBytes(file.size) : null].filter(Boolean).join(" · ") || "On disk" : "No file yet")
+    : s ? `${s.have} of ${s.episodes.length} episodes on disk. To replace a file, pick its episode.` : q.isError ? `Couldn't load the episodes: ${appErr(q.error)}` : "Pick a season, or one episode in it.";
+  if (show && q.data && !seasons.length) return null; // nothing to look for yet
+  return (
+    <section aria-labelledby={`${id}-release`}>
+      <h3 id={`${id}-release`} className="text-sm font-semibold">Release</h3>
+      <p id={`${id}-about`} className="mt-0.5 text-xs text-faint">{about}</p>
+      {show && (
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <Select aria-label="Season" disabled={!seasons.length} value={s?.season ?? ""} onChange={(ev) => { setSeason(Number(ev.target.value)); setEpisode(null); }}>
+            <option value="" disabled>Which season?</option>
+            {seasons.map((x) => <option key={x.season} value={x.season}>{seasonName(x.season)}</option>)}
+          </Select>
+          <Select aria-label="Episode" disabled={!s} value={episode ?? ""} onChange={(ev) => setEpisode(ev.target.value ? Number(ev.target.value) : null)}>
+            <option value="">{s?.season === 0 ? "All specials" : "Whole season"}</option>
+            {s?.episodes.map((x) => <option key={x.id} value={x.id}>E{String(x.episode).padStart(2, "0")} · {x.title || "TBA"}</option>)}
+          </Select>
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button size="sm" disabled={!want} aria-describedby={`${id}-about`} onClick={() => setAsk({ do: "choose", want: want! })}><TextSearch /> Choose a release</Button>
+        <Button size="sm" disabled={!file?.has_file} aria-describedby={`${id}-about`} onClick={() => setAsk({ do: "replace", want: want! })}><FileX /> Replace a bad file</Button>
+      </div>
+      <ReleaseWindow app={app} itemId={m.id} title={m.title} ask={ask} onAsk={setAsk} />
+    </section>
   );
 }

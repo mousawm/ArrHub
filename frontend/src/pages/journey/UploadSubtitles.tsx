@@ -233,7 +233,7 @@ function Group({ title, n, children }: { title: string; n: number; children: Rea
 }
 
 /** Release names have no spaces: let them break after a dot instead of in the middle of a word. */
-const FileName = ({ name }: { name: string }) => <>{name.split(/(?<=[._])/).map((p, i) => <Fragment key={i}>{p}<wbr /></Fragment>)}</>;
+export const FileName = ({ name }: { name: string }) => <>{name.split(/(?<=[._])/).map((p, i) => <Fragment key={i}>{p}<wbr /></Fragment>)}</>;
 
 const TONE = { ok: "text-ok", warn: "text-warn", err: "text-err", muted: "text-faint" };
 

@@ -13,7 +13,7 @@ export function DialogContent({
   const opener = useRef<Element | null>(null); // most dialogs open without a DialogTrigger, and then nothing gives the focus back
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-[fadeIn_150ms_ease-out]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-[fadeIn_150ms_ease-out]" />
       <DialogPrimitive.Content
         className={cn(
           "fixed z-50 flex flex-col border border-border-strong bg-elevated text-fg shadow-2xl outline-none",

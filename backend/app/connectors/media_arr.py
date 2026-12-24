@@ -14,6 +14,7 @@ from ..reasons import explain, explain_all, reason
 from ..redact import mask_secrets
 from .arr import ServarrConnector, messages
 from .arr_automation import ArrAutomationMixin
+from .arr_releases import ArrReleasesMixin, came_from
 from .arr_settings import ArrSettingsMixin
 from .base import ConnectorError, event, how_far, ref, same_title
 
@@ -43,7 +44,7 @@ def queue_reasons(r: dict, attention: bool, app: str) -> list[dict]:
     return [reason(f"{app} flagged this download without saying why.", f"Look at it in {r.get('downloadClient') or 'the download client'}.")]
 
 
-class MediaArrConnector(ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
+class MediaArrConnector(ArrReleasesMixin, ArrAutomationMixin, ArrSettingsMixin, ServarrConnector):
     kind: ClassVar[str]               # "series" | "movie"
     library_path: ClassVar[str]
     editor_ids_key: ClassVar[str]
@@ -433,13 +434,20 @@ class TimelineMixin:
             bin_ = (await self.get(f"{self.api_prefix}/config/mediamanagement") or {}).get("recycleBin") or None
         except ConnectorError:
             bin_ = None
-        return {"title": raw.get("title"), "year": raw.get("year"), "path": raw.get("path"), "recycle_bin": bin_, "files": files,
+        for f in files:
+            f["release"] = came_from(f, hist or [])
+        return {"title": raw.get("title"), "year": raw.get("year"), "path": raw.get("path"), "recycle_bin": bin_, "files": files, "listens": self._listens(raw),
+                "title_monitored": bool(raw.get("monitored")),
                 "ids": {"tmdb": raw.get("tmdbId"), "tvdb": raw.get("tvdbId"), "imdb": raw.get("imdbId")},
                 "importing": any(q.get("tracked_state") == "importing" for q in queue), "coming": bool(new),
                 "downloads": list(dict.fromkeys(i for i in ((h.get("downloadId") or "").lower() for h in hist or [] if mine(h.get("episodeId"))) if i and i not in new))}
 
     async def _owned_files(self: Any, raw: dict, episode_ids: set[int] | None) -> list[dict[str, Any]]:
-        """[{"id", "name", "size", "parts": [{"id", "label", "monitored"}]}]: a file can hold more than one episode."""
+        """[{"id", "name", "path", "size", "parts": [{"id", "label", "season", "monitored"}]}]: a file can hold more than one episode."""
+        raise NotImplementedError
+
+    def _listens(self: Any, raw: dict) -> bool:
+        """Whether a search the app starts by itself does anything for a part of this title that's monitored."""
         raise NotImplementedError
 
     async def monitor_parts(self: Any, ids: list[int], monitored: bool) -> None:
