@@ -1,4 +1,7 @@
+import json
+
 import httpx
+import pytest
 import respx
 
 from app.connectors import REGISTRY, ConnectionConfig, catalog
@@ -215,3 +218,18 @@ async def test_qbittorrent_login_explains_failures():
     respx.get(f"{base}/app/webapiVersion").mock(return_value=httpx.Response(200, text="2.11.4"))
     res = await QBittorrentConnector(cfg(8080, creds=creds)).test_connection()
     assert res.ok and res.version == "5.1.0"
+
+
+@respx.mock
+@pytest.mark.parametrize("kind,body", [("standard", {"name": "SeasonSearch", "seriesId": 7, "seasonNumber": 4}), ("anime", {"name": "EpisodeSearch", "episodeIds": [41, 42]})])
+async def test_automatic_searches_never_ask_for_a_whole_anime_season(kind, body):
+    """Sonarr goes through every episode of one anyway, and only lets go of what it found when the whole season is done."""
+    base = "http://192.168.1.10:8989/api/v3"
+    show = {"title": "Bleach", "seriesType": kind}
+    respx.get(f"{base}/wanted/missing").respond(json={"records": [{"id": i, "seriesId": 7, "seasonNumber": 4, "episodeNumber": i - 40, "series": show} for i in (41, 42)]})
+    command = respx.post(f"{base}/command").respond(201, json={"id": 1})
+    async with SonarrConnector(cfg(8989)) as c:
+        units = await c.wanted_units()
+        assert [u["key"] for u in units] == ["season:7:4"]
+        await c.search_unit(units[0])
+    assert json.loads(command.calls.last.request.content) == body

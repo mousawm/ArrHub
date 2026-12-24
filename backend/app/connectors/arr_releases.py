@@ -13,7 +13,9 @@ import httpx
 from ..redact import mask_secrets
 from .base import ConnectorError
 
-SEARCH_TIMEOUT_S = 300  # the app asks every indexer and only answers when the slowest is done
+# The app asks every indexer and only answers when the slowest is done. It can't be told to stop: giving up sooner doesn't end
+# its search, it only makes room for a second one on top of it.
+SEARCH_TIMEOUT_S = 900
 GRAB_TIMEOUT_S = 90  # it fetches the torrent or NZB from the indexer first
 
 
@@ -49,6 +51,10 @@ class ArrReleasesMixin:
     def _release_target(self: Any, item_id: int, episode_id: int | None, season: int | None) -> dict[str, int]:
         """What to search for, the way both the search and the grab want it."""
         raise NotImplementedError
+
+    async def one_by_one(self: Any, item_id: int, season: int) -> list[dict[str, Any]]:
+        """The episodes of a season that's too much for one search, to search for one of them instead. Empty when it isn't."""
+        return []
 
     async def find_releases(self: Any, item_id: int, episode_id: int | None = None, season: int | None = None) -> list[dict[str, Any]]:
         """Everything the indexers have for it, in the app's own order. What starts with an underscore isn't for the browser."""

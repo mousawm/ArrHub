@@ -131,6 +131,7 @@ class ArrAutomationMixin:
                 s = eps[0].get("series") or {}
                 name, one = s.get("title") or f"Series {sid}", len(eps) == 1
                 out.append({"key": f"ep:{eps[0]['id']}" if one else f"season:{sid}:{season}", "what": what, "ids": [e["id"] for e in eps], "series_id": sid,
+                            "anime": s.get("seriesType") == "anime",
                             "season": None if one else season,
                             "label": f"{name} S{season:02d}E{eps[0].get('episodeNumber') or 0:02d}" if one else f"{name} season {season} ({len(eps)} episodes)",
                             "last": min((e.get("lastSearchTime") or "" for e in eps), default="") or None,
@@ -140,7 +141,7 @@ class ArrAutomationMixin:
     async def search_unit(self: Any, unit: dict[str, Any]) -> None:
         if self.kind == "movie":
             body: dict[str, Any] = {"name": "MoviesSearch", "movieIds": unit["ids"]}
-        elif unit.get("season") is not None:
+        elif unit.get("season") is not None and not unit.get("anime"):  # for anime Sonarr goes through every episode anyway, and only lets go of what it found at the end
             body = {"name": "SeasonSearch", "seriesId": unit["series_id"], "seasonNumber": unit["season"]}
         else:
             body = {"name": "EpisodeSearch", "episodeIds": unit["ids"]}
